@@ -75,7 +75,7 @@ function listaChicaDeInsumos(string ...$renglones): string
 
 function insumoDeLaLista(string $nombre): Item
 {
-    $item = Item::query()->where('nombre', $nombre)->first();
+    $item = Item::query()->vigentesEn(now())->where('nombre', $nombre)->first();
 
     expect($item)->toBeInstanceOf(Item::class, "No se creó {$nombre}");
 
@@ -224,6 +224,24 @@ it('avisa lo que se parece a algo del catálogo, y lo crea igual', function (): 
 
     expect(Item::query()->where('nombre', 'JERINGA 5CC')->exists())->toBeTrue();
 })->note('El duplicado con otra grafía solo lo reconoce una persona: por eso se avisa y no se decide solo.');
+
+it('uno retirado con el mismo nombre no lo frena: se crea el nuevo y se avisa como parecido', function (): void {
+    $retirado = Item::factory()
+        ->de(TipoItem::Insumo, CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico)
+        ->vigenteEntre(now()->subYear()->toDateString(), now()->subDay()->toDateString())
+        ->create(['codigo' => 'DES-0902', 'nombre' => 'JERINGA 5CC', 'se_almacena' => true]);
+
+    $ruta = listaChicaDeInsumos('JERINGA 5CC|UNIDAD|L 8.00|CAJA|100|L 297.00|||||||DESCARTABLES');
+
+    test()->artisan('catalogo:insumos', ['--archivo' => $ruta])
+        ->expectsOutputToContain('1 insumo(s) creados')
+        ->expectsOutputToContain('DES-0902 JERINGA 5CC')
+        ->assertSuccessful();
+
+    expect(Item::query()->where('nombre', 'JERINGA 5CC')->count())->toBe(2)
+        ->and($retirado->fresh()?->vigencia_hasta?->toDateString())->toBe(now()->subDay()->toDateString())
+        ->and(listasDelInsumo('JERINGA 5CC'))->toEqual(['1' => '13.50', '100' => '495.00']);
+})->note('Retirado quiere decir que ya no se ofrece, y la lista dice que sí: el viejo se queda explicando su historial.');
 
 it('🔴 lo que la hoja trae mal no entra y se dice por qué; lo demás sí', function (): void {
     $ruta = listaChicaDeInsumos(

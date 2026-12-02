@@ -79,9 +79,12 @@ use Throwable;
  *
  *   · `--revisar` crea todo dentro de una transacción y la deshace: dice
  *     código, nombre y precios tal como quedarían, sin escribir nada.
- *   · Lo que ya existe con ese mismo nombre no se toca. Correrlo dos
- *     veces no duplica, y lo que no entró la primera vez entra la
+ *   · Lo que ya existe VIGENTE con ese mismo nombre no se toca. Correrlo
+ *     dos veces no duplica, y lo que no entró la primera vez entra la
  *     segunda.
+ *   · Uno RETIRADO con el mismo nombre no lo frena: retirado quiere decir
+ *     que ya no se ofrece, y la lista dice que sí. Se crea el nuevo y el
+ *     viejo queda explicando su historial; sale entre los parecidos.
  *   · Lo que se PARECE a algo del catálogo se crea igual, pero se avisa:
  *     el duplicado con otra grafía solo lo reconoce una persona.
  *   · Cada insumo va en su propio punto de guardado: el que no cuadra se
@@ -228,6 +231,7 @@ class CargarInsumos extends Command
             $vistos[$nombre] = true;
 
             $existente = Item::query()
+                ->vigentesEn($hoy)
                 ->whereRaw('upper(btrim(nombre)) = ?', [$nombre])
                 ->orderBy('id')
                 ->first(['id', 'codigo', 'nombre']);
@@ -761,7 +765,7 @@ class CargarInsumos extends Command
         $this->line('ISV exento. Stock '.($infinito ? 'infinito' : 'contado').', como al crear desde la pantalla.');
 
         $this->lista('line', count($corregidos).' nombre(s) corregidos de la hoja:', $corregidos);
-        $this->lista('line', count($yaEstaban).' ya estaban en el catálogo con ese nombre y no se tocaron:', $yaEstaban);
+        $this->lista('line', count($yaEstaban).' ya estaban vigentes en el catálogo con ese nombre y no se tocaron:', $yaEstaban);
         $this->lista('warn', count($parecidos).' se parecen a algo que ya está en el catálogo (se crean igual; revisá que no sea el mismo):', $parecidos);
         $this->lista('error', count($noSeCargan).' no se cargaron:', $noSeCargan);
     }
