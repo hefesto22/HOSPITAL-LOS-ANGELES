@@ -207,6 +207,7 @@ final class RegistradorDeCargo
 
             $repartos = $this->repartirPorLote($linea);
             $envasesPorFila = $this->envasesPorFila($linea, $repartos);
+            $horasPorFila = $this->horasPorFila($linea, $repartos);
 
             /** @var Collection<int, Cargo> $cargos */
             $cargos = new Collection;
@@ -238,6 +239,7 @@ final class RegistradorDeCargo
                     ocurridoEn: $ocurridoEn,
                     envases: $envasesPorFila[$indice] ?? null,
                     sinExistencia: $reparto['sinExistencia'] ?? false,
+                    horas: $horasPorFila[$indice] ?? null,
                 ));
 
                 /*
@@ -302,6 +304,7 @@ final class RegistradorDeCargo
         CarbonInterface $ocurridoEn,
         ?Decimal $envases = null,
         bool $sinExistencia = false,
+        ?Decimal $horas = null,
     ): Cargo {
         $item = $linea->item;
         $encuentro = $cuenta->encuentro;
@@ -438,6 +441,14 @@ final class RegistradorDeCargo
                 ? null
                 : $costoUnitario->por($cantidad)->redondeado(2),
             /*
+             * Lo que se cobra por litro: el flujo y las horas de ESTA
+             * fila (2-dic-2026). La cantidad ya es flujo × horas; esto es
+             * lo que hace que el renglón se lea «1 L/h × 24 h». Nulos en
+             * todo lo demás, y los dos juntos o ninguno (CHECK).
+             */
+            'flujo' => $horas instanceof Decimal ? $linea->porFlujo?->flujo->redondeado(4) : null,
+            'horas' => $horas?->redondeado(4),
+            /*
              * El paquete presupuestado (ADR-0009). Con `presupuesto_id` y
              * sin línea, este cargo ES el paquete; con los dos, es un
              * consumo previsto que NO se le vuelve a cobrar al paciente.
@@ -501,6 +512,47 @@ final class RegistradorDeCargo
             $parte = $indice === $ultima
                 ? $envases->restar($asignado)
                 : Decimal::de($envases->por($reparto['cantidad'])->entre($linea->cantidad)->redondeado(4));
+
+            $asignado = $asignado->sumar($parte);
+            $filas[] = Decimal::de($parte->redondeado(4))->esCero() ? null : $parte;
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Cuántas horas le tocan a cada fila del reparto por lote.
+     *
+     * Lo que se cobra por flujo × horas sale casi siempre en una sola fila
+     * —el oxígeno va en stock infinito—, pero si un día lleva existencia y
+     * se parte entre lotes, las horas se reparten igual que los envases:
+     * en la proporción de lo que salió de cada lote, con el residuo en la
+     * última, para que la suma dé exactamente las horas que se dijeron y
+     * cada fila se lea con su parte. El flujo es el mismo en todas.
+     *
+     * Una parte que redondea a cero queda sin flujo ni horas: la base
+     * prohíbe el cero, y la fila igual dice cuántos litros salieron.
+     *
+     * @param list<array{lote: Lote|null, cantidad: Decimal, sinExistencia?: bool}> $repartos
+     *
+     * @return list<Decimal|null>
+     */
+    private function horasPorFila(LineaDeCargo $linea, array $repartos): array
+    {
+        $horas = $linea->porFlujo?->horas;
+
+        if (! $horas instanceof Decimal || count($repartos) <= 1) {
+            return array_map(static fn (array $reparto): ?Decimal => $horas, $repartos);
+        }
+
+        $filas = [];
+        $asignado = Decimal::cero();
+        $ultima = count($repartos) - 1;
+
+        foreach ($repartos as $indice => $reparto) {
+            $parte = $indice === $ultima
+                ? $horas->restar($asignado)
+                : Decimal::de($horas->por($reparto['cantidad'])->entre($linea->cantidad)->redondeado(4));
 
             $asignado = $asignado->sumar($parte);
             $filas[] = Decimal::de($parte->redondeado(4))->esCero() ? null : $parte;

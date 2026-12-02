@@ -10,6 +10,7 @@ use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\RangoEdad;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\FlujoPorHoras;
 use App\Domain\ValueObjects\Monto;
 use App\Models\Concerns\BelongsToSede;
 use App\Traits\HasAuditFields;
@@ -60,6 +61,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $unidad_id
  * @property int|null $item_presentacion_id
  * @property numeric-string|null $cantidad_presentacion
+ * @property numeric-string|null $flujo
+ * @property numeric-string|null $horas
  * @property CarbonInterface $ocurrido_en
  * @property CarbonInterface $registrado_en
  * @property numeric-string $cantidad
@@ -341,6 +344,23 @@ class Cargo extends Model
             'envases'      => Decimal::de($this->cantidad_presentacion),
             'presentacion' => $presentacion,
         ];
+    }
+
+    /**
+     * El flujo y las horas, para lo que se cobra por litro (2-dic-2026).
+     * Nulo en todo lo demás.
+     *
+     * «24» en el renglón del oxígeno no dice nada; «1 L/h × 24 h» es lo
+     * que enfermería anotó y lo que el paciente reconoce. En la reversa
+     * las horas vienen negativas: el par suma cero, como los envases.
+     */
+    public function comoSeMidio(): ?FlujoPorHoras
+    {
+        if (! is_numeric($this->flujo) || ! is_numeric($this->horas)) {
+            return null;
+        }
+
+        return new FlujoPorHoras(Decimal::de($this->flujo), Decimal::de($this->horas));
     }
 
     // ── Consultas ─────────────────────────────────────────────────────

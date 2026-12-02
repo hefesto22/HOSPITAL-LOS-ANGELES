@@ -249,6 +249,13 @@ class Cuenta extends Model
                  * qué le toca lo que le toca.
                  */
                 $cargo->cobertura_fraccion,
+                /*
+                 * El flujo también (2-dic-2026): ocho horas a 2 L/h y
+                 * ocho a 10 L/h no se leen como un renglón de 96 litros.
+                 * Con el mismo flujo sí se suman las horas, y el renglón
+                 * se lee «2 L/h × 16 h».
+                 */
+                $cargo->flujo ?? '',
                 Decimal::de($cargo->cantidad)->esCero()
                     ? '0'
                     : Decimal::de($cargo->descuento_legal)

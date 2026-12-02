@@ -142,6 +142,17 @@
                                                 @endif
 
                                                 {{--
+                                                    El oxígeno se lee como se
+                                                    midió: 2 L/h × 16 h. La
+                                                    cantidad de al lado son los
+                                                    litros que se cobran.
+                                                --}}
+                                                @if ($renglon->comoSeMidio !== null)
+                                                    <span class="sihla-linea-sep" aria-hidden="true">·</span>
+                                                    <span>{{ $renglon->comoSeMidio }}</span>
+                                                @endif
+
+                                                {{--
                                                     El nombre aparece solo si
                                                     hay más de una persona
                                                     cargando. Con una sola se

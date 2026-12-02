@@ -234,6 +234,12 @@ final class AnuladorDeCargo
             'fecha_operacion', 'sede_id', 'cuenta_id', 'encuentro_id', 'item_id',
             'servicio_id', 'medico_id', 'almacen_id', 'lote_id', 'unidad_id', 'ocurrido_en',
             'item_presentacion_id',
+
+            /*
+             * El flujo es una tasa y se copia tal cual; lo que se niega
+             * son las horas, abajo (2-dic-2026).
+             */
+            'flujo',
             'convenio_id', 'tarifario_id', 'condicion_id', 'origen_precio',
             'precio_unitario', 'factor_convenio', 'categoria_legal',
             'descuento_legal_fraccion', 'base_descuento_legal', 'regimen_isv',
@@ -278,6 +284,13 @@ final class AnuladorDeCargo
              * renglón desaparezca de la cuenta sin borrar nada.
              */
             'cantidad_presentacion' => 4,
+
+            /*
+             * Las horas del oxígeno, igual que los envases: negativas,
+             * para que el par sume cero horas y el CHECK
+             * `cargos_flujo_completo` encuentre las dos columnas.
+             */
+            'horas' => 4,
 
             'descuento_legal'     => 2,
             'descuento_comercial' => 2,

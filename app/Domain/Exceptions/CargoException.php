@@ -312,4 +312,16 @@ final class CargoException extends SihlaException
             .'Si el servicio se prestó igual, reabrí su vigencia: el catálogo tiene historia, no un interruptor.'
         );
     }
+
+    /**
+     * Lo que se cobra por flujo × horas sin flujo o sin horas (2-dic-2026).
+     * Cero litros por hora o cero horas no es un cargo: es una fila que
+     * nadie sabe leer.
+     */
+    public static function flujoInvalido(): self
+    {
+        return new self(
+            'El flujo y las horas tienen que ser mayores que cero. Ejemplo: 2 L/h durante 8 h.'
+        );
+    }
 }

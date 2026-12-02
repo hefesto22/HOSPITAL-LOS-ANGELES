@@ -143,6 +143,21 @@ La regla vive en `App\Services\FormasDeCobro` y la prueba `tests/Feature/Cuentas
 
 Código de barras propio e **impresión de etiquetas** para producto (ZPL — ver pendiente #7 de `dominio.md`), tipo de medicamento, presentación, principio activo (ATC), registro sanitario ARSA, si es controlado, y lote + vencimiento obligatorios.
 
+### 3.3 El oxígeno se cobra por flujo × horas — DECIDIDO Y CONSTRUIDO (2-dic-2026)
+
+> **Mauricio:** «a un paciente se le ingresa 1 litro por hora y a otro 10 litros por hora, así que se cobra en base a la cantidad de litros que usa». Es por **hora**, no por minuto, y los tanques se compran en esa misma medida.
+
+| Pregunta | Respuesta |
+|---|---|
+| Qué es en el catálogo | Un **producto**, tipo **Insumo o material**: le aplica el descuento de ley del Art. 30 num. 6 como al medicamento. «Otro» lo dejaría sin descuento de ley (`SinDescuentoLegal`), y «Medicamento» pediría lote y vencimiento en cada recarga |
+| En qué se despacha | **LITRO**. El precio es por litro-hora. **Sin presentación TANQUE**: cada envase cargado se ofrece «sin abrir» al cobrar (§3.1, regla del 10-oct-2026) y nadie le vende un tanque entero a un paciente |
+| Inventario | **Stock infinito siempre**. Un tanque lo comparten varios pacientes durante días y un tanque a medias no se cuenta en el conteo físico. Se controla comparando los litros cobrados del mes (Consumo de productos) contra los litros comprados en recargas |
+| Cómo se carga | Todo lo que se despacha en LITRO pide **Flujo (L/h)** y **Horas** en vez de la cantidad (`Item::seCobraPorFlujo()`); el servidor hace flujo × horas (`FlujoPorHoras::cantidad()`). Un cambio de flujo es otra línea |
+| Qué guarda el cargo | `cantidad` = los litros (lo que se cobra y suma el consumo) y `cargos.flujo` + `cargos.horas`, los dos o ninguno, dentro de la tupla inmutable del trigger. La reversa niega las horas y deja el flujo |
+| Cómo se lee | En la cuenta, un renglón por flujo con las horas sumadas: «2 L/h × 16 h», cantidad 32. En la factura: «OXIGENO MEDICINAL · 2 L/h × 16 h», 32 × el precio del litro |
+
+Si un día lleva existencia y sale de dos lotes, las horas se reparten como los envases: en proporción, con el residuo en la última fila. Golden y CHECK en `tests/Feature/Cuentas/OxigenoPorFlujoTest.php`. Reemplaza la línea del oxígeno del ADR-0006.
+
 ---
 
 ## 4. El precio — la cadena completa
