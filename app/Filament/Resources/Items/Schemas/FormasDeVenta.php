@@ -255,7 +255,22 @@ final class FormasDeVenta
                             ->placeholder('¿Cuántas?')
                             ->required()
                             ->numeric()
-                            ->minValue(0.0001)
+                            /*
+                             * Un envase trae MÁS de una: el ROLLO X 1 del
+                             * algodón era la bolita otra vez, y el precio
+                             * que se le escribía se perdía sin aviso
+                             * (Mauricio, 2-dic-2026). Uno ya usado no se
+                             * frena: se reemplaza (§9.M21).
+                             */
+                            ->rules([
+                                fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+                                    $trae = NumeroDeFormulario::aDecimal($value);
+
+                                    if (! self::esSi($get('usada')) && (! $trae instanceof Decimal || ! $trae->mayorQue('1'))) {
+                                        $fail(self::traeUnoSolo($get));
+                                    }
+                                },
+                            ])
                             ->suffix(fn (Get $get): ?string => self::codigoDe($get('../../unidad_dispensacion_id')))
                             ->live(onBlur: true)
                             ->helperText(fn (Get $get): ?HtmlString => self::relacionDeLaFila($get))
@@ -669,6 +684,18 @@ final class FormasDeVenta
         );
     }
 
+    /**
+     * Por qué no se acepta un envase que trae una sola: es la misma forma
+     * que la suelta, y su precio saldría de ella.
+     */
+    private static function traeUnoSolo(Get $get): string
+    {
+        $suelta = self::unidad($get('../../unidad_dispensacion_id'))?->nombre ?? 'unidad';
+
+        return "Un envase trae más de una {$suelta}. Si trae una sola, es la misma forma que la suelta: "
+            .'escribí cuántas trae (el rollo de algodón, 286).';
+    }
+
     // ── El precio, en el alta ─────────────────────────────────────────
 
     /**
@@ -889,6 +916,16 @@ final class FormasDeVenta
     private static function notaDelPrecioDeLaFila(Get $get, Component $component): ?string
     {
         $notas = [];
+
+        /*
+         * Una forma más grande que la principal no lleva precio propio:
+         * sale de la principal. Para darle el suyo, pasa a ser ella la
+         * principal y las más chicas se escriben aparte.
+         */
+        if (self::esMasGrandeQueLaPrincipal($get, $component)) {
+            $notas[] = 'Para darle su propio precio, márcala con ☆';
+        }
+
         $antes = self::antes($get('minimo'), $get('minimo_era'));
 
         if ($antes !== null) {

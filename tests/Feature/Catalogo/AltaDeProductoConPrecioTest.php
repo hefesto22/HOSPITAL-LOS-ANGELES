@@ -363,6 +363,37 @@ it('🔴 «Registrar uno parecido» abre el alta con los envases y los precios d
         ->and($parecida->codigo)->not->toBe($original->codigo);
 });
 
+it('🔴 un envase que trae una sola no se acepta: es la suelta otra vez y su precio se perdía', function (): void {
+    cajeroDelAlta();
+
+    $alta = Livewire::test(CreateProducto::class);
+    $suelta = sueltaDelAlta($alta);
+
+    $alta->fillForm([
+        'tipo'                             => TipoItem::Insumo->value,
+        'categoria_id'                     => categoriaDelAlta('DES')->id,
+        'nombre'                           => 'ALGODON',
+        'unidad_dispensacion_id'           => unidadDelAlta('UND')->id,
+        "formas_de_venta.{$suelta}.minimo" => '1.00',
+        'formas_de_venta.rollo'            => [
+            'es_suelta'                 => false,
+            'presentacion_id'           => null,
+            'usada'                     => false,
+            'principal'                 => false,
+            'era'                       => null,
+            'era_clave'                 => null,
+            'minimo_era'                => null,
+            'unidad_id'                 => unidadDelAlta('ROLLO')->id,
+            'unidades_por_presentacion' => '1',
+            'minimo'                    => '286.00',
+        ],
+    ])
+        ->call('create')
+        ->assertHasFormErrors(['formas_de_venta.rollo.unidades_por_presentacion']);
+
+    expect(Item::query()->where('nombre', 'ALGODON')->exists())->toBeFalse();
+})->note('Mauricio, 2-dic-2026: el ROLLO X 1 del algodón tomaba el precio de la bolita y los L 286 escritos se perdían sin aviso.');
+
 // ── El precio en la ficha ya guardada ───────────────────────────────────
 
 it('🔴 en la ficha se cambia el precio de una forma, con su porqué, y rige desde hoy', function (): void {
