@@ -12,6 +12,7 @@ use Filament\Facades\Filament;
 use Filament\Navigation\NavigationGroup;
 use Filament\Navigation\NavigationItem;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Htmlable;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -94,7 +95,15 @@ function renglonesDelMenu(array|Arrayable $renglones): array
  */
 function nombresDelMenu(array $renglones): array
 {
-    return array_map(fn (NavigationItem $renglon): string => $renglon->getLabel(), $renglones);
+    /*
+     * Filament 5.12 tipa el rótulo como `Htmlable|string`; los del menú
+     * son texto, pero el analizador no lo sabe.
+     */
+    return array_map(function (NavigationItem $renglon): string {
+        $nombre = $renglon->getLabel();
+
+        return $nombre instanceof Htmlable ? $nombre->toHtml() : $nombre;
+    }, $renglones);
 }
 
 /**

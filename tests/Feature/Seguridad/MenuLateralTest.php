@@ -9,6 +9,7 @@ use Filament\Facades\Filament;
 use Filament\Navigation\NavigationGroup;
 use Filament\Pages\Page;
 use Filament\Resources\Resource;
+use Illuminate\Contracts\Support\Htmlable;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
@@ -66,13 +67,14 @@ function opcionesDelMenuLateral(): array
 
         $icono = $clase::getNavigationIcon();
         $grupo = $clase::getNavigationGroup();
+        $rotulo = $clase::getNavigationLabel(); // Filament 5.12: `Htmlable|string`
 
         $opciones[] = [
             'clase'  => $clase,
             'grupo'  => $grupo instanceof UnitEnum ? $grupo->name : $grupo,
             'orden'  => (int) $clase::getNavigationSort(),
             'icono'  => $icono instanceof BackedEnum ? (string) $icono->value : (is_string($icono) ? $icono : null),
-            'nombre' => (string) $clase::getNavigationLabel(),
+            'nombre' => $rotulo instanceof Htmlable ? $rotulo->toHtml() : $rotulo,
         ];
     }
 
@@ -83,7 +85,11 @@ it('los grupos del panel son los de GrupoDelMenu, en su orden', function (): voi
     $grupos = Filament::getPanel('admin')->getNavigationGroups();
 
     $nombres = array_values(array_map(
-        fn (NavigationGroup|string $grupo): ?string => $grupo instanceof NavigationGroup ? $grupo->getLabel() : $grupo,
+        function (NavigationGroup|string $grupo): ?string {
+            $nombre = $grupo instanceof NavigationGroup ? $grupo->getLabel() : $grupo;
+
+            return $nombre instanceof Htmlable ? $nombre->toHtml() : $nombre;
+        },
         $grupos,
     ));
 
