@@ -6,6 +6,7 @@ use App\Domain\Enums\TipoAlmacen;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PrecioNoFijableException;
 use App\Domain\ValueObjects\Decimal;
+use App\Filament\Resources\Items\Schemas\FormasDeVenta;
 use App\Filament\Resources\Productos\Pages\CreateProducto;
 use App\Filament\Resources\Productos\Pages\EditProducto;
 use App\Models\Almacen;
@@ -506,4 +507,45 @@ it('🔴 si con el precio de hoy ya se cobró, el de la ficha arranca mañana', 
 
     expect($cambio['desde']->toDateString())->toBe(now()->addDay()->toDateString())
         ->and(listasDelAlta($jeringa))->toEqual(['1' => '13.50', '100' => '495.00']);
-})->note('Ese precio es historia que un cargo cita: el nuevo rige mañana, como en los ajustes automáticos.');
+
+    // La ficha muestra lo que se escribió, y desde cuándo rige: no lo de hoy.
+    $estado = FormasDeVenta::estadoDe($jeringa->refresh());
+
+    expect($estado[FormasDeVenta::CAMPO][FormasDeVenta::LA_SUELTA]['minimo'])->toBe('9.00')
+        ->and($estado[FormasDeVenta::RIGE_DESDE])->toBe(now()->addDay()->format('d/m/Y'));
+})->note('Ese precio es historia que un cargo cita: el nuevo rige mañana, como en los ajustes automáticos. Mauricio, 2-dic-2026: al volver a la ficha veía el de hoy y creía que no se había guardado.');
+
+it('🔴 si la principal cambia, el mínimo guardado se lleva por unidad a la principal de hoy', function (): void {
+    $algodon = app(RegistradorDeProducto::class)->registrar(
+        atributos: [
+            'nombre'                 => 'ALGODON',
+            'tipo'                   => TipoItem::Insumo,
+            'categoria_id'           => categoriaDelAlta('DES')->id,
+            'unidad_dispensacion_id' => unidadDelAlta('UND')->id,
+            'stock_infinito'         => true,
+        ],
+        formas: [[
+            'unidad_id'                 => unidadDelAlta('ROLLO')->id,
+            'unidades_por_presentacion' => '400',
+            'principal'                 => false,
+            'minimo'                    => null,
+        ]],
+        sueltaPrincipal: true,
+        minimoSuelto: Decimal::de('1.00'),
+        lugares: null,
+        motivo: 'PRECIO DEL ALTA DEL PRODUCTO',
+    )['producto'];
+
+    /*
+     * El rollo pasa a ser la principal; el mínimo guardado sigue siendo el
+     * de la bolita. El rollo sale a L 1 × 400 y la bolita, que ya no manda,
+     * lleva el recargo de la suelta que se guardó con ella (el 25 % de
+     * «Márgenes y recargos»), igual que en un ajuste automático.
+     */
+    ItemPresentacion::query()->where('item_id', $algodon->id)->update(['es_predeterminada' => true]);
+
+    $minimos = app(PreciosDesdeLosMinimos::class)->minimosDe($algodon->refresh(), now());
+
+    expect($minimos['suelta']?->redondeado(2))->toBe('1.25')
+        ->and($minimos['envases'][PreciosDesdeLosMinimos::clave(unidadDelAlta('ROLLO')->id, Decimal::de('400'))]->redondeado(2))->toBe('400.00');
+})->note('Mauricio, 2-dic-2026: la ficha mostraba el ROLLO X 400 a L 1 y la bolita a L 0.00, el mínimo de la bolita leído como si fuera el del rollo. Con el precio de cada forma escrito, cada una queda con el suyo.');

@@ -218,11 +218,21 @@ final class PreciosDesdeLosMinimos
             ->where('item_id', $item->id)
             ->get();
 
+        /*
+         * El mínimo guardado es el de la forma que era la principal al
+         * escribirlo (`contenido`). Si después la principal cambió —la
+         * bolita a L 1 y ahora manda el ROLLO X 400—, se lleva por unidad
+         * a la de hoy, como en `ReajustadorDePrecios`. Sin esto la ficha
+         * mostraba el rollo a L 1 y la bolita a L 0.00 (2-dic-2026).
+         */
+        $principal = $this->calculadora->principalEntre($this->calculadora->envasesDe($presentaciones));
+        $contenido = $principal instanceof ItemPresentacion ? Decimal::de($principal->unidades_por_presentacion) : Decimal::de('1');
+
         try {
             $precios = $this->calculadora->desdeElMinimo(
                 item: $item,
                 presentaciones: $presentaciones,
-                minimoDeLaPrincipal: Decimal::de($guardado->minimo),
+                minimoDeLaPrincipal: $guardado->minimoPara($contenido),
                 fecha: $fecha,
                 recargoEnvase: Decimal::de($guardado->recargo_envase),
                 recargoSuelta: Decimal::de($guardado->recargo_suelta),

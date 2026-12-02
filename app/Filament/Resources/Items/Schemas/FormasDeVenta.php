@@ -15,6 +15,7 @@ use App\Domain\ValueObjects\PreciosPorForma;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
+use App\Models\PrecioMinimo;
 use App\Models\Producto;
 use App\Models\Unidad;
 use App\Services\FormasDeCobro;
@@ -23,6 +24,8 @@ use App\Services\SincronizadorDeFormasDeVenta;
 use App\Support\ContextoSede;
 use App\Support\LoQueCubreElPrecio;
 use App\Support\NumeroDeFormulario;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
@@ -38,6 +41,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Enums\Alignment;
 use Filament\Support\Enums\Size;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
@@ -152,6 +156,12 @@ final class FormasDeVenta
     public const LA_SUELTA = 'suelta';
 
     /**
+     * Desde cuándo rigen los precios que muestra la tabla, si no es hoy.
+     * Solo para mostrar: no se guarda.
+     */
+    public const RIGE_DESDE = 'precios_rigen_desde';
+
+    /**
      * Los envases que se agregan con un clic, por el código de su
      * unidad. Si el hospital no tiene esa unidad, el botón no sale.
      */
@@ -169,6 +179,9 @@ final class FormasDeVenta
         return [
             Hidden::make(self::SUELTA_PRINCIPAL)
                 ->default(false),
+
+            Hidden::make(self::RIGE_DESDE)
+                ->dehydrated(false),
 
             Repeater::make(self::CAMPO)
                 ->label('Formas de venta y precios')
@@ -370,7 +383,7 @@ final class FormasDeVenta
                 ->maxLength(150)
                 ->autocomplete(false)
                 ->placeholder('PRECIO NUEVO DEL PROVEEDOR, AJUSTE DE LA LISTA DEL HOSPITAL…')
-                ->helperText('Rige desde hoy. Lo de antes queda en el historial de precios.')
+                ->helperText('Rige desde hoy; si hoy ya se cobró con el precio de hoy, desde mañana. Lo de antes queda en el historial de precios.')
                 ->columnSpanFull()
                 ->visible(fn (Get $get, string $operation): bool => $operation === 'edit'
                     && self::cambiaronLosPrecios($get(self::CAMPO))),
@@ -435,7 +448,9 @@ final class FormasDeVenta
          * de quien mira, que es el que se cobra en su mostrador. La suelta
          * va primero, en su propia fila.
          */
-        $minimos = app(PreciosDesdeLosMinimos::class)->minimosDe($item, now(), ContextoSede::actualId());
+        $sedeId = ContextoSede::actualId();
+        $desde = self::desdeCuandoRigeLoUltimo($item, $sedeId);
+        $minimos = app(PreciosDesdeLosMinimos::class)->minimosDe($item, $desde ?? now(), $sedeId);
         $conPrecio = [self::LA_SUELTA => self::filaDeLaSuelta($item->unidad_dispensacion_id, $minimos['suelta']?->redondeado(2))];
 
         foreach ($filas as $clave => $fila) {
@@ -448,7 +463,34 @@ final class FormasDeVenta
         return [
             self::CAMPO            => $conPrecio,
             self::SUELTA_PRINCIPAL => $filas !== [] && $ningunaMarcada,
+            self::RIGE_DESDE       => $desde?->format('d/m/Y'),
         ];
+    }
+
+    /**
+     * Si lo último que se escribió rige más adelante —con el precio de hoy
+     * ya se cobró y el nuevo arranca mañana—, el día en que arranca. La
+     * ficha muestra ESO: es lo que se escribió, y mostrar el de hoy hacía
+     * creer que no se había guardado (Mauricio, 2-dic-2026). `null` si lo
+     * último ya rige.
+     */
+    private static function desdeCuandoRigeLoUltimo(Item $item, ?int $sedeId): ?CarbonInterface
+    {
+        $hoy = now()->startOfDay();
+
+        $ultimo = PrecioMinimo::query()
+            ->where('item_id', $item->id)
+            ->where(function (Builder $consulta) use ($sedeId): void {
+                $consulta->whereNull('sede_id');
+
+                if ($sedeId !== null) {
+                    $consulta->orWhere('sede_id', $sedeId);
+                }
+            })
+            ->whereDate('vigencia_desde', '>', $hoy->toDateString())
+            ->max('vigencia_desde');
+
+        return is_string($ultimo) ? Carbon::parse($ultimo)->startOfDay() : null;
     }
 
     /**
@@ -972,10 +1014,15 @@ final class FormasDeVenta
     private static function notaDelPrecio(Get $get): HtmlString
     {
         $calculo = self::calculo($get, '');
+        $desde = $get(self::RIGE_DESDE);
 
-        return self::enGris($calculo instanceof PreciosPorForma
+        $texto = $calculo instanceof PreciosPorForma
             ? LoQueCubreElPrecio::explicacion($calculo->cubre)
-            : $calculo);
+            : $calculo;
+
+        return self::enGris(is_string($desde) && $desde !== ''
+            ? "Estos precios rigen desde el {$desde}: hoy ya se cobró con los de antes. ".$texto
+            : $texto);
     }
 
     private static function enGris(string $texto): HtmlString
