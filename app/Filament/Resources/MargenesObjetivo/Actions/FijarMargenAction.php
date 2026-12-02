@@ -22,6 +22,7 @@ use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * «Fijar un margen nuevo» — la única forma de cambiar el margen.
@@ -239,6 +240,40 @@ final class FijarMargenAction
                         .'. Rige desde el '.$margen->vigencia_desde->format('d/m/Y').'.')
                     ->send();
             });
+    }
+
+    /**
+     * «Cambiar» en la fila vigente de cada tipo (2-dic-2026).
+     *
+     * Mauricio: «¿no se puede editar esto?». La fila no se edita —es la
+     * explicación de los precios de ayer—, pero cambiarla tiene que estar
+     * donde se mira: es la misma ventana de «Fijar un margen nuevo», ya
+     * con el tipo y sus números de hoy. Guardar cierra la fila de hoy y
+     * abre una nueva; el historial queda.
+     */
+    public static function cambiar(): Action
+    {
+        return self::make()
+            ->name('cambiarMargen')
+            ->label('Cambiar')
+            ->icon(Heroicon::OutlinedPencilSquare)
+            ->color('primary')
+            ->modalHeading(fn (MargenObjetivo $record): string => 'Cambiar · '.($record->tipo_item?->etiqueta() ?? 'Todo lo demás'))
+            ->fillForm(function (MargenObjetivo $record): array {
+                $cubre = $record->cubreDescuento();
+
+                return [
+                    'tipo_item'      => $record->tipo_item?->value,
+                    'porcentaje'     => self::porciento($record->fraccion()),
+                    'recargo_envase' => self::porciento($record->recargoEnvase()),
+                    'recargo_suelta' => self::porciento($record->recargoSuelta()),
+                    'cubre_modo'     => $cubre instanceof Decimal ? 'fijo' : 'todo',
+                    'cubre'          => $cubre instanceof Decimal ? self::porciento($cubre) : null,
+                    'vigencia_desde' => now()->toDateString(),
+                ];
+            })
+            ->visible(fn (MargenObjetivo $record): bool => $record->vigencia_hasta === null
+                && Gate::allows('create', MargenObjetivo::class));
     }
 
     /**

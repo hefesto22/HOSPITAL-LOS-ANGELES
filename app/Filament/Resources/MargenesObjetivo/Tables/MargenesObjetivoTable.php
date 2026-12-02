@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\MargenesObjetivo\Tables;
 
 use App\Domain\ValueObjects\Decimal;
+use App\Filament\Resources\MargenesObjetivo\Actions\FijarMargenAction;
 use App\Models\MargenObjetivo;
 use App\Support\LoQueCubreElPrecio;
 use Filament\Tables\Columns\TextColumn;
@@ -101,8 +102,15 @@ final class MargenesObjetivoTable
                         ? 'success'
                         : 'gray'),
 
+                /*
+                 * Corto en la tabla y entero al pasar el mouse: con la
+                 * columna del descuento de ley, el texto completo
+                 * apretaba la fila a una palabra por renglón.
+                 */
                 TextColumn::make('motivo')
                     ->label('Por qué')
+                    ->limit(60)
+                    ->tooltip(fn (MargenObjetivo $record): string => $record->motivo)
                     ->wrap()
                     ->toggleable(),
             ])
@@ -113,7 +121,7 @@ final class MargenesObjetivoTable
              */
             ->defaultSort('vigencia_desde', 'desc')
             ->paginated([25, 50])
-            ->recordActions([])
+            ->recordActions([FijarMargenAction::cambiar()])
             ->toolbarActions([])
             ->emptyStateHeading('Todavía no hay ningún margen definido')
             ->emptyStateDescription(
