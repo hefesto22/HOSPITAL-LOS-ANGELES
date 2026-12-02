@@ -243,34 +243,66 @@ final class FijarMargenAction
     }
 
     /**
-     * «Cambiar» en la fila vigente de cada tipo (2-dic-2026).
+     * «Cambiar» en la fila de cada tipo: un solo porcentaje, en su lugar
+     * (2-dic-2026).
      *
-     * Mauricio: «¿no se puede editar esto?». La fila no se edita —es la
-     * explicación de los precios de ayer—, pero cambiarla tiene que estar
-     * donde se mira: es la misma ventana de «Fijar un margen nuevo», ya
-     * con el tipo y sus números de hoy. Guardar cierra la fila de hoy y
-     * abre una nueva; el historial queda.
+     * Mauricio: «no debe crearse uno nuevo, debe reemplazarse el
+     * existente» y «solo debe haber un porcentaje; el resto no se ve
+     * afectado por esto». La ventana pide únicamente cuánto del descuento
+     * de ley va dentro del precio; el margen, los recargos y el porqué de
+     * la fila quedan como estaban (`FijadorDeMargenObjetivo::cambiarLoQueCubre`).
+     * Lo que explica cada precio de ayer ya está escrito en el precio mismo.
      */
     public static function cambiar(): Action
     {
-        return self::make()
-            ->name('cambiarMargen')
+        return Action::make('cambiarMargen')
             ->label('Cambiar')
             ->icon(Heroicon::OutlinedPencilSquare)
-            ->color('primary')
-            ->modalHeading(fn (MargenObjetivo $record): string => 'Cambiar · '.($record->tipo_item?->etiqueta() ?? 'Todo lo demás'))
+            ->button()
+            ->size('sm')
+            ->modalHeading(fn (MargenObjetivo $record): string => $record->tipo_item?->etiqueta() ?? 'Todo lo demás')
+            ->modalDescription('Rige desde ya. Los precios de farmacia de este tipo se recalculan solos en unos segundos.')
+            ->modalWidth('md')
+            ->modalSubmitActionLabel('Guardar')
             ->fillForm(function (MargenObjetivo $record): array {
                 $cubre = $record->cubreDescuento();
 
-                return [
-                    'tipo_item'      => $record->tipo_item?->value,
-                    'porcentaje'     => self::porciento($record->fraccion()),
-                    'recargo_envase' => self::porciento($record->recargoEnvase()),
-                    'recargo_suelta' => self::porciento($record->recargoSuelta()),
-                    'cubre_modo'     => $cubre instanceof Decimal ? 'fijo' : 'todo',
-                    'cubre'          => $cubre instanceof Decimal ? self::porciento($cubre) : null,
-                    'vigencia_desde' => now()->toDateString(),
-                ];
+                return ['cubre' => $cubre instanceof Decimal ? self::porciento($cubre) : null];
+            })
+            ->schema([
+                TextInput::make('cubre')
+                    ->label('Descuento de ley dentro del precio')
+                    ->suffix('%')
+                    ->placeholder('Todo el de ley')
+                    ->autofocus()
+                    ->rule('regex:/^\d{1,2}(\.\d{1,2})?$/')
+                    ->validationMessages(['regex' => 'Solo el número, de 0 a 99: 0, 20 o 25.5.'])
+                    ->helperText(
+                        '0 = lo escrito en cada producto es el precio de todos, y la tercera y la cuarta edad '
+                        .'reciben su descuento de verdad. Vacío = el precio sube para cubrir todo el descuento de ley.'
+                    ),
+            ])
+            ->action(function (array $data, Action $action, MargenObjetivo $record, FijadorDeMargenObjetivo $fijador): void {
+                try {
+                    $margen = $fijador->cambiarLoQueCubre($record, self::fraccionONula($data['cubre'] ?? null));
+                } catch (MargenNoFijableException $e) {
+                    Notification::make()
+                        ->danger()
+                        ->title('No se guardó')
+                        ->body($e->getMessage())
+                        ->persistent()
+                        ->send();
+
+                    $action->halt();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->success()
+                    ->title('Descuento de ley dentro del precio: '.LoQueCubreElPrecio::rotulo($margen->cubreDescuento()))
+                    ->body(LoQueCubreElPrecio::explicacion($margen->cubreDescuento()))
+                    ->send();
             })
             ->visible(fn (MargenObjetivo $record): bool => $record->vigencia_hasta === null
                 && Gate::allows('create', MargenObjetivo::class));

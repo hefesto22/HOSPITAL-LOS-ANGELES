@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Domain\Enums\RangoEdad;
+use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PrecioNoFijableException;
 use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\Decimal;
@@ -134,9 +135,12 @@ final class ReajustadorDePrecios
      * Cada producto en su propia transacción: si uno no se puede ajustar
      * —tiene un precio programado para más adelante—, los demás siguen.
      *
+     * @param TipoItem|null $soloDelTipo cuando el cambio es de un solo tipo («Márgenes y recargos»)
+     * @param string|null $porQue lo que cambió; nulo = se averigua producto por producto
+     *
      * @return int cuántos productos cambiaron de precio
      */
-    public function alDescuentoPorEdad(CarbonInterface $dia): int
+    public function alDescuentoPorEdad(CarbonInterface $dia, ?TipoItem $soloDelTipo = null, ?string $porQue = null): int
     {
         $ids = PrecioMinimo::query()
             ->vigentesEn($dia)
@@ -149,11 +153,15 @@ final class ReajustadorDePrecios
         $cambiaron = 0;
 
         foreach (array_chunk($ids, 100) as $tanda) {
-            $productos = Item::query()->with('unidadDispensacion')->whereIn('id', $tanda)->get();
+            $consulta = Item::query()->with('unidadDispensacion')->whereIn('id', $tanda);
 
-            foreach ($productos as $item) {
+            if ($soloDelTipo instanceof TipoItem) {
+                $consulta->where('tipo', $soloDelTipo->value);
+            }
+
+            foreach ($consulta->get() as $item) {
                 try {
-                    if ($this->reajustar($item, $dia, $this->porQueCambioElDescuento($item, $dia)) !== []) {
+                    if ($this->reajustar($item, $dia, $porQue ?? $this->porQueCambioElDescuento($item, $dia)) !== []) {
                         $cambiaron++;
                     }
                 } catch (SihlaException $e) {

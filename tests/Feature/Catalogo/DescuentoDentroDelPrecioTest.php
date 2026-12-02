@@ -226,6 +226,53 @@ it('🔴 la base rechaza un porcentaje fuera de rango aunque no pase por el fija
 })->with(['uno' => '1.0000', 'negativo' => '-0.1000'])
     ->throws(QueryException::class, 'margenes_objetivo_cubre_descuento_en_rango');
 
+it('🔴 «Cambiar» toca solo el porcentaje, en su lugar, y recalcula solo ese tipo con el porqué', function (): void {
+    $cola = Queue::fake();
+    margenDelCubre(null);
+    $jeringa = jeringaDelCubre();
+    $margen = MargenObjetivo::query()->firstOrFail();
+
+    app(FijadorDeMargenObjetivo::class)->cambiarLoQueCubre($margen, Decimal::cero());
+
+    $margen->refresh();
+
+    expect(MargenObjetivo::query()->count())->toBe(1)
+        ->and($margen->cubreDescuento()?->paraBase(4))->toBe('0.0000')
+        ->and($margen->fraccion()->paraBase(4))->toBe('1.2000')
+        ->and($margen->recargoEnvase()->paraBase(4))->toBe('0.1000')
+        ->and($margen->recargoSuelta()->paraBase(4))->toBe('0.2500')
+        ->and($margen->motivo)->toBe('Default de la instalación para esta prueba');
+
+    $trabajo = $cola->pushed(AjustarPreciosAlDescuentoPorEdad::class)->first();
+
+    expect($trabajo)->toBeInstanceOf(AjustarPreciosAlDescuentoPorEdad::class);
+    assert($trabajo instanceof AjustarPreciosAlDescuentoPorEdad);
+
+    expect($trabajo->tipo)->toBe(TipoItem::Insumo);
+
+    $trabajo->handle(app(ReajustadorDePrecios::class));
+
+    expect(preciosDelCubre($jeringa)['suelta']['lista'])->toBe('8.00')
+        ->and(app(ResumenDePrecios::class)->de($jeringa, null, now())['porQue'])
+        ->toContain('TODO EL DE LEY → 0 %');
+})->note('Mauricio: «no debe crearse uno nuevo, debe reemplazarse el existente» y «solo debe haber un porcentaje, el resto no se ve afectado».');
+
+it('«Cambiar» sin tocar lo que cubre no recalcula nada', function (): void {
+    Queue::fake();
+    margenDelCubre('0.0000');
+
+    app(FijadorDeMargenObjetivo::class)->cambiar(
+        margen: MargenObjetivo::query()->firstOrFail(),
+        fraccion: Decimal::de('1.2'),
+        recargoEnvase: Decimal::de('0.12'),
+        recargoSuelta: Decimal::de('0.25'),
+        cubreDescuento: Decimal::cero(),
+        motivo: 'SOLO EL BLISTER',
+    );
+
+    Queue::assertNotPushed(AjustarPreciosAlDescuentoPorEdad::class);
+})->note('Los recargos van con cada precio al fijarlo: cambiarlos acá no reescribe los precios que ya existen.');
+
 // ── Los descuentos del hospital en farmacia ─────────────────────────────
 
 it('🔴 el descuento del hospital en farmacia se achica en la misma proporción', function (?string $cubre, string $joven, string $tercera, string $cuarta): void {

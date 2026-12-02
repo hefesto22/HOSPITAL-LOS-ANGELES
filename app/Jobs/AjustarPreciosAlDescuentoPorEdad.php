@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
+use App\Domain\Enums\TipoItem;
 use App\Services\ReajustadorDePrecios;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -32,8 +33,17 @@ final class AjustarPreciosAlDescuentoPorEdad implements ShouldQueue
 
     public int $timeout = 600;
 
+    /**
+     * @param TipoItem|null $tipo solo los productos de este tipo; nulo = todos
+     * @param string|null $porQue lo que cambió, para el historial; nulo = se averigua
+     */
+    public function __construct(
+        public ?TipoItem $tipo = null,
+        public ?string $porQue = null,
+    ) {}
+
     public function handle(ReajustadorDePrecios $reajustador): void
     {
-        $reajustador->alDescuentoPorEdad(now());
+        $reajustador->alDescuentoPorEdad(now(), $this->tipo, $this->porQue);
     }
 }

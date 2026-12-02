@@ -157,6 +157,77 @@ final class FijadorDeMargenObjetivo
     }
 
     /**
+     * Cambia el margen de un tipo EN SU LUGAR (2-dic-2026).
+     *
+     * Mauricio: «no debe crearse uno nuevo, debe reemplazarse el
+     * existente». Es configuración: lo que explica cada precio ya fijado
+     * quedó escrito en el precio mismo, así que reescribir esta fila no
+     * deja ningún precio sin explicación. Si cambia lo que cubre del
+     * descuento de ley, los precios de farmacia de ese tipo se recalculan
+     * en la cola, con el porqué en el historial de cada uno.
+     *
+     * @param Decimal|null $cubreDescuento fracción; nulo = todo el de ley
+     * @param string|null $motivo vacío = se queda el que tenía
+     *
+     * @throws MargenNoFijableException
+     */
+    public function cambiar(
+        MargenObjetivo $margen,
+        Decimal $fraccion,
+        Decimal $recargoEnvase,
+        Decimal $recargoSuelta,
+        ?Decimal $cubreDescuento,
+        ?string $motivo,
+    ): MargenObjetivo {
+        if ($cubreDescuento instanceof Decimal && ($cubreDescuento->esNegativo() || ! $cubreDescuento->menorQue('1'))) {
+            throw MargenNoFijableException::cubreFueraDeRango($cubreDescuento->comoPorcentaje());
+        }
+
+        $antes = $margen->cubreDescuento();
+        $motivo = $motivo === null ? '' : trim($motivo);
+
+        $margen->update([
+            'porcentaje'      => $fraccion->paraBase(4),
+            'recargo_envase'  => $recargoEnvase->paraBase(4),
+            'recargo_suelta'  => $recargoSuelta->paraBase(4),
+            'cubre_descuento' => $cubreDescuento?->paraBase(4),
+            'motivo'          => $motivo === '' ? $margen->motivo : $motivo,
+        ]);
+
+        if (! self::mismoCubre($antes, $cubreDescuento)) {
+            AjustarPreciosAlDescuentoPorEdad::dispatch(
+                $margen->tipo_item,
+                'CAMBIÓ LO QUE EL PRECIO CUBRE DEL DESCUENTO DE LEY ('
+                    .ReajustadorDePrecios::cubreComoTexto($antes).' → '.ReajustadorDePrecios::cubreComoTexto($cubreDescuento).')',
+            )->afterCommit();
+        }
+
+        return $margen;
+    }
+
+    /**
+     * Solo cuánto del descuento de ley va dentro del precio; el margen, los
+     * recargos y el porqué de la fila quedan como estaban (Mauricio,
+     * 2-dic-2026: «solo debe haber un porcentaje, el resto no se ve
+     * afectado por esto»).
+     *
+     * @param Decimal|null $cubreDescuento fracción; nulo = todo el de ley
+     *
+     * @throws MargenNoFijableException
+     */
+    public function cambiarLoQueCubre(MargenObjetivo $margen, ?Decimal $cubreDescuento): MargenObjetivo
+    {
+        return $this->cambiar(
+            margen: $margen,
+            fraccion: $margen->fraccion(),
+            recargoEnvase: $margen->recargoEnvase(),
+            recargoSuelta: $margen->recargoSuelta(),
+            cubreDescuento: $cubreDescuento,
+            motivo: null,
+        );
+    }
+
+    /**
      * Nulo y nulo son lo mismo («todo el de ley»); nulo y 0 % no.
      */
     private static function mismoCubre(?Decimal $una, ?Decimal $otra): bool
