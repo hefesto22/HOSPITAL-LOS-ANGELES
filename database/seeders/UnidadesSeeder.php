@@ -77,6 +77,13 @@ class UnidadesSeeder extends Seeder
         'CM'    => ['CENTÍMETRO', 'cm', MagnitudDeMedida::Longitud, true],
         'METRO' => ['METRO', 'm', MagnitudDeMedida::Longitud, true],
 
+        /*
+         * El papel para esterilizar viene en rollos de 200 yardas y se
+         * cobra la yarda (lista de insumos, 2-dic-2026). En una base con
+         * datos la agrega `2026_12_02_100000_la_yarda_de_la_lista_de_insumos`.
+         */
+        'YARDA' => ['YARDA', 'yd', MagnitudDeMedida::Longitud, true],
+
         // ── Tiempo ────────────────────────────────────────────────────
         /*
          * El oxígeno y el alquiler de equipo se cobran por hora o por
