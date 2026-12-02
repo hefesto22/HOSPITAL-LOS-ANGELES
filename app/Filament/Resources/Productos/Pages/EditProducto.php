@@ -7,17 +7,23 @@ namespace App\Filament\Resources\Productos\Pages;
 use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\CambiosDeFormasDeVenta;
 use App\Domain\ValueObjects\Monto;
+use App\Domain\ValueObjects\PrecioDeForma;
+use App\Domain\ValueObjects\PreciosPorForma;
 use App\Filament\Resources\Items\Pages\EditItem;
 use App\Filament\Resources\Items\Schemas\FormasDeVenta;
 use App\Filament\Resources\Productos\ProductoResource;
 use App\Models\Item;
 use App\Models\PrecioMinimo;
+use App\Models\Sede;
 use App\Models\Tarifario;
+use App\Services\CambiadorDePrecioDesdeLaFicha;
 use App\Services\CambiadorDeStockInfinito;
 use App\Services\ReajustadorDePrecios;
 use App\Services\SincronizadorDeFormasDeVenta;
 use App\Services\SincronizadorDePrincipiosActivos;
 use App\Services\UbicadorDeProducto;
+use App\Support\ContextoSede;
+use App\Support\NumeroDeFormulario;
 use Carbon\CarbonInterface;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
@@ -103,6 +109,25 @@ class EditProducto extends EditItem
 
         /*
          * ─────────────────────────────────────────────────────────────
+         * EL PRECIO DE CADA FORMA, DESDE LA FICHA (2-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * Mauricio: «de acá que se cambie el precio a cada presentación».
+         * Solo si alguno quedó distinto de como abrió la ficha; si no, los
+         * envases que cambiaron se ajustan solos desde el mínimo guardado,
+         * como siempre.
+         */
+        $cambiaElPrecio = FormasDeVenta::cambiaronLosPrecios(
+            $data[FormasDeVenta::CAMPO] ?? null,
+            $data[FormasDeVenta::MINIMO_SUELTA] ?? null,
+            $data[FormasDeVenta::MINIMO_SUELTA_ERA] ?? null,
+        );
+        $minimoSuelto = NumeroDeFormulario::aDecimal($data[FormasDeVenta::MINIMO_SUELTA] ?? null);
+        $minimosPorEnvase = FormasDeVenta::minimosPorEnvase($data[FormasDeVenta::CAMPO] ?? null);
+        $motivoDelPrecio = is_string($data[FormasDeVenta::MOTIVO] ?? null) ? $data[FormasDeVenta::MOTIVO] : '';
+
+        /*
+         * ─────────────────────────────────────────────────────────────
          * EL STOCK INFINITO NO SE GUARDA COMO UN CAMPO MÁS (13-oct-2026)
          * ─────────────────────────────────────────────────────────────
          *
@@ -123,6 +148,9 @@ class EditProducto extends EditItem
         unset(
             $data[FormasDeVenta::CAMPO],
             $data[FormasDeVenta::SUELTA_PRINCIPAL],
+            $data[FormasDeVenta::MINIMO_SUELTA],
+            $data[FormasDeVenta::MINIMO_SUELTA_ERA],
+            $data[FormasDeVenta::MOTIVO],
             $data['stock_infinito'],
             $data['ubicaciones'],
         );
@@ -130,8 +158,25 @@ class EditProducto extends EditItem
         $cambios = new CambiosDeFormasDeVenta;
         $reajustes = [];
 
+        /** @var array{precios: PreciosPorForma, desde: CarbonInterface, sede: Sede|null}|null $precioNuevo */
+        $precioNuevo = null;
+
         try {
-            $guardado = DB::transaction(function () use ($record, $data, $formas, $sueltaPrincipal, $infinito, $lugares, &$cambios, &$reajustes): Model {
+            $guardado = DB::transaction(function () use (
+                $record,
+                $data,
+                $formas,
+                $sueltaPrincipal,
+                $infinito,
+                $lugares,
+                $cambiaElPrecio,
+                $minimoSuelto,
+                $minimosPorEnvase,
+                $motivoDelPrecio,
+                &$cambios,
+                &$reajustes,
+                &$precioNuevo,
+            ): Model {
                 $guardado = parent::handleRecordUpdate($record, $data);
 
                 if ($guardado instanceof Item) {
@@ -151,6 +196,21 @@ class EditProducto extends EditItem
                      */
                     if ($cambios->hayCambios()) {
                         $reajustes = app(ReajustadorDePrecios::class)->reajustar($guardado, now(), $cambios->porQue());
+                    }
+
+                    /*
+                     * Después de los envases: el precio escrito se calcula
+                     * con los envases como quedaron, y reemplaza lo que el
+                     * ajuste acaba de escribir hoy.
+                     */
+                    if ($cambiaElPrecio) {
+                        $precioNuevo = app(CambiadorDePrecioDesdeLaFicha::class)->cambiar(
+                            $guardado,
+                            $minimoSuelto,
+                            $minimosPorEnvase,
+                            ContextoSede::actualId(),
+                            $motivoDelPrecio,
+                        );
                     }
 
                     if ($infinito !== null && (bool) $guardado->stock_infinito !== $infinito) {
@@ -185,7 +245,27 @@ class EditProducto extends EditItem
             throw new Halt;
         }
 
-        $this->avisarLoQueCambio($cambios, $reajustes, $guardado);
+        if ($precioNuevo !== null) {
+            $deHoy = ! $precioNuevo['desde']->isAfter(now()->startOfDay());
+
+            Notification::make()
+                ->success()
+                ->title($deHoy
+                    ? 'Precios guardados · rigen desde hoy'
+                    : 'Precios guardados · rigen desde el '.$precioNuevo['desde']->format('d/m/Y'))
+                ->body(($deHoy ? '' : 'Hoy ya se cobró con el precio de hoy, así que el nuevo arranca mañana. ')
+                    .implode(' · ', array_map(
+                        static fn (PrecioDeForma $forma): string => $forma->rotulo.' '.$forma->lista->formateado(),
+                        $precioNuevo['precios']->formas,
+                    )))
+                ->send();
+        }
+
+        /*
+         * Con un precio escrito, lo que el ajuste automático hizo con los
+         * envases ya no rige: se dice solo lo que pasó en el estante.
+         */
+        $this->avisarLoQueCambio($cambios, $precioNuevo === null ? $reajustes : [], $guardado);
 
         return $guardado;
     }

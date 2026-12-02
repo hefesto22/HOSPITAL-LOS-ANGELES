@@ -10,6 +10,7 @@ use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PrecioNoFijableException;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\PrecioDeForma;
+use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Producto;
@@ -17,6 +18,7 @@ use App\Models\Unidad;
 use App\Services\FormasDeCobro;
 use App\Services\PreciosDesdeLosMinimos;
 use App\Services\SincronizadorDeFormasDeVenta;
+use App\Support\ContextoSede;
 use App\Support\LoQueCubreElPrecio;
 use App\Support\NumeroDeFormulario;
 use Closure;
@@ -93,8 +95,14 @@ use Illuminate\Support\Str;
  * rápido». Cada forma lleva su «Precio», como en la hoja
  * de precios del hospital, y debajo se ve en vivo lo que queda: la lista
  * y lo que paga cada edad. Se guarda con el producto
- * (`RegistradorDeProducto`); en la ficha ya guardada el precio se cambia
- * con «Cambiar el precio», que lleva sede, fecha y motivo.
+ * (`RegistradorDeProducto`).
+ *
+ * Y desde el mismo día también en la ficha ya guardada (Mauricio: «de
+ * acá que se cambie el precio a cada presentación, así más fácil»): cada
+ * forma abre con su precio escrito, el que cambia dice cuánto era, y
+ * solo entonces aparece «Por qué cambia el precio». Se guarda con la
+ * ficha (`CambiadorDePrecioDesdeLaFicha`). «Cambiar el precio», en
+ * «Precios», sigue ahí para elegir la fecha o los recargos.
  *
  *   · La principal es obligatoria.
  *   · Las más chicas —la suelta, el blíster de una caja— son opcionales:
@@ -110,6 +118,17 @@ final class FormasDeVenta
      * su fila, como `minimo`.
      */
     public const MINIMO_SUELTA = 'minimo_suelta';
+
+    /**
+     * Lo que valía la suelta al abrir la ficha; el de cada envase va en
+     * su fila, como `minimo_era`. Es lo que dice si un precio cambió.
+     */
+    public const MINIMO_SUELTA_ERA = 'minimo_suelta_era';
+
+    /**
+     * El porqué de un precio cambiado en la ficha.
+     */
+    public const MOTIVO = 'precio_motivo';
 
     /**
      * Si la principal es la unidad suelta —la bolsa de suero, la
@@ -141,8 +160,10 @@ final class FormasDeVenta
             Hidden::make(self::SUELTA_PRINCIPAL)
                 ->default(false),
 
+            Hidden::make(self::MINIMO_SUELTA_ERA),
+
             Placeholder::make('forma_suelta')
-                ->label('Formas de venta')
+                ->label('Formas de venta y precios')
                 ->hintIcon(
                     'heroicon-o-information-circle',
                     'Cómo sale del estante. La unidad suelta la da «Se dispensa en»; cada envase que '
@@ -150,9 +171,7 @@ final class FormasDeVenta
                     .'que lo trae. La estrella marca la principal: la caja en las tabletas, el frasco '
                     .'en un jarabe, la bolsa en un suero.',
                 )
-                ->columnSpan(fn (string $operation): array|string => $operation === 'create'
-                    ? ['default' => 'full', 'lg' => 4]
-                    : 'full')
+                ->columnSpan(['default' => 'full', 'lg' => 4])
                 ->content(fn (Get $get): HtmlString => self::laSuelta(
                     $get('unidad_dispensacion_id'),
                     self::principalEfectiva($get(self::CAMPO), $get(self::SUELTA_PRINCIPAL)) === self::LA_SUELTA,
@@ -161,14 +180,20 @@ final class FormasDeVenta
 
             TextInput::make(self::MINIMO_SUELTA)
                 ->label('Precio')
-                ->visibleOn('create')
                 ->columnSpan(['default' => 'full', 'lg' => 2])
                 ->prefix('L')
                 ->numeric()
                 ->minValue(0.01)
                 ->live(onBlur: true)
-                ->required(fn (Get $get): bool => self::laPrincipalEs($get, self::LA_SUELTA))
+                /*
+                 * Obligatorio solo en el alta: en la ficha, un producto sin
+                 * precio —un kit de laboratorio, que no se vende— tiene que
+                 * poder guardarse igual.
+                 */
+                ->required(fn (Get $get, string $operation): bool => $operation === 'create'
+                    && self::laPrincipalEs($get, self::LA_SUELTA))
                 ->placeholder(fn (Get $get): string => self::laPrincipalEs($get, self::LA_SUELTA) ? '0.00' : 'Opcional')
+                ->helperText(fn (Get $get): ?string => self::antes($get(self::MINIMO_SUELTA), $get(self::MINIMO_SUELTA_ERA)))
                 ->hintIcon(
                     'heroicon-o-information-circle',
                     'El precio de esta forma, como en la hoja de precios. Debajo se ve lo que paga '
@@ -183,18 +208,12 @@ final class FormasDeVenta
                  * visibles: la tabla las empareja por posición, y los
                  * `Hidden` no cuentan.
                  */
-                ->table(fn (string $operation): array => $operation === 'create'
-                    ? [
-                        TableColumn::make('Envase')->width('22%')->markAsRequired(),
-                        TableColumn::make('Trae')->width('16%')->markAsRequired(),
-                        TableColumn::make('Precio')->width('18%'),
-                        TableColumn::make('Así se vende')->width('44%'),
-                    ]
-                    : [
-                        TableColumn::make('Envase')->width('26%')->markAsRequired(),
-                        TableColumn::make('Trae')->width('20%')->markAsRequired(),
-                        TableColumn::make('Así se vende')->width('54%'),
-                    ])
+                ->table([
+                    TableColumn::make('Envase')->width('22%')->markAsRequired(),
+                    TableColumn::make('Trae')->width('16%')->markAsRequired(),
+                    TableColumn::make('Precio')->width('18%'),
+                    TableColumn::make('Así se vende')->width('44%'),
+                ])
                 ->schema([
                     Hidden::make('presentacion_id'),
                     Hidden::make('usada'),
@@ -205,6 +224,7 @@ final class FormasDeVenta
                      */
                     Hidden::make('era'),
                     Hidden::make('era_clave'),
+                    Hidden::make('minimo_era'),
 
                     Select::make('unidad_id')
                         ->hiddenLabel()
@@ -237,18 +257,19 @@ final class FormasDeVenta
 
                     TextInput::make('minimo')
                         ->hiddenLabel()
-                        ->visibleOn('create')
                         ->prefix('L')
                         ->numeric()
                         ->minValue(0.01)
                         ->live(onBlur: true)
-                        ->required(fn (Get $get, TextInput $component): bool => self::esLaPrincipal($get, $component))
+                        ->required(fn (Get $get, TextInput $component, string $operation): bool => $operation === 'create'
+                            && self::esLaPrincipal($get, $component))
                         ->disabled(fn (Get $get, TextInput $component): bool => self::esMasGrandeQueLaPrincipal($get, $component))
                         ->placeholder(fn (Get $get, TextInput $component): string => match (true) {
                             self::esMasGrandeQueLaPrincipal($get, $component) => 'Sale de la principal',
                             self::esLaPrincipal($get, $component)             => '0.00',
                             default                                           => 'Opcional',
-                        }),
+                        })
+                        ->helperText(fn (Get $get): ?string => self::antes($get('minimo'), $get('minimo_era'))),
 
                     Placeholder::make('asi_se_vende')
                         ->hiddenLabel()
@@ -279,9 +300,24 @@ final class FormasDeVenta
 
             Placeholder::make('asi_queda_el_precio')
                 ->label('Así queda el precio')
-                ->visibleOn('create')
                 ->columnSpanFull()
                 ->content(fn (Get $get): HtmlString => self::vistaPrevia($get)),
+
+            /*
+             * Solo en la ficha y solo si un precio cambió: un porqué que
+             * se pide siempre termina escrito «NADA» (§15).
+             */
+            CampoMayusculas::make(self::MOTIVO)
+                ->label('Por qué cambia el precio')
+                ->required()
+                ->minLength(10)
+                ->maxLength(150)
+                ->autocomplete(false)
+                ->placeholder('PRECIO NUEVO DEL PROVEEDOR, AJUSTE DE LA LISTA DEL HOSPITAL…')
+                ->helperText('Rige desde hoy. Lo de antes queda en el historial de precios.')
+                ->columnSpanFull()
+                ->visible(fn (Get $get, string $operation): bool => $operation === 'edit'
+                    && self::cambiaronLosPrecios($get(self::CAMPO), $get(self::MINIMO_SUELTA), $get(self::MINIMO_SUELTA_ERA))),
         ];
     }
 
@@ -338,10 +374,98 @@ final class FormasDeVenta
 
         $ningunaMarcada = array_filter($filas, static fn (array $fila): bool => $fila['principal']) === [];
 
+        /*
+         * Con el precio escrito de cada forma (2-dic-2026): el de la sede
+         * de quien mira, que es el que se cobra en su mostrador.
+         */
+        $minimos = app(PreciosDesdeLosMinimos::class)->minimosDe($item, now(), ContextoSede::actualId());
+        $conPrecio = [];
+
+        foreach ($filas as $clave => $fila) {
+            $trae = Decimal::de($fila['unidades_por_presentacion']);
+            $minimo = ($minimos['envases'][PreciosDesdeLosMinimos::clave($fila['unidad_id'], $trae)] ?? null)?->redondeado(2);
+
+            $conPrecio[$clave] = [...$fila, 'minimo' => $minimo, 'minimo_era' => $minimo];
+        }
+
+        $suelta = $minimos['suelta']?->redondeado(2);
+
         return [
-            self::CAMPO            => $filas,
-            self::SUELTA_PRINCIPAL => $filas !== [] && $ningunaMarcada,
+            self::CAMPO             => $conPrecio,
+            self::SUELTA_PRINCIPAL  => $filas !== [] && $ningunaMarcada,
+            self::MINIMO_SUELTA     => $suelta,
+            self::MINIMO_SUELTA_ERA => $suelta,
         ];
+    }
+
+    /**
+     * ¿Algún precio quedó distinto de como abrió la ficha? Una fila sin
+     * `minimo` —el campo apagado de un envase más grande que la
+     * principal— no cuenta: no se puede escribir.
+     */
+    public static function cambiaronLosPrecios(mixed $filas, mixed $suelta, mixed $sueltaEra): bool
+    {
+        if (self::distinto($suelta, $sueltaEra)) {
+            return true;
+        }
+
+        foreach (is_array($filas) ? $filas : [] as $fila) {
+            if (is_array($fila) && array_key_exists('minimo', $fila) && self::distinto($fila['minimo'], $fila['minimo_era'] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Lo escrito en cada envase, por `PreciosDesdeLosMinimos::clave()`.
+     *
+     * @return array<string, Decimal|null>
+     */
+    public static function minimosPorEnvase(mixed $filas): array
+    {
+        $porEnvase = [];
+
+        foreach (is_array($filas) ? $filas : [] as $fila) {
+            if (! is_array($fila)) {
+                continue;
+            }
+
+            $unidad = self::entero($fila['unidad_id'] ?? null);
+            $trae = NumeroDeFormulario::aDecimal($fila['unidades_por_presentacion'] ?? null);
+            $minimo = NumeroDeFormulario::aDecimal($fila['minimo'] ?? null);
+
+            if ($unidad !== null && $trae instanceof Decimal && $minimo instanceof Decimal) {
+                $porEnvase[PreciosDesdeLosMinimos::clave($unidad, $trae)] = $minimo;
+            }
+        }
+
+        return $porEnvase;
+    }
+
+    /**
+     * «Antes: L 8.00», debajo de un precio que se cambió.
+     */
+    private static function antes(mixed $ahora, mixed $era): ?string
+    {
+        $antes = NumeroDeFormulario::aDecimal($era);
+
+        return $antes instanceof Decimal && self::distinto($ahora, $era)
+            ? 'Antes: L '.$antes->redondeado(2)
+            : null;
+    }
+
+    private static function distinto(mixed $uno, mixed $otro): bool
+    {
+        $uno = NumeroDeFormulario::aDecimal($uno);
+        $otro = NumeroDeFormulario::aDecimal($otro);
+
+        if (! $uno instanceof Decimal || ! $otro instanceof Decimal) {
+            return $uno instanceof Decimal || $otro instanceof Decimal;
+        }
+
+        return ! $uno->igualA($otro);
     }
 
     /**
@@ -619,34 +743,43 @@ final class FormasDeVenta
             return self::enGris($e->getMessage());
         }
 
-        $encabezado = '<th style="text-align:left;padding:.25rem .75rem .25rem 0;font-weight:500;opacity:.7">Se vende</th>'
-            .'<th style="text-align:right;padding:.25rem .75rem;font-weight:500;opacity:.7">Precio</th>';
+        /*
+         * Una tabla de verdad, con borde y encabezado, y los números
+         * alineados por la derecha con cifras del mismo ancho: es lo que se
+         * compara de una mirada (Mauricio, 2-dic-2026: «más profesional y
+         * empresarial»).
+         */
+        $th = 'padding:.5rem .75rem;font-size:.6875rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;opacity:.7';
+        $encabezado = '<th style="text-align:left;'.$th.'">Se vende</th>'
+            .'<th style="text-align:right;'.$th.'">Precio</th>';
 
         $primera = $precios->formas === [] ? null : $precios->formas[0];
 
         foreach ($primera instanceof PrecioDeForma ? $primera->porEdad : [] as $edad) {
-            $encabezado .= '<th style="text-align:right;padding:.25rem 0 .25rem .75rem;font-weight:500;opacity:.7">'
-                .e($edad['rango']->etiqueta()).'</th>';
+            $encabezado .= '<th style="text-align:right;'.$th.'">'.e($edad['rango']->etiqueta()).'</th>';
         }
 
+        $td = 'padding:.55rem .75rem;text-align:right;font-variant-numeric:tabular-nums';
         $cuerpo = '';
 
         foreach ($precios->formas as $forma) {
             $cuerpo .= '<tr style="border-top:1px solid rgba(127,127,127,.2)">'
-                .'<td style="padding:.35rem .75rem .35rem 0">'.e($forma->rotulo)
+                .'<td style="padding:.55rem .75rem;font-weight:500">'.e($forma->rotulo)
                 .($forma->esLaPrincipal ? self::marcaDePrincipal() : '').'</td>'
-                .'<td style="text-align:right;padding:.35rem .75rem;font-weight:700">'.e($forma->lista->formateado()).'</td>';
+                .'<td style="'.$td.';font-weight:700">'.e($forma->lista->formateado()).'</td>';
 
             foreach ($forma->porEdad as $edad) {
-                $cuerpo .= '<td style="text-align:right;padding:.35rem 0 .35rem .75rem">'.e($edad['paga']->formateado()).'</td>';
+                $cuerpo .= '<td style="'.$td.'">'.e($edad['paga']->formateado()).'</td>';
             }
 
             $cuerpo .= '</tr>';
         }
 
         return new HtmlString(
-            '<table style="width:100%;max-width:40rem;font-size:.875rem;border-collapse:collapse">'
-            .'<thead><tr>'.$encabezado.'</tr></thead><tbody>'.$cuerpo.'</tbody></table>'
+            '<div style="max-width:44rem;border:1px solid rgba(127,127,127,.25);border-radius:.75rem;overflow:hidden">'
+            .'<table style="width:100%;font-size:.875rem;border-collapse:collapse">'
+            .'<thead style="background:rgba(127,127,127,.08)"><tr>'.$encabezado.'</tr></thead>'
+            .'<tbody>'.$cuerpo.'</tbody></table></div>'
             .'<p style="margin-top:.5rem;font-size:.8125rem;opacity:.7">'
             .e(LoQueCubreElPrecio::explicacion($precios->cubre)).'</p>'
         );
@@ -716,6 +849,8 @@ final class FormasDeVenta
             'era_clave'                 => null,
             'unidad_id'                 => $unidad,
             'unidades_por_presentacion' => null,
+            'minimo'                    => null,
+            'minimo_era'                => null,
         ];
 
         $set(self::CAMPO, $filas);
@@ -946,7 +1081,10 @@ final class FormasDeVenta
 
     private static function marcaDePrincipal(): string
     {
-        return '<span style="margin-left:.5rem;color:rgb(245 158 11);font-weight:600">★ principal</span>';
+        return '<span style="margin-left:.5rem;display:inline-flex;align-items:center;gap:.25rem;padding:.0625rem .5rem;'
+            .'border-radius:9999px;border:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.12);'
+            .'color:rgb(245 158 11);font-size:.6875rem;font-weight:600;letter-spacing:.03em;vertical-align:middle">'
+            .'★ PRINCIPAL</span>';
     }
 
     /**

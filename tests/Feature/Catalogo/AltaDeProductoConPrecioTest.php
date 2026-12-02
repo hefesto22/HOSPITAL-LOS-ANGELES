@@ -7,16 +7,19 @@ use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PrecioNoFijableException;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Resources\Productos\Pages\CreateProducto;
+use App\Filament\Resources\Productos\Pages\EditProducto;
 use App\Models\Almacen;
 use App\Models\CategoriaItem;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\MargenObjetivo;
 use App\Models\PrecioMinimo;
+use App\Models\Tarifario;
 use App\Models\UbicacionDeProducto;
 use App\Models\Unidad;
 use App\Models\User;
 use App\Services\BuscadorDeProductosParecidos;
+use App\Services\CambiadorDePrecioDesdeLaFicha;
 use App\Services\PreciosDesdeLosMinimos;
 use App\Services\RegistradorDeProducto;
 use App\Services\ResumenDePrecios;
@@ -332,3 +335,62 @@ it('🔴 «Registrar uno parecido» abre el alta con los envases y los precios d
     expect(listasDelAlta($parecida))->toEqual(['1' => '13.50', '100' => '495.00'])
         ->and($parecida->codigo)->not->toBe($original->codigo);
 });
+
+// ── El precio en la ficha ya guardada ───────────────────────────────────
+
+it('🔴 en la ficha se cambia el precio de una forma, con su porqué, y rige desde hoy', function (): void {
+    cajeroDelAlta();
+    $jeringa = jeringaDelAlta();
+
+    Livewire::test(EditProducto::class, ['record' => $jeringa->getRouteKey()])
+        ->assertFormSet(['minimo_suelta' => '8.00', 'minimo_suelta_era' => '8.00'])
+        ->fillForm([
+            'minimo_suelta' => '9.00',
+            'precio_motivo' => 'PRECIO NUEVO DEL PROVEEDOR',
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect(listasDelAlta($jeringa))->toEqual(['1' => '15.00', '100' => '495.00'])
+        ->and(app(ResumenDePrecios::class)->de($jeringa, null, now())['porQue'])->toContain('PRECIO NUEVO DEL PROVEEDOR');
+})->note('Mauricio: «de acá que se cambie el precio a cada presentación, así más fácil». L 9.00 ÷ 0.60 = L 15.00; la caja sigue en L 297 escritos, L 495.00 de lista.');
+
+it('un precio cambiado en la ficha pide por qué', function (): void {
+    cajeroDelAlta();
+    $jeringa = jeringaDelAlta();
+
+    Livewire::test(EditProducto::class, ['record' => $jeringa->getRouteKey()])
+        ->fillForm(['minimo_suelta' => '9.00'])
+        ->call('save')
+        ->assertHasFormErrors(['precio_motivo' => 'required']);
+
+    expect(listasDelAlta($jeringa))->toEqual(['1' => '13.50', '100' => '495.00']);
+});
+
+it('guardar la ficha sin tocar los precios no escribe ningún precio', function (): void {
+    cajeroDelAlta();
+    $jeringa = jeringaDelAlta();
+    $antes = Tarifario::query()->where('item_id', $jeringa->id)->count();
+
+    Livewire::test(EditProducto::class, ['record' => $jeringa->getRouteKey()])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect(Tarifario::query()->where('item_id', $jeringa->id)->count())->toBe($antes);
+})->note('El precio que se ve es el que se guardó: compararlo con «L 8.00» escrito como «8» no es un cambio.');
+
+it('🔴 si con el precio de hoy ya se cobró, el de la ficha arranca mañana', function (): void {
+    $jeringa = jeringaDelAlta();
+    cargarConStockInfinito(unaCuentaDeStockInfinito(), $jeringa->refresh(), '1');
+
+    $cambio = app(CambiadorDePrecioDesdeLaFicha::class)->cambiar(
+        $jeringa,
+        Decimal::de('9.00'),
+        [PreciosDesdeLosMinimos::clave(unidadDelAlta('CAJA')->id, Decimal::de('100')) => Decimal::de('297.00')],
+        null,
+        'PRECIO NUEVO DEL PROVEEDOR',
+    );
+
+    expect($cambio['desde']->toDateString())->toBe(now()->addDay()->toDateString())
+        ->and(listasDelAlta($jeringa))->toEqual(['1' => '13.50', '100' => '495.00']);
+})->note('Ese precio es historia que un cargo cita: el nuevo rige mañana, como en los ajustes automáticos.');

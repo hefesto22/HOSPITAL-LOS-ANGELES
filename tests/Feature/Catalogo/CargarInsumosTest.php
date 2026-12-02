@@ -107,20 +107,20 @@ function seDespachaEn(string $nombre): ?string
     return $unidad instanceof Unidad ? $unidad->codigo : null;
 }
 
-it('🔴 carga la lista entera: 301 insumos exentos, con sus formas de venta y el precio que pide la hoja', function (): void {
+it('🔴 carga la lista entera: 304 insumos exentos, con sus formas de venta y el precio que pide la hoja', function (): void {
     test()->artisan('catalogo:insumos')
-        ->expectsOutputToContain('301 insumo(s) creados')
+        ->expectsOutputToContain('304 insumo(s) creados')
         ->assertSuccessful();
 
     $insumos = Item::query()->where('tipo', TipoItem::Insumo->value)->get();
 
-    expect($insumos)->toHaveCount(301)
+    expect($insumos)->toHaveCount(304)
         ->and($insumos->every(fn (Item $item): bool => $item->regimen_isv === RegimenIsv::Exento))->toBeTrue()
         ->and($insumos->every(
             fn (Item $item): bool => $item->categoria_legal_descuento === CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico,
         ))->toBeTrue()
         ->and($insumos->every(fn (Item $item): bool => $item->tieneStockInfinito()))->toBeTrue()
-        ->and(UbicacionDeProducto::query()->abiertas()->count())->toBe(301);
+        ->and(UbicacionDeProducto::query()->abiertas()->count())->toBe(304);
 
     // Suelta con recargo y caja: cada forma, lo de la hoja ÷ 0.60.
     expect(listasDelInsumo('JERINGA 5CC'))->toEqual(['1' => '13.50', '100' => '495.00'])
@@ -144,10 +144,17 @@ it('🔴 carga la lista entera: 301 insumos exentos, con sus formas de venta y e
         ->and(seDespachaEn('PAPEL MIXTO PARA ESTERILIZAR 15CMX200YDS'))->toBe('YARDA')
         ->and(listasDelInsumo('PAPEL MIXTO PARA ESTERILIZAR 15CMX200YDS'))->toEqual(['1' => '23.50', '200' => '4694.00']);
 
-    // El algodón y la gasa se cortan del rollo: solo sueltos, sin los envases que «traen 1».
-    expect(listasDelInsumo('ALGODON EN ROLLO'))->toEqual(['1' => '1.70'])
+    // El algodón y la gasa: cada forma de la hoja es su propio producto, porque nadie sabe cuántas bolitas trae un rollo.
+    expect(seDespachaEn('ALGODON EN ROLLO'))->toBe('ROLLO')
+        ->and(listasDelInsumo('ALGODON EN ROLLO'))->toEqual(['1' => '477.00'])
+        ->and(seDespachaEn('ALGODON EN BOLITA'))->toBe('UND')
+        ->and(listasDelInsumo('ALGODON EN BOLITA'))->toEqual(['1' => '1.70'])
+        ->and(seDespachaEn('GASA HOSPITALARIA EN ROLLO'))->toBe('ROLLO')
+        ->and(listasDelInsumo('GASA HOSPITALARIA EN ROLLO'))->toEqual(['1' => '2164.00'])
         ->and(seDespachaEn('GASA HOSPITALARIA'))->toBe('UND')
-        ->and(listasDelInsumo('GASA HOSPITALARIA'))->toEqual(['1' => '7.50']);
+        ->and(listasDelInsumo('GASA HOSPITALARIA'))->toEqual(['1' => '7.50'])
+        ->and(seDespachaEn('GASA HOSPITALARIA EN PAQUETE'))->toBe('PAQ')
+        ->and(listasDelInsumo('GASA HOSPITALARIA EN PAQUETE'))->toEqual(['1' => '75.00']);
 
     // El cotonoide que venía a L 2.20 va a L 440 como sus vecinos: lista L 734, la cuarta edad paga L 440.40.
     expect(listasDelInsumo('COTONOIDE 1/2 X 1 1/2'))->toEqual(['1' => '734.00']);
@@ -157,7 +164,7 @@ it('🔴 carga la lista entera: 301 insumos exentos, con sus formas de venta y e
         ->and(Item::query()->where('nombre', 'AJUGA PARA ANESTESIA 27 SPINOCAN')->exists())->toBeFalse()
         ->and(Item::query()->where('nombre', 'CATETER CENTRAL ADULTO')->exists())->toBeTrue()
         ->and(Item::query()->where('nombre', 'STOCKINETTE DE 2 PULGADAS')->exists())->toBeTrue();
-})->note('Los 301 renglones de la hoja. Los precios están verificados a mano contra la hoja.');
+})->note('Los 301 renglones de la hoja son 304 productos: el algodón y la gasa se separan en una forma por producto. Los precios están verificados a mano contra la hoja.');
 
 it('🔴 con --revisar dice qué crearía y no escribe nada', function (): void {
     $ruta = listaChicaDeInsumos('JERINGA 5CC|UNIDAD|L 8.00|CAJA|100|L 297.00|||||||DESCARTABLES');

@@ -11,6 +11,7 @@ use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\PrecioMinimo;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /**
@@ -186,16 +187,26 @@ final class PreciosDesdeLosMinimos
      * escribió como lista, antes del 13-oct-2026—: ahí no hay de dónde
      * sacarlo sin inventar.
      *
+     * Con `$sedeId`, el de esa sede le gana al de todas, igual que en el
+     * mostrador: es lo que la ficha muestra para cambiarlo (2-dic-2026).
+     *
      * @return array{suelta: Decimal|null, envases: array<string, Decimal>}
      */
-    public function minimosDe(Item $item, CarbonInterface $fecha): array
+    public function minimosDe(Item $item, CarbonInterface $fecha, ?int $sedeId = null): array
     {
         $vacio = ['suelta' => null, 'envases' => []];
 
         $guardado = PrecioMinimo::query()
             ->where('item_id', $item->id)
-            ->whereNull('sede_id')
+            ->where(function (Builder $consulta) use ($sedeId): void {
+                $consulta->whereNull('sede_id');
+
+                if ($sedeId !== null) {
+                    $consulta->orWhere('sede_id', $sedeId);
+                }
+            })
             ->vigentesEn($fecha)
+            ->orderByRaw('sede_id is null')
             ->first();
 
         if (! $guardado instanceof PrecioMinimo) {

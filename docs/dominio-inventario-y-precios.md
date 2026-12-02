@@ -365,6 +365,35 @@ Hasta acá (§4.6) la lista era **siempre** el precio escrito ÷ (1 − el descu
 | 20 % | L 10.00 | L 7.50 | L 6.00 | L 372.00 | L 279.00 | L 223.20 |
 | 0 % | L 8.00 | L 6.00 | L 4.80 | L 297.00 | L 222.75 | L 178.20 |
 
+### 4.9 El precio de cada forma se cambia en la ficha — DECIDIDO Y CONSTRUIDO (2-dic-2026)
+
+> **Mauricio:** «ahí donde dice UNIDAD debería colocarse el precio a cada presentación, y abajo en Precios que siga estando igual; solo que de acá se cambie el precio a cada presentación, así más fácil».
+
+| Decisión | Resolución |
+|---|---|
+| Dónde | «Formas de venta y precios» de la ficha del producto: cada forma —la suelta y cada envase— con su **Precio** escrito, igual que en el alta. «Así queda el precio» muestra en vivo la lista y lo que paga la 3.ª y la 4.ª edad |
+| Al cambiar uno | Debajo del campo dice «Antes: L …» y aparece **Por qué cambia el precio** (obligatorio). Se guarda con la ficha, por la misma puerta que «Cambiar el precio» (`CambiadorDePrecioDesdeLaFicha` → `FijadorDePreciosPorForma`) |
+| Desde cuándo | Hoy. Si con el precio que empezó hoy ya se cobró, mañana (lo dice el aviso). Lo que un ajuste automático dejó programado y nadie usó se descarta |
+| En qué sede | Donde se cobra: si la sede de quien edita tiene su propio precio de lista, en esa sede; si no, el de todas |
+| Sin precio | En la ficha el precio no es obligatorio: un kit de laboratorio, que no se vende, se sigue guardando. En el alta sí |
+| «Cambiar el precio» | Sigue en «Precios», para elegir la fecha o los recargos |
+
+### 4.10 Formas sin proporción son productos distintos — DECIDIDO (2-dic-2026)
+
+> **Mauricio:** «del rollo se saca bolita que cuesta un lempira, pero no hay manera de medir cuántas bolitas salen de un rollo».
+
+Un envase tiene que decir cuántas unidades trae: es lo que deja llevar el kardex y sacar un blíster de una caja (§3.1.1). Entre formas sin esa relación no hay envase posible, así que **cada forma es su propio producto**, con su precio y su existencia. `catalogo:insumos` separa así los dos renglones de la hoja que venían con envases que «traen 1»:
+
+| Renglón de la hoja | Productos | Se despacha en | Precio escrito |
+|---|---|---|---|
+| ALGODON EN ROLLO | ALGODON EN ROLLO | ROLLO | L 286.00 |
+| | ALGODON EN BOLITA | UNIDAD | L 1.00 |
+| GASA HOSPITALARIA | GASA HOSPITALARIA EN ROLLO | ROLLO | L 1,298.00 |
+| | GASA HOSPITALARIA | UNIDAD | L 4.50 |
+| | GASA HOSPITALARIA EN PAQUETE | PAQUETE | L 45.00 |
+
+Los 301 renglones de la hoja son 304 productos.
+
 ## 5. Convenios y seguros
 
 **Confirmado por Mauricio:** los seguros y el Hospital Militar tienen **precios propios e independientes** para habitación, camilla, servicios del hospital, laboratorio y radiografía. No son un porcentaje sobre el precio normal.

@@ -123,24 +123,34 @@ class CargarInsumos extends Command
     ];
 
     /**
-     * Se vende solo suelto aunque la hoja le ponga envase: el rollo se
-     * abre, se va sacando y nadie sabe cuánto trae (Mauricio, 2-dic-2026).
-     * El valor es la unidad de la hoja con que se despacha; `null`, la que
-     * la hoja ya pone en «Se dispensa en».
+     * Un renglón de la hoja que son VARIOS productos (Mauricio, 2-dic-2026).
      *
-     *   · ALGODON EN ROLLO: «se va sacando; no se sabe cuánto trae, solo se
-     *     saca y se cobra un lempira por cada bolita». La hoja decía ROLLO
-     *     que trae 1 a L 286.
-     *   · GASA HOSPITALARIA: «es igual que el algodón, ya que no
-     *     especifica». La hoja decía que se despacha el ROLLO a L 1,298,
-     *     con UNIDAD a L 4.50 y PAQUETE a L 45 que traen 1: se despacha la
-     *     UNIDAD a L 4.50.
+     * «Del rollo se saca bolita que cuesta un lempira, pero no hay manera
+     * de medir cuántas bolitas salen de un rollo.» La hoja les pone envases
+     * que «traen 1»: entre esas formas no hay proporción, y un envase sin
+     * proporción rompe el inventario —cada envase tiene que decir cuántas
+     * unidades trae—. Por eso cada forma es su propio producto, con su
+     * precio y su existencia.
      *
-     * @var array<string, string|null>
+     *   · ALGODON EN ROLLO: el rollo a L 286 y la bolita a L 1.
+     *   · GASA HOSPITALARIA: el rollo a L 1,298, la unidad a L 4.50 y el
+     *     paquete a L 45.
+     *
+     * Renglón de la hoja => [producto => la unidad de la hoja con que se
+     * despacha].
+     *
+     * @var array<string, array<string, string>>
      */
-    private const SOLO_SUELTO = [
-        'ALGODON EN ROLLO'  => null,
-        'GASA HOSPITALARIA' => 'UNIDAD',
+    private const SEPARADOS = [
+        'ALGODON EN ROLLO' => [
+            'ALGODON EN ROLLO'  => 'ROLLO',
+            'ALGODON EN BOLITA' => 'UNIDAD',
+        ],
+        'GASA HOSPITALARIA' => [
+            'GASA HOSPITALARIA EN ROLLO'   => 'ROLLO',
+            'GASA HOSPITALARIA'            => 'UNIDAD',
+            'GASA HOSPITALARIA EN PAQUETE' => 'PAQUETE',
+        ],
     ];
 
     /**
@@ -176,7 +186,9 @@ class CargarInsumos extends Command
             return self::FAILURE;
         }
 
-        [$filas, $noSeCargan] = self::leer($ruta);
+        [$leidas, $noSeCargan] = self::leer($ruta);
+        [$filas, $sinSeparar] = self::separar($leidas);
+        $noSeCargan = [...$noSeCargan, ...$sinSeparar];
 
         $unidades = self::unidades();
         $categorias = self::categorias($hoy);
@@ -457,6 +469,65 @@ class CargarInsumos extends Command
     }
 
     /**
+     * Cada renglón de `SEPARADOS` se vuelve un renglón por producto, sin
+     * envases, despachado en la unidad que le toca y con su precio de la
+     * hoja. Los demás pasan como vienen.
+     *
+     * @param list<array{linea: int, nombre: string, unidad: string, precio: string, envases: list<array{unidad: string, trae: string, precio: string}>, categoria: string}> $filas
+     *
+     * @return array{0: list<array{linea: int, nombre: string, unidad: string, precio: string, envases: list<array{unidad: string, trae: string, precio: string}>, categoria: string}>, 1: list<string>}
+     */
+    private static function separar(array $filas): array
+    {
+        $separadas = [];
+        $errores = [];
+
+        foreach ($filas as $fila) {
+            $productos = self::SEPARADOS[$fila['nombre']] ?? null;
+
+            if ($productos === null) {
+                $separadas[] = $fila;
+
+                continue;
+            }
+
+            $formas = [['unidad' => $fila['unidad'], 'precio' => $fila['precio']]];
+
+            foreach ($fila['envases'] as $envase) {
+                $formas[] = ['unidad' => $envase['unidad'], 'precio' => $envase['precio']];
+            }
+
+            foreach ($productos as $nombre => $seDespachaEn) {
+                $forma = null;
+
+                foreach ($formas as $una) {
+                    if (NormalizadorDeTexto::clave($una['unidad']) === NormalizadorDeTexto::clave($seDespachaEn)) {
+                        $forma = $una;
+
+                        break;
+                    }
+                }
+
+                if ($forma === null) {
+                    $errores[] = "{$nombre}: la hoja no trae el {$seDespachaEn} de {$fila['nombre']}.";
+
+                    continue;
+                }
+
+                $separadas[] = [
+                    ...$fila,
+                    'nombre'  => $nombre,
+                    'unidad'  => $forma['unidad'],
+                    'precio'  => $forma['precio'],
+                    'envases' => [],
+                ];
+            }
+        }
+
+        return [$separadas, $errores];
+    }
+
+    /**
      * El renglón convertido en lo que se va a crear, o el porqué de que no
      * se pueda.
      *
@@ -478,26 +549,6 @@ class CargarInsumos extends Command
         }
 
         $despacho = ['unidad' => $fila['unidad'], 'precio' => self::PRECIOS[$fila['nombre']] ?? $fila['precio']];
-        $soloSuelto = array_key_exists($fila['nombre'], self::SOLO_SUELTO);
-        $suelta = self::SOLO_SUELTO[$fila['nombre']] ?? null;
-
-        if ($suelta !== null) {
-            $elegido = null;
-
-            foreach ($fila['envases'] as $crudo) {
-                if (NormalizadorDeTexto::clave($crudo['unidad']) === NormalizadorDeTexto::clave($suelta)) {
-                    $elegido = $crudo;
-
-                    break;
-                }
-            }
-
-            if ($elegido === null) {
-                return "la hoja no trae el {$suelta} con que se despacha.";
-            }
-
-            $despacho = ['unidad' => $elegido['unidad'], 'precio' => $elegido['precio']];
-        }
 
         $unidad = $unidades[NormalizadorDeTexto::clave($despacho['unidad'])] ?? null;
 
@@ -513,7 +564,7 @@ class CargarInsumos extends Command
 
         $envases = [];
 
-        foreach ($soloSuelto ? [] : $fila['envases'] as $crudo) {
+        foreach ($fila['envases'] as $crudo) {
             $deEnvase = $unidades[NormalizadorDeTexto::clave($crudo['unidad'])] ?? null;
 
             if (! $deEnvase instanceof Unidad) {
