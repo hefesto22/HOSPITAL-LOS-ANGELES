@@ -371,7 +371,7 @@ Hasta acá (§4.6) la lista era **siempre** el precio escrito ÷ (1 − el descu
 
 | Decisión | Resolución |
 |---|---|
-| Dónde | «Formas de venta y precios» de la ficha del producto: cada forma —la suelta y cada envase— con su **Precio** escrito, igual que en el alta. «Así queda el precio» muestra en vivo la lista y lo que paga la 3.ª y la 4.ª edad |
+| Dónde | «Formas de venta y precios», en el alta y en la ficha: **una sola tabla a todo el ancho**. La primera fila es la unidad suelta (la de «Se dispensa en», no se quita) y después cada envase; cada una con su **Precio** escrito y lo que paga la 3.ª y la 4.ª edad, en vivo. Debajo, una línea: de dónde sale el precio o qué falta para calcularlo |
 | Al cambiar uno | Debajo del campo dice «Antes: L …» y aparece **Por qué cambia el precio** (obligatorio). Se guarda con la ficha, por la misma puerta que «Cambiar el precio» (`CambiadorDePrecioDesdeLaFicha` → `FijadorDePreciosPorForma`) |
 | Desde cuándo | Hoy. Si con el precio que empezó hoy ya se cobró, mañana (lo dice el aviso). Lo que un ajuste automático dejó programado y nadie usó se descarta |
 | En qué sede | Donde se cobra: si la sede de quien edita tiene su propio precio de lista, en esa sede; si no, el de todas |

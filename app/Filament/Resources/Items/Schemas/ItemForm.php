@@ -618,12 +618,21 @@ final class ItemForm
                     $set('ubicaciones', self::dondeHayAhora($record));
                 }
             })
-            ->helperText(fn (Get $get): string => $get('es_controlado') === true
+            /*
+             * La explicación va en el ⓘ, como en el resto de la ficha
+             * (Mauricio, 2-dic-2026: «más compacto»). Debajo queda solo el
+             * aviso del controlado, que dice por qué no se puede.
+             */
+            ->hintIcon(
+                'heroicon-o-information-circle',
+                'Se carga a las cuentas sin llevar existencia: no descuenta nada y queda registrado lo '
+                .'que se usó y de dónde. Mientras esté marcado no se le recibe mercadería. Al marcarlo, '
+                .'lo que había se da de baja; al quitarlo, arranca en cero y ya se le puede recibir.',
+            )
+            ->helperText(fn (Get $get): ?string => $get('es_controlado') === true
                 ? 'Un estupefaciente o psicotrópico no puede: su libro exige existencia real ante ARSA.'
-                : 'Se carga a las cuentas sin llevar existencia: no descuenta nada y queda registrado lo '
-                    .'que se usó y de dónde. Mientras esté marcado no se le recibe mercadería. Al marcarlo, '
-                    .'lo que había se da de baja; al quitarlo, arranca en cero y ya se le puede recibir.')
-            ->columnSpanFull();
+                : null)
+            ->columnSpan(['default' => 'full', 'lg' => 2]);
     }
 
     /**
@@ -656,8 +665,11 @@ final class ItemForm
             ->required(fn (Get $get): bool => $get('stock_infinito') === true && $get('es_controlado') !== true)
             ->validationMessages(['required' => 'Marque al menos un almacén: si no, nadie sabría de dónde sale.'])
             ->columns(['default' => 2, 'lg' => 4])
-            ->helperText('Al cargarlo a una cuenta solo se ofrecen estos almacenes, y queda de cuál se sacó.')
-            ->columnSpanFull();
+            ->hintIcon(
+                'heroicon-o-information-circle',
+                'Al cargarlo a una cuenta solo se ofrecen estos almacenes, y queda de cuál se sacó.',
+            )
+            ->columnSpan(['default' => 'full', 'lg' => 4]);
     }
 
     /**

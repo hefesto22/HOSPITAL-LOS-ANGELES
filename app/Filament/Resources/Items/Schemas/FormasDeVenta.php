@@ -9,7 +9,9 @@ use App\Domain\Enums\MagnitudDeMedida;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PrecioNoFijableException;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\PrecioDeForma;
+use App\Domain\ValueObjects\PreciosPorForma;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
@@ -33,6 +35,7 @@ use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Filament\Support\Enums\Alignment;
 use Filament\Support\Enums\Size;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\HtmlString;
@@ -104,6 +107,22 @@ use Illuminate\Support\Str;
  * ficha (`CambiadorDePrecioDesdeLaFicha`). «Cambiar el precio», en
  * «Precios», sigue ahí para elegir la fecha o los recargos.
  *
+ * ─────────────────────────────────────────────────────────────────────
+ * UNA SOLA TABLA, A TODO EL ANCHO (2-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * Mauricio: «en precio debería poder cambiarse en esa tabla, usar todo
+ * el espacio horizontal y el resto ser más compacto». La unidad suelta es
+ * la primera fila de la misma tabla —no se quita, su forma la da «Se
+ * dispensa en»— y cada fila trae su precio escrito y lo que paga la 3.ª y
+ * la 4.ª edad, en vivo. Debajo, una sola línea: de dónde sale el precio, o
+ * qué falta para calcularlo.
+ *
+ * ⚠️ La fila de la suelta se reconoce por `es_suelta`, NUNCA por su clave:
+ * el repetidor de Filament le pone un uuid nuevo a cada fila al hidratar, y
+ * al guardar entrega una lista sin claves. Donde se habla de «la
+ * principal», la suelta se sigue llamando `suelta` (`LA_SUELTA`).
+ *
  *   · La principal es obligatoria.
  *   · Las más chicas —la suelta, el blíster de una caja— son opcionales:
  *     vacías, llevan el recargo de «Márgenes y recargos».
@@ -112,18 +131,6 @@ use Illuminate\Support\Str;
 final class FormasDeVenta
 {
     public const CAMPO = 'formas_de_venta';
-
-    /**
-     * El mínimo de la unidad suelta, en el alta. El de cada envase va en
-     * su fila, como `minimo`.
-     */
-    public const MINIMO_SUELTA = 'minimo_suelta';
-
-    /**
-     * Lo que valía la suelta al abrir la ficha; el de cada envase va en
-     * su fila, como `minimo_era`. Es lo que dice si un precio cambió.
-     */
-    public const MINIMO_SUELTA_ERA = 'minimo_suelta_era';
 
     /**
      * El porqué de un precio cambiado en la ficha.
@@ -137,9 +144,11 @@ final class FormasDeVenta
     public const SUELTA_PRINCIPAL = 'la_suelta_es_principal';
 
     /**
-     * La clave con que se nombra a la suelta donde se habla de filas.
+     * La clave de la fila de la unidad suelta: la primera de la tabla, la
+     * que no se quita. Cada fila guarda su precio en `minimo` y lo que
+     * valía al abrir la ficha en `minimo_era`.
      */
-    private const LA_SUELTA = 'suelta';
+    public const LA_SUELTA = 'suelta';
 
     /**
      * Los envases que se agregan con un clic, por el código de su
@@ -160,90 +169,74 @@ final class FormasDeVenta
             Hidden::make(self::SUELTA_PRINCIPAL)
                 ->default(false),
 
-            Hidden::make(self::MINIMO_SUELTA_ERA),
-
-            Placeholder::make('forma_suelta')
+            Repeater::make(self::CAMPO)
                 ->label('Formas de venta y precios')
                 ->hintIcon(
                     'heroicon-o-information-circle',
-                    'Cómo sale del estante. La unidad suelta la da «Se dispensa en»; cada envase que '
-                    .'agregues se recibe y se vende sin abrir. Un blíster sale también de una caja '
-                    .'que lo trae. La estrella marca la principal: la caja en las tabletas, el frasco '
-                    .'en un jarabe, la bolsa en un suero.',
+                    'Cómo sale del estante y a cuánto. La primera es la unidad suelta, la de «Se dispensa en»; '
+                    .'cada envase que agregues se recibe y se vende sin abrir, y un blíster sale también de una '
+                    .'caja que lo trae. La estrella marca la principal: la caja en las tabletas, el frasco en un '
+                    .'jarabe, la bolsa en un suero. El precio es el de la hoja del hospital: una forma más chica '
+                    .'vacía lleva el recargo de «Márgenes y recargos», y las más grandes que la principal salen de ella.',
                 )
-                ->columnSpan(['default' => 'full', 'lg' => 4])
-                ->content(fn (Get $get): HtmlString => self::laSuelta(
-                    $get('unidad_dispensacion_id'),
-                    self::principalEfectiva($get(self::CAMPO), $get(self::SUELTA_PRINCIPAL)) === self::LA_SUELTA,
-                ))
-                ->afterContent(self::estrella(self::LA_SUELTA)),
-
-            TextInput::make(self::MINIMO_SUELTA)
-                ->label('Precio')
-                ->columnSpan(['default' => 'full', 'lg' => 2])
-                ->prefix('L')
-                ->numeric()
-                ->minValue(0.01)
-                ->live(onBlur: true)
-                /*
-                 * Obligatorio solo en el alta: en la ficha, un producto sin
-                 * precio —un kit de laboratorio, que no se vende— tiene que
-                 * poder guardarse igual.
-                 */
-                ->required(fn (Get $get, string $operation): bool => $operation === 'create'
-                    && self::laPrincipalEs($get, self::LA_SUELTA))
-                ->placeholder(fn (Get $get): string => self::laPrincipalEs($get, self::LA_SUELTA) ? '0.00' : 'Opcional')
-                ->helperText(fn (Get $get): ?string => self::antes($get(self::MINIMO_SUELTA), $get(self::MINIMO_SUELTA_ERA)))
-                ->hintIcon(
-                    'heroicon-o-information-circle',
-                    'El precio de esta forma, como en la hoja de precios. Debajo se ve lo que paga '
-                    .'cada edad; una forma más chica vacía lleva el recargo de «Márgenes y recargos».',
-                ),
-
-            Repeater::make(self::CAMPO)
-                ->hiddenLabel()
                 ->columnSpanFull()
+                ->default(fn (): array => [self::LA_SUELTA => self::filaDeLaSuelta(null, null)])
                 /*
-                 * ⚠️ Las columnas van en el MISMO orden que los campos
-                 * visibles: la tabla las empareja por posición, y los
-                 * `Hidden` no cuentan.
+                 * ⚠️ Las columnas van en el MISMO orden que los campos: la
+                 * tabla las empareja por posición, y los `Hidden` no
+                 * cuentan.
                  */
                 ->table([
-                    TableColumn::make('Envase')->width('22%')->markAsRequired(),
-                    TableColumn::make('Trae')->width('16%')->markAsRequired(),
+                    TableColumn::make('Forma')->width('26%'),
+                    TableColumn::make('Trae')->width('22%'),
                     TableColumn::make('Precio')->width('18%'),
-                    TableColumn::make('Así se vende')->width('44%'),
+                    TableColumn::make('Tercera edad')->width('12%')->alignment(Alignment::End),
+                    TableColumn::make('Cuarta edad')->width('12%')->alignment(Alignment::End),
                 ])
+                ->compact()
                 ->schema([
+                    Hidden::make('es_suelta'),
                     Hidden::make('presentacion_id'),
                     Hidden::make('usada'),
                     Hidden::make('principal'),
                     /*
                      * Cómo era al abrir la ficha, para decir «antes era
-                     * BLISTER X 10» mientras se cambia una ya usada.
+                     * BLISTER X 10» mientras se cambia una ya usada, y
+                     * «Antes: L 8.00» mientras se cambia un precio.
                      */
                     Hidden::make('era'),
                     Hidden::make('era_clave'),
                     Hidden::make('minimo_era'),
 
+                    /*
+                     * En la fila de la suelta no se elige: es la de «Se
+                     * dispensa en», y se ve aunque todavía no esté en el
+                     * estado (el alta recién abierta).
+                     */
                     Select::make('unidad_id')
                         ->hiddenLabel()
                         ->options(fn (Get $get): array => self::envasesPosibles(
                             $get('../../unidad_dispensacion_id'),
                             $get('unidad_id'),
                         ))
-                        ->required()
+                        ->placeholder(fn (Get $get): string => self::esLaSuelta($get)
+                            ? (self::unidad($get('../../unidad_dispensacion_id'))?->etiqueta() ?? 'Primero «Se dispensa en»')
+                            : 'Envase')
+                        ->disabled(fn (Get $get): bool => self::esLaSuelta($get))
+                        ->required(fn (Get $get): bool => ! self::esLaSuelta($get))
                         ->native(false)
                         ->live(),
 
                     TextInput::make('unidades_por_presentacion')
                         ->hiddenLabel()
                         ->placeholder('¿Cuántas?')
-                        ->required()
+                        ->disabled(fn (Get $get): bool => self::esLaSuelta($get))
+                        ->required(fn (Get $get): bool => ! self::esLaSuelta($get))
                         ->numeric()
                         ->minValue(0.0001)
                         ->suffix(fn (Get $get): ?string => self::codigoDe($get('../../unidad_dispensacion_id')))
                         ->live(onBlur: true)
+                        ->helperText(fn (Get $get, TextInput $component): ?HtmlString => self::relacionDeLaFila($get, $component))
                         /*
                          * La fila que se acaba de agregar con «+ Caja»
                          * llega con el cursor puesto acá: el envase ya
@@ -261,6 +254,11 @@ final class FormasDeVenta
                         ->numeric()
                         ->minValue(0.01)
                         ->live(onBlur: true)
+                        /*
+                         * Obligatorio solo en el alta: en la ficha, un
+                         * producto sin precio —un kit de laboratorio, que no
+                         * se vende— tiene que poder guardarse igual.
+                         */
                         ->required(fn (Get $get, TextInput $component, string $operation): bool => $operation === 'create'
                             && self::esLaPrincipal($get, $component))
                         ->disabled(fn (Get $get, TextInput $component): bool => self::esMasGrandeQueLaPrincipal($get, $component))
@@ -269,26 +267,25 @@ final class FormasDeVenta
                             self::esLaPrincipal($get, $component)             => '0.00',
                             default                                           => 'Opcional',
                         })
-                        ->helperText(fn (Get $get): ?string => self::antes($get('minimo'), $get('minimo_era'))),
+                        ->helperText(fn (Get $get, TextInput $component): ?string => self::notaDelPrecioDeLaFila($get, $component)),
 
-                    Placeholder::make('asi_se_vende')
+                    Placeholder::make('tercera_edad')
                         ->hiddenLabel()
-                        ->content(fn (Get $get, Placeholder $component): HtmlString => self::comoSeVende(
-                            $get,
-                            self::principalEfectiva($get('../../'.self::CAMPO), $get('../../'.self::SUELTA_PRINCIPAL))
-                                === Str::afterLast($component->getContainer()->getStatePath(), '.'),
-                        )),
+                        ->content(fn (Get $get, Placeholder $component): HtmlString => self::loQuePaga($get, $component, 0)),
+
+                    Placeholder::make('cuarta_edad')
+                        ->hiddenLabel()
+                        ->content(fn (Get $get, Placeholder $component): HtmlString => self::loQuePaga($get, $component, 1)),
                 ])
                 ->addable(false)
                 ->reorderable(false)
-                ->defaultItems(0)
                 ->extraItemActions([self::estrella()])
                 ->deleteAction(fn (Action $action): Action => $action
                     ->tooltip('Quitar esta forma de venta')
-                    ->visible(fn (array $arguments, Repeater $component): bool => ! self::filaUsada(
+                    ->visible(fn (array $arguments, Repeater $component): bool => ! self::filaDeLaSueltaEn(
                         $component->getRawState(),
                         $arguments['item'] ?? null,
-                    )))
+                    ) && ! self::filaUsada($component->getRawState(), $arguments['item'] ?? null)))
                 ->rules([
                     fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
                         self::sinRepetidas($value, $fail);
@@ -299,9 +296,9 @@ final class FormasDeVenta
                 ->columnSpanFull(),
 
             Placeholder::make('asi_queda_el_precio')
-                ->label('Así queda el precio')
+                ->hiddenLabel()
                 ->columnSpanFull()
-                ->content(fn (Get $get): HtmlString => self::vistaPrevia($get)),
+                ->content(fn (Get $get): HtmlString => self::notaDelPrecio($get)),
 
             /*
              * Solo en la ficha y solo si un precio cambió: un porqué que
@@ -317,7 +314,7 @@ final class FormasDeVenta
                 ->helperText('Rige desde hoy. Lo de antes queda en el historial de precios.')
                 ->columnSpanFull()
                 ->visible(fn (Get $get, string $operation): bool => $operation === 'edit'
-                    && self::cambiaronLosPrecios($get(self::CAMPO), $get(self::MINIMO_SUELTA), $get(self::MINIMO_SUELTA_ERA))),
+                    && self::cambiaronLosPrecios($get(self::CAMPO))),
         ];
     }
 
@@ -376,25 +373,44 @@ final class FormasDeVenta
 
         /*
          * Con el precio escrito de cada forma (2-dic-2026): el de la sede
-         * de quien mira, que es el que se cobra en su mostrador.
+         * de quien mira, que es el que se cobra en su mostrador. La suelta
+         * va primero, en su propia fila.
          */
         $minimos = app(PreciosDesdeLosMinimos::class)->minimosDe($item, now(), ContextoSede::actualId());
-        $conPrecio = [];
+        $conPrecio = [self::LA_SUELTA => self::filaDeLaSuelta($item->unidad_dispensacion_id, $minimos['suelta']?->redondeado(2))];
 
         foreach ($filas as $clave => $fila) {
             $trae = Decimal::de($fila['unidades_por_presentacion']);
             $minimo = ($minimos['envases'][PreciosDesdeLosMinimos::clave($fila['unidad_id'], $trae)] ?? null)?->redondeado(2);
 
-            $conPrecio[$clave] = [...$fila, 'minimo' => $minimo, 'minimo_era' => $minimo];
+            $conPrecio[$clave] = [...$fila, 'es_suelta' => false, 'minimo' => $minimo, 'minimo_era' => $minimo];
         }
 
-        $suelta = $minimos['suelta']?->redondeado(2);
-
         return [
-            self::CAMPO             => $conPrecio,
-            self::SUELTA_PRINCIPAL  => $filas !== [] && $ningunaMarcada,
-            self::MINIMO_SUELTA     => $suelta,
-            self::MINIMO_SUELTA_ERA => $suelta,
+            self::CAMPO            => $conPrecio,
+            self::SUELTA_PRINCIPAL => $filas !== [] && $ningunaMarcada,
+        ];
+    }
+
+    /**
+     * La fila de la unidad suelta: la primera, la que no se quita. Su
+     * forma la da «Se dispensa en» y trae una.
+     *
+     * @return array{es_suelta: true, presentacion_id: null, usada: false, principal: false, era: null, era_clave: null, unidad_id: int|null, unidades_por_presentacion: string, minimo: string|null, minimo_era: string|null}
+     */
+    public static function filaDeLaSuelta(mixed $dispensacion, ?string $minimo): array
+    {
+        return [
+            'es_suelta'                 => true,
+            'presentacion_id'           => null,
+            'usada'                     => false,
+            'principal'                 => false,
+            'era'                       => null,
+            'era_clave'                 => null,
+            'unidad_id'                 => self::entero($dispensacion),
+            'unidades_por_presentacion' => '1',
+            'minimo'                    => $minimo,
+            'minimo_era'                => $minimo,
         ];
     }
 
@@ -403,12 +419,8 @@ final class FormasDeVenta
      * `minimo` —el campo apagado de un envase más grande que la
      * principal— no cuenta: no se puede escribir.
      */
-    public static function cambiaronLosPrecios(mixed $filas, mixed $suelta, mixed $sueltaEra): bool
+    public static function cambiaronLosPrecios(mixed $filas): bool
     {
-        if (self::distinto($suelta, $sueltaEra)) {
-            return true;
-        }
-
         foreach (is_array($filas) ? $filas : [] as $fila) {
             if (is_array($fila) && array_key_exists('minimo', $fila) && self::distinto($fila['minimo'], $fila['minimo_era'] ?? null)) {
                 return true;
@@ -416,6 +428,20 @@ final class FormasDeVenta
         }
 
         return false;
+    }
+
+    /**
+     * Lo escrito en la fila de la suelta.
+     */
+    public static function minimoDeLaSuelta(mixed $filas): ?Decimal
+    {
+        foreach (is_array($filas) ? $filas : [] as $clave => $fila) {
+            if (is_array($fila) && self::esDeLaSuelta($clave, $fila)) {
+                return NumeroDeFormulario::aDecimal($fila['minimo'] ?? null);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -427,8 +453,8 @@ final class FormasDeVenta
     {
         $porEnvase = [];
 
-        foreach (is_array($filas) ? $filas : [] as $fila) {
-            if (! is_array($fila)) {
+        foreach (is_array($filas) ? $filas : [] as $clave => $fila) {
+            if (! is_array($fila) || self::esDeLaSuelta($clave, $fila)) {
                 continue;
             }
 
@@ -442,6 +468,22 @@ final class FormasDeVenta
         }
 
         return $porEnvase;
+    }
+
+    /**
+     * ¿Esta fila es la de la suelta? Por la clave o por la marca: la
+     * marca es la que sobrevive si alguien arma las filas a mano.
+     *
+     * @param array<mixed> $fila
+     */
+    private static function esDeLaSuelta(int|string $clave, array $fila): bool
+    {
+        return $clave === self::LA_SUELTA || self::esSi($fila['es_suelta'] ?? null);
+    }
+
+    private static function esLaSuelta(Get $get): bool
+    {
+        return self::esSi($get('es_suelta'));
     }
 
     /**
@@ -481,8 +523,8 @@ final class FormasDeVenta
 
         $limpias = [];
 
-        foreach ($filas as $fila) {
-            if (! is_array($fila)) {
+        foreach ($filas as $clave => $fila) {
+            if (! is_array($fila) || self::esDeLaSuelta($clave, $fila)) {
                 continue;
             }
 
@@ -507,8 +549,8 @@ final class FormasDeVenta
     {
         $limpias = [];
 
-        foreach (is_array($filas) ? $filas : [] as $fila) {
-            if (! is_array($fila)) {
+        foreach (is_array($filas) ? $filas : [] as $clave => $fila) {
+            if (! is_array($fila) || self::esDeLaSuelta($clave, $fila)) {
                 continue;
             }
 
@@ -526,62 +568,40 @@ final class FormasDeVenta
     // ── Lo que se lee ─────────────────────────────────────────────────
 
     /**
-     * «TABLETA · 1 TAB · suelta». La primera forma de venta, que no se
-     * agrega: es la de «Se dispensa en».
-     */
-    private static function laSuelta(mixed $dispensacion, bool $esLaPrincipal): HtmlString
-    {
-        $unidad = self::unidad($dispensacion);
-
-        if (! $unidad instanceof Unidad) {
-            return new HtmlString(
-                '<span style="font-size:.8125rem;opacity:.7">Elegí «Se dispensa en» y acá aparece la '
-                .'unidad suelta.</span>'
-            );
-        }
-
-        return new HtmlString(
-            '<div style="display:flex;gap:.75rem;align-items:baseline;font-size:.875rem">'
-            .'<strong>'.e($unidad->nombre).'</strong>'
-            .'<span style="opacity:.75">1 '.e($unidad->codigo).' · se vende suelta</span>'
-            .($esLaPrincipal ? self::marcaDePrincipal() : '')
-            .'</div>'
-        );
-    }
-
-    /**
-     * «1 CAJA = 100 TAB · trae 10 BLISTER», con lo que hay escrito
-     * ahora mismo en la ficha.
+     * Debajo de «Trae»: «trae 10 BLISTER · ★ PRINCIPAL», con lo que hay
+     * escrito ahora mismo en la ficha.
      *
      * La relación entre envases se dice acá porque es lo que decide de
      * dónde sale un blíster sin abrir (`FormasDeCobro::cuantosTrae()`), y
      * quien carga el producto tiene que poder verla antes de guardar.
      */
-    private static function comoSeVende(Get $get, bool $esLaPrincipal): HtmlString
+    private static function relacionDeLaFila(Get $get, Component $component): ?HtmlString
     {
-        $envase = self::unidad($get('unidad_id'));
-        $trae = NumeroDeFormulario::aDecimal($get('unidades_por_presentacion'));
-        $suelta = self::codigoDe($get('../../unidad_dispensacion_id')) ?? 'unidades';
+        $esLaPrincipal = self::esLaPrincipal($get, $component);
+        $marca = $esLaPrincipal ? self::marcaDePrincipal() : '';
 
-        if (! $envase instanceof Unidad || ! $trae instanceof Decimal || ! $trae->mayorQue('0')) {
-            return new HtmlString(
-                '<span style="font-size:.8125rem;opacity:.6">Elegí el envase y cuántas trae.</span>'
-            );
+        if (self::esLaSuelta($get)) {
+            return new HtmlString('<span style="font-size:.75rem;opacity:.7">se vende suelta</span>'.$marca);
         }
 
-        $partes = ['<strong>'.e(sprintf(
-            '1 %s = %s %s',
-            $envase->codigo,
-            ItemPresentacion::sinCerosDeMas($trae->paraBase()),
-            $suelta,
-        )).'</strong>'];
+        $envase = self::unidad($get('unidad_id'));
+        $trae = NumeroDeFormulario::aDecimal($get('unidades_por_presentacion'));
 
+        if (! $envase instanceof Unidad || ! $trae instanceof Decimal || ! $trae->mayorQue('0')) {
+            return $marca === '' ? null : new HtmlString($marca);
+        }
+
+        $partes = [];
         $formas = app(FormasDeCobro::class);
         $filas = $get('../../'.self::CAMPO);
 
-        foreach (is_array($filas) ? $filas : [] as $otra) {
-            $suUnidad = is_array($otra) ? self::unidad($otra['unidad_id'] ?? null) : null;
-            $suContenido = is_array($otra) ? NumeroDeFormulario::aDecimal($otra['unidades_por_presentacion'] ?? null) : null;
+        foreach (is_array($filas) ? $filas : [] as $clave => $otra) {
+            if (! is_array($otra) || self::esDeLaSuelta($clave, $otra)) {
+                continue;
+            }
+
+            $suUnidad = self::unidad($otra['unidad_id'] ?? null);
+            $suContenido = NumeroDeFormulario::aDecimal($otra['unidades_por_presentacion'] ?? null);
 
             if (! $suUnidad instanceof Unidad || ! $suContenido instanceof Decimal) {
                 continue;
@@ -605,12 +625,15 @@ final class FormasDeVenta
             $partes[] = $cambio
                 ? '<span style="color:rgb(217 119 6)">antes era '.e($era).': desde hoy se vende este y los precios se '
                     .'recalculan solos con el mismo mínimo; lo que ya entró sigue como entró</span>'
-                : '<span style="opacity:.6">ya entró mercadería así; si cambia, los precios se ajustan solos</span>';
+                : 'ya entró mercadería así';
+        }
+
+        if ($partes === [] && $marca === '') {
+            return null;
         }
 
         return new HtmlString(
-            '<div style="font-size:.875rem;line-height:1.4">'.implode(' · ', $partes)
-            .($esLaPrincipal ? self::marcaDePrincipal() : '').'</div>'
+            '<span style="font-size:.75rem;line-height:1.4;opacity:.8">'.implode(' · ', $partes).'</span>'.$marca
         );
     }
 
@@ -622,7 +645,7 @@ final class FormasDeVenta
     private static function esLaPrincipal(Get $get, Component $component): bool
     {
         return self::principalEfectiva($get('../../'.self::CAMPO), $get('../../'.self::SUELTA_PRINCIPAL))
-            === self::claveDeLaFila($component);
+            === self::claveDeLaFila($get, $component);
     }
 
     /**
@@ -635,7 +658,7 @@ final class FormasDeVenta
         $filas = $get('../../'.self::CAMPO);
         $principal = self::principalEfectiva($filas, $get('../../'.self::SUELTA_PRINCIPAL));
 
-        if ($principal === self::claveDeLaFila($component)) {
+        if ($principal === self::claveDeLaFila($get, $component)) {
             return false;
         }
 
@@ -655,42 +678,69 @@ final class FormasDeVenta
         return $deLaPrincipal instanceof Decimal && ! $trae->menorQue($deLaPrincipal);
     }
 
-    private static function claveDeLaFila(Component $component): string
+    /**
+     * Cómo se llama esta fila al hablar de la principal: `suelta` la de la
+     * suelta, su clave las demás.
+     */
+    private static function claveDeLaFila(Get $get, Component $component): string
     {
-        return Str::afterLast($component->getContainer()->getStatePath(), '.');
+        return self::esLaSuelta($get)
+            ? self::LA_SUELTA
+            : Str::afterLast($component->getContainer()->getStatePath(), '.');
     }
 
     /**
-     * «Así queda el precio»: cada forma con su lista y lo que paga cada
-     * edad, calculado con lo que hay escrito ahora mismo, por el MISMO
-     * cálculo que se guarda (`PreciosDesdeLosMinimos`).
+     * Lo que queda de lo escrito ahora mismo, por el MISMO cálculo que se
+     * guarda (`PreciosDesdeLosMinimos`): una forma cada una, con su lista y
+     * lo que paga cada edad. O el porqué de que no se pueda calcular.
      *
-     * El producto todavía no existe: se arma en memoria, sin guardar, con
-     * ids negativos para que la principal no se confunda con los demás
-     * envases. Nada de esto toca la base salvo los descuentos de ley.
+     * Cada fila lo lee —sus dos columnas de edades y la nota del precio—,
+     * así que se calcula una vez por petición para el mismo formulario
+     * (`once()`, por el estado): son las mismas consultas de descuentos de
+     * ley para todas.
+     *
+     * @param string $raiz «» desde la ficha, «../../» desde una fila
      */
-    private static function vistaPrevia(Get $get): HtmlString
+    private static function calculo(Get $get, string $raiz): PreciosPorForma|string
     {
-        $estadoDelTipo = $get('tipo');
-        $tipo = $estadoDelTipo instanceof TipoItem
-            ? $estadoDelTipo
-            : (is_string($estadoDelTipo) ? TipoItem::tryFrom($estadoDelTipo) : null);
-        $suelta = self::unidad($get('unidad_dispensacion_id'));
+        $estado = [
+            'tipo'            => $get($raiz.'tipo'),
+            'dispensacion'    => $get($raiz.'unidad_dispensacion_id'),
+            'filas'           => $get($raiz.self::CAMPO),
+            'sueltaPrincipal' => $get($raiz.self::SUELTA_PRINCIPAL),
+        ];
+
+        return once(fn (): PreciosPorForma|string => self::calcular($estado));
+    }
+
+    /**
+     * El producto todavía puede no existir: se arma en memoria, sin
+     * guardar, con ids negativos para que la principal no se confunda con
+     * los demás envases. Nada de esto toca la base salvo los descuentos de
+     * ley.
+     *
+     * @param array{tipo: mixed, dispensacion: mixed, filas: mixed, sueltaPrincipal: mixed} $estado
+     */
+    private static function calcular(array $estado): PreciosPorForma|string
+    {
+        $tipo = $estado['tipo'] instanceof TipoItem
+            ? $estado['tipo']
+            : (is_string($estado['tipo']) ? TipoItem::tryFrom($estado['tipo']) : null);
+        $suelta = self::unidad($estado['dispensacion']);
 
         if (! $tipo instanceof TipoItem || ! $suelta instanceof Unidad) {
-            return self::enGris('Elegí el tipo y en qué se dispensa, escribí el precio de la principal y acá aparece lo que paga cada edad.');
+            return 'Elegí el tipo y en qué se dispensa, escribí el precio de la principal y en la tabla aparece lo que paga cada edad.';
         }
 
-        $filas = $get(self::CAMPO);
-        $filas = is_array($filas) ? $filas : [];
-        $principal = self::principalEfectiva($filas, $get(self::SUELTA_PRINCIPAL));
+        $filas = is_array($estado['filas']) ? $estado['filas'] : [];
+        $principal = self::principalEfectiva($filas, $estado['sueltaPrincipal']);
 
         $presentaciones = [];
         $porEnvase = [];
         $falso = 0;
 
         foreach ($filas as $clave => $fila) {
-            if (! is_array($fila)) {
+            if (! is_array($fila) || self::esDeLaSuelta($clave, $fila)) {
                 continue;
             }
 
@@ -732,57 +782,108 @@ final class FormasDeVenta
         $producto->setRelation('unidadDispensacion', $suelta);
 
         try {
-            $precios = app(PreciosDesdeLosMinimos::class)->calcular(
+            return app(PreciosDesdeLosMinimos::class)->calcular(
                 $producto,
                 collect($presentaciones),
-                NumeroDeFormulario::aDecimal($get(self::MINIMO_SUELTA)),
+                self::minimoDeLaSuelta($filas),
                 $porEnvase,
                 now(),
             );
         } catch (PrecioNoFijableException $e) {
-            return self::enGris($e->getMessage());
+            return $e->getMessage();
+        }
+    }
+
+    /**
+     * La forma calculada que corresponde a esta fila: la suelta por no
+     * tener envase, cada envase por lo que es y lo que trae.
+     */
+    private static function formaDeLaFila(Get $get): ?PrecioDeForma
+    {
+        $calculo = self::calculo($get, '../../');
+
+        if (! $calculo instanceof PreciosPorForma) {
+            return null;
         }
 
-        /*
-         * Una tabla de verdad, con borde y encabezado, y los números
-         * alineados por la derecha con cifras del mismo ancho: es lo que se
-         * compara de una mirada (Mauricio, 2-dic-2026: «más profesional y
-         * empresarial»).
-         */
-        $th = 'padding:.5rem .75rem;font-size:.6875rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;opacity:.7';
-        $encabezado = '<th style="text-align:left;'.$th.'">Se vende</th>'
-            .'<th style="text-align:right;'.$th.'">Precio</th>';
-
-        $primera = $precios->formas === [] ? null : $precios->formas[0];
-
-        foreach ($primera instanceof PrecioDeForma ? $primera->porEdad : [] as $edad) {
-            $encabezado .= '<th style="text-align:right;'.$th.'">'.e($edad['rango']->etiqueta()).'</th>';
-        }
-
-        $td = 'padding:.55rem .75rem;text-align:right;font-variant-numeric:tabular-nums';
-        $cuerpo = '';
-
-        foreach ($precios->formas as $forma) {
-            $cuerpo .= '<tr style="border-top:1px solid rgba(127,127,127,.2)">'
-                .'<td style="padding:.55rem .75rem;font-weight:500">'.e($forma->rotulo)
-                .($forma->esLaPrincipal ? self::marcaDePrincipal() : '').'</td>'
-                .'<td style="'.$td.';font-weight:700">'.e($forma->lista->formateado()).'</td>';
-
-            foreach ($forma->porEdad as $edad) {
-                $cuerpo .= '<td style="'.$td.'">'.e($edad['paga']->formateado()).'</td>';
+        if (self::esLaSuelta($get)) {
+            foreach ($calculo->formas as $forma) {
+                if (! $forma->presentacion instanceof ItemPresentacion) {
+                    return $forma;
+                }
             }
 
-            $cuerpo .= '</tr>';
+            return null;
         }
 
+        $unidad = self::entero($get('unidad_id'));
+        $trae = NumeroDeFormulario::aDecimal($get('unidades_por_presentacion'));
+
+        if ($unidad === null || ! $trae instanceof Decimal) {
+            return null;
+        }
+
+        foreach ($calculo->formas as $forma) {
+            if ($forma->presentacion instanceof ItemPresentacion
+                && $forma->presentacion->unidad_id === $unidad
+                && $forma->contenido->igualA($trae)) {
+                return $forma;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Lo que paga la tercera (0) o la cuarta edad (1) por esta forma.
+     */
+    private static function loQuePaga(Get $get, Component $component, int $edad): HtmlString
+    {
+        $paga = self::formaDeLaFila($get)?->porEdad[$edad]['paga'] ?? null;
+
         return new HtmlString(
-            '<div style="max-width:44rem;border:1px solid rgba(127,127,127,.25);border-radius:.75rem;overflow:hidden">'
-            .'<table style="width:100%;font-size:.875rem;border-collapse:collapse">'
-            .'<thead style="background:rgba(127,127,127,.08)"><tr>'.$encabezado.'</tr></thead>'
-            .'<tbody>'.$cuerpo.'</tbody></table></div>'
-            .'<p style="margin-top:.5rem;font-size:.8125rem;opacity:.7">'
-            .e(LoQueCubreElPrecio::explicacion($precios->cubre)).'</p>'
+            '<div style="text-align:right;font-variant-numeric:tabular-nums;padding:.4rem .25rem 0 0;font-size:.875rem">'
+            .($paga instanceof Monto ? e($paga->formateado()) : '<span style="opacity:.35">—</span>')
+            .'</div>'
         );
+    }
+
+    /**
+     * Debajo del precio: «Antes: L 8.00» si se cambió, y «Se cobra
+     * L 13.50» si lo que paga cualquiera no es lo escrito (cuando el
+     * precio cubre parte del descuento de ley), o lo que sale para un
+     * envase más grande que la principal.
+     */
+    private static function notaDelPrecioDeLaFila(Get $get, Component $component): ?string
+    {
+        $notas = [];
+        $antes = self::antes($get('minimo'), $get('minimo_era'));
+
+        if ($antes !== null) {
+            $notas[] = $antes;
+        }
+
+        $forma = self::formaDeLaFila($get);
+        $escrito = NumeroDeFormulario::aDecimal($get('minimo'));
+
+        if ($forma instanceof PrecioDeForma && (! $escrito instanceof Decimal || ! $forma->lista->igualA(Monto::de($escrito->redondeado(2))))) {
+            $notas[] = 'Se cobra '.$forma->lista->formateado();
+        }
+
+        return $notas === [] ? null : implode(' · ', $notas);
+    }
+
+    /**
+     * La línea de abajo de la tabla: de dónde sale el precio, o qué falta
+     * para poder calcularlo.
+     */
+    private static function notaDelPrecio(Get $get): HtmlString
+    {
+        $calculo = self::calculo($get, '');
+
+        return self::enGris($calculo instanceof PreciosPorForma
+            ? LoQueCubreElPrecio::explicacion($calculo->cubre)
+            : $calculo);
     }
 
     private static function enGris(string $texto): HtmlString
@@ -842,6 +943,7 @@ final class FormasDeVenta
         $filas = is_array($filas) ? $filas : [];
 
         $filas[(string) Str::uuid()] = [
+            'es_suelta'                 => false,
             'presentacion_id'           => null,
             'usada'                     => false,
             'principal'                 => false,
@@ -867,8 +969,8 @@ final class FormasDeVenta
     {
         $vistas = [];
 
-        foreach (is_array($filas) ? $filas : [] as $fila) {
-            if (! is_array($fila)) {
+        foreach (is_array($filas) ? $filas : [] as $clave => $fila) {
+            if (! is_array($fila) || self::esDeLaSuelta($clave, $fila)) {
                 continue;
             }
 
@@ -970,20 +1072,23 @@ final class FormasDeVenta
      */
     private static function estrella(?string $deLaSuelta = null): Action
     {
-        $cual = static fn (array $arguments): ?string => $deLaSuelta
-            ?? (is_string($arguments['item'] ?? null) ? $arguments['item'] : null);
+        $cual = static function (array $arguments, Get $get) use ($deLaSuelta): ?string {
+            $item = $deLaSuelta ?? (is_string($arguments['item'] ?? null) ? $arguments['item'] : null);
+
+            return $item !== null && self::filaDeLaSueltaEn($get(self::CAMPO), $item) ? self::LA_SUELTA : $item;
+        };
 
         return Action::make($deLaSuelta === null ? 'hacer_principal' : 'suelta_principal')
             ->iconButton()
-            ->icon(fn (array $arguments, Get $get): string => self::laPrincipalEs($get, $cual($arguments))
+            ->icon(fn (array $arguments, Get $get): string => self::laPrincipalEs($get, $cual($arguments, $get))
                 ? 'heroicon-s-star'
                 : 'heroicon-o-star')
-            ->color(fn (array $arguments, Get $get): string => self::laPrincipalEs($get, $cual($arguments))
+            ->color(fn (array $arguments, Get $get): string => self::laPrincipalEs($get, $cual($arguments, $get))
                 ? 'warning'
                 : 'gray')
-            ->tooltip(fn (array $arguments, Get $get): string => self::globoDeLaEstrella($get, $cual($arguments)))
+            ->tooltip(fn (array $arguments, Get $get): string => self::globoDeLaEstrella($get, $cual($arguments, $get)))
             ->action(function (array $arguments, Get $get, Set $set) use ($cual): void {
-                self::marcarLaPrincipal($get, $set, $cual($arguments));
+                self::marcarLaPrincipal($get, $set, $cual($arguments, $get));
             });
     }
 
@@ -1038,7 +1143,7 @@ final class FormasDeVenta
 
         foreach ($filas as $clave => $fila) {
             if (is_array($fila) && self::esSi($fila['principal'] ?? null)) {
-                return (string) $clave;
+                return self::esDeLaSuelta($clave, $fila) ? self::LA_SUELTA : (string) $clave;
             }
         }
 
@@ -1050,7 +1155,11 @@ final class FormasDeVenta
         $mayorContenido = null;
 
         foreach ($filas as $clave => $fila) {
-            $contenido = is_array($fila) ? NumeroDeFormulario::aDecimal($fila['unidades_por_presentacion'] ?? null) : null;
+            if (! is_array($fila) || self::esDeLaSuelta($clave, $fila)) {
+                continue;
+            }
+
+            $contenido = NumeroDeFormulario::aDecimal($fila['unidades_por_presentacion'] ?? null);
 
             if ($contenido instanceof Decimal
                 && $contenido->mayorQue('0')
@@ -1099,6 +1208,19 @@ final class FormasDeVenta
         }
 
         return self::esSi($filas[$clave]['usada'] ?? null);
+    }
+
+    /**
+     * ¿La fila de esta clave es la de la suelta? Del estado crudo, como
+     * `filaUsada()`.
+     */
+    private static function filaDeLaSueltaEn(mixed $filas, mixed $clave): bool
+    {
+        if (! is_array($filas) || ! (is_string($clave) || is_int($clave)) || ! is_array($filas[$clave] ?? null)) {
+            return false;
+        }
+
+        return self::esDeLaSuelta($clave, $filas[$clave]);
     }
 
     /**

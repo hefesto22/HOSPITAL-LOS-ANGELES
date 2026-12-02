@@ -175,7 +175,7 @@ it('sin envases no hay nada que marcar', function (): void {
     $item = unProductoQueSeDispensaEn();
 
     expect(FormasDeVenta::estadoDe($item)[FormasDeVenta::SUELTA_PRINCIPAL])->toBeFalse()
-        ->and(FormasDeVenta::estadoDe($item)[FormasDeVenta::CAMPO])->toBe([]);
+        ->and(array_keys(FormasDeVenta::estadoDe($item)[FormasDeVenta::CAMPO]))->toBe([FormasDeVenta::LA_SUELTA]);
 });
 
 it('una forma sin mercaderia se corrige y se quita', function (): void {

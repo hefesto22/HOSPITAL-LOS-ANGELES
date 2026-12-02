@@ -23,7 +23,6 @@ use App\Services\SincronizadorDeFormasDeVenta;
 use App\Services\SincronizadorDePrincipiosActivos;
 use App\Services\UbicadorDeProducto;
 use App\Support\ContextoSede;
-use App\Support\NumeroDeFormulario;
 use Carbon\CarbonInterface;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
@@ -117,12 +116,8 @@ class EditProducto extends EditItem
          * envases que cambiaron se ajustan solos desde el mínimo guardado,
          * como siempre.
          */
-        $cambiaElPrecio = FormasDeVenta::cambiaronLosPrecios(
-            $data[FormasDeVenta::CAMPO] ?? null,
-            $data[FormasDeVenta::MINIMO_SUELTA] ?? null,
-            $data[FormasDeVenta::MINIMO_SUELTA_ERA] ?? null,
-        );
-        $minimoSuelto = NumeroDeFormulario::aDecimal($data[FormasDeVenta::MINIMO_SUELTA] ?? null);
+        $cambiaElPrecio = FormasDeVenta::cambiaronLosPrecios($data[FormasDeVenta::CAMPO] ?? null);
+        $minimoSuelto = FormasDeVenta::minimoDeLaSuelta($data[FormasDeVenta::CAMPO] ?? null);
         $minimosPorEnvase = FormasDeVenta::minimosPorEnvase($data[FormasDeVenta::CAMPO] ?? null);
         $motivoDelPrecio = is_string($data[FormasDeVenta::MOTIVO] ?? null) ? $data[FormasDeVenta::MOTIVO] : '';
 
@@ -148,8 +143,6 @@ class EditProducto extends EditItem
         unset(
             $data[FormasDeVenta::CAMPO],
             $data[FormasDeVenta::SUELTA_PRINCIPAL],
-            $data[FormasDeVenta::MINIMO_SUELTA],
-            $data[FormasDeVenta::MINIMO_SUELTA_ERA],
             $data[FormasDeVenta::MOTIVO],
             $data['stock_infinito'],
             $data['ubicaciones'],

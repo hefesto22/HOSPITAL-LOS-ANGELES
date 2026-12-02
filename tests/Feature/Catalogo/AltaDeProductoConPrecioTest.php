@@ -27,6 +27,7 @@ use Database\Seeders\CategoriasDelCatalogoSeeder;
 use Database\Seeders\DescuentosLegalesSeeder;
 use Database\Seeders\UnidadesSeeder;
 use Filament\Facades\Filament;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
@@ -125,6 +126,25 @@ function listasDelAlta(Item $item): array
     }
 
     return $listas;
+}
+
+/**
+ * La clave de la fila de la suelta en el formulario: el repetidor le pone
+ * un uuid al hidratar, así que se busca por la marca.
+ *
+ * @param Testable<covariant \Livewire\Component> $pagina
+ */
+function sueltaDelAlta(Testable $pagina): string
+{
+    $filas = $pagina->get('data.formas_de_venta');
+
+    foreach (is_array($filas) ? $filas : [] as $clave => $fila) {
+        if (is_array($fila) && ($fila['es_suelta'] ?? false) === true) {
+            return (string) $clave;
+        }
+    }
+
+    throw new RuntimeException('El formulario no trae la fila de la suelta.');
 }
 
 function cajeroDelAlta(): User
@@ -266,26 +286,32 @@ it('🔴 la pantalla de alta guarda el producto con su precio y deja lo que se r
     $des = categoriaDelAlta('DES');
     $und = unidadDelAlta('UND');
 
-    Livewire::test(CreateProducto::class)
-        ->fillForm([
-            'tipo'                   => TipoItem::Insumo->value,
-            'categoria_id'           => $des->id,
-            'nombre'                 => 'JERINGA 5CC',
-            'unidad_dispensacion_id' => $und->id,
-            'minimo_suelta'          => '8.00',
-            'formas_de_venta'        => [
-                'caja' => [
-                    'presentacion_id'           => null,
-                    'usada'                     => false,
-                    'principal'                 => false,
-                    'era'                       => null,
-                    'era_clave'                 => null,
-                    'unidad_id'                 => unidadDelAlta('CAJA')->id,
-                    'unidades_por_presentacion' => '100',
-                    'minimo'                    => '297.00',
-                ],
-            ],
-        ])
+    /*
+     * La fila de la suelta ya viene en el alta (con un uuid que pone el
+     * repetidor): se le escribe el precio a ESA fila, y la caja se agrega.
+     */
+    $alta = Livewire::test(CreateProducto::class);
+    $suelta = sueltaDelAlta($alta);
+
+    $alta->fillForm([
+        'tipo'                             => TipoItem::Insumo->value,
+        'categoria_id'                     => $des->id,
+        'nombre'                           => 'JERINGA 5CC',
+        'unidad_dispensacion_id'           => $und->id,
+        "formas_de_venta.{$suelta}.minimo" => '8.00',
+        'formas_de_venta.caja'             => [
+            'es_suelta'                 => false,
+            'presentacion_id'           => null,
+            'usada'                     => false,
+            'principal'                 => false,
+            'era'                       => null,
+            'era_clave'                 => null,
+            'minimo_era'                => null,
+            'unidad_id'                 => unidadDelAlta('CAJA')->id,
+            'unidades_por_presentacion' => '100',
+            'minimo'                    => '297.00',
+        ],
+    ])
         ->call('createAnother')
         ->assertHasNoFormErrors()
         ->assertFormSet([
@@ -316,12 +342,13 @@ it('🔴 «Registrar uno parecido» abre el alta con los envases y los precios d
      */
     Livewire::withQueryParams(['parecido' => $original->id]);
 
-    Livewire::test(CreateProducto::class)
-        ->assertFormSet([
-            'categoria_id'           => $original->categoria_id,
-            'unidad_dispensacion_id' => $original->unidad_dispensacion_id,
-            'minimo_suelta'          => '8.00',
-        ])
+    $alta = Livewire::test(CreateProducto::class);
+
+    $alta->assertFormSet([
+        'categoria_id'                                    => $original->categoria_id,
+        'unidad_dispensacion_id'                          => $original->unidad_dispensacion_id,
+        'formas_de_venta.'.sueltaDelAlta($alta).'.minimo' => '8.00',
+    ])
         ->fillForm(['nombre' => 'JERINGA 10CC'])
         ->call('create')
         ->assertHasNoFormErrors();
@@ -342,11 +369,16 @@ it('🔴 en la ficha se cambia el precio de una forma, con su porqué, y rige de
     cajeroDelAlta();
     $jeringa = jeringaDelAlta();
 
-    Livewire::test(EditProducto::class, ['record' => $jeringa->getRouteKey()])
-        ->assertFormSet(['minimo_suelta' => '8.00', 'minimo_suelta_era' => '8.00'])
+    $ficha = Livewire::test(EditProducto::class, ['record' => $jeringa->getRouteKey()]);
+    $suelta = sueltaDelAlta($ficha);
+
+    $ficha->assertFormSet([
+        "formas_de_venta.{$suelta}.minimo"     => '8.00',
+        "formas_de_venta.{$suelta}.minimo_era" => '8.00',
+    ])
         ->fillForm([
-            'minimo_suelta' => '9.00',
-            'precio_motivo' => 'PRECIO NUEVO DEL PROVEEDOR',
+            "formas_de_venta.{$suelta}.minimo" => '9.00',
+            'precio_motivo'                    => 'PRECIO NUEVO DEL PROVEEDOR',
         ])
         ->call('save')
         ->assertHasNoFormErrors();
@@ -359,8 +391,9 @@ it('un precio cambiado en la ficha pide por qué', function (): void {
     cajeroDelAlta();
     $jeringa = jeringaDelAlta();
 
-    Livewire::test(EditProducto::class, ['record' => $jeringa->getRouteKey()])
-        ->fillForm(['minimo_suelta' => '9.00'])
+    $ficha = Livewire::test(EditProducto::class, ['record' => $jeringa->getRouteKey()]);
+
+    $ficha->fillForm(['formas_de_venta.'.sueltaDelAlta($ficha).'.minimo' => '9.00'])
         ->call('save')
         ->assertHasFormErrors(['precio_motivo' => 'required']);
 

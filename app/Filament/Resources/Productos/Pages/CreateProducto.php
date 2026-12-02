@@ -109,13 +109,12 @@ class CreateProducto extends CreateItem
     {
         $formas = FormasDeVenta::paraRegistrar($data[FormasDeVenta::CAMPO] ?? null);
         $sueltaPrincipal = FormasDeVenta::esSi($data[FormasDeVenta::SUELTA_PRINCIPAL] ?? null);
-        $minimoSuelto = NumeroDeFormulario::aDecimal($data[FormasDeVenta::MINIMO_SUELTA] ?? null);
+        $minimoSuelto = FormasDeVenta::minimoDeLaSuelta($data[FormasDeVenta::CAMPO] ?? null);
         $lugares = UbicadorDeProducto::idsDelFormulario($data['ubicaciones'] ?? null);
 
         unset(
             $data[FormasDeVenta::CAMPO],
             $data[FormasDeVenta::SUELTA_PRINCIPAL],
-            $data[FormasDeVenta::MINIMO_SUELTA],
             $data['ubicaciones'],
             $data['precios'],
             $data['precios_motivo'],
@@ -203,10 +202,23 @@ class CreateProducto extends CreateItem
             return;
         }
 
-        $this->form->fill([
+        /*
+         * ⚠️ Sin un segundo `fill()`: el repetidor de las formas de venta
+         * recuerda la fila que puso por defecto en el primero y, al volver
+         * a llenarse, la pone ENCIMA de las filas que llegan
+         * (`Repeater::mergeHydratedDefaultStateWithItemsState()`). El
+         * parecido abría con la suelta vacía y sin sus envases. Se escribe
+         * el estado y se vuelven a armar las filas sin repetir los ganchos,
+         * como hace Filament en «Guardar y registrar otro» (§9.M38).
+         */
+        $this->form->rawState([
             ...$this->form->getRawState(),
             ...self::plantillaDe($modelo),
         ]);
+
+        $sinPorDefecto = null;
+
+        $this->form->hydrateState($sinPorDefecto, shouldCallHydrationHooks: false);
     }
 
     /**
@@ -267,15 +279,22 @@ class CreateProducto extends CreateItem
         $estado = FormasDeVenta::estadoDe($modelo);
         $minimos = app(PreciosDesdeLosMinimos::class)->minimosDe($modelo, now());
 
-        $filas = [];
+        $filas = [
+            FormasDeVenta::LA_SUELTA => FormasDeVenta::filaDeLaSuelta($modelo->unidad_dispensacion_id, $minimos['suelta']?->redondeado(2)),
+        ];
 
         foreach ($estado[FormasDeVenta::CAMPO] as $fila) {
+            if (FormasDeVenta::esSi($fila['es_suelta'] ?? null)) {
+                continue;
+            }
+
             $trae = NumeroDeFormulario::aDecimal($fila['unidades_por_presentacion']);
             $minimo = $trae instanceof Decimal
                 ? ($minimos['envases'][PreciosDesdeLosMinimos::clave($fila['unidad_id'], $trae)] ?? null)
                 : null;
 
             $filas[(string) Str::uuid()] = [
+                'es_suelta'                 => false,
                 'presentacion_id'           => null,
                 'usada'                     => false,
                 'principal'                 => $fila['principal'],
@@ -284,6 +303,7 @@ class CreateProducto extends CreateItem
                 'unidad_id'                 => $fila['unidad_id'],
                 'unidades_por_presentacion' => $fila['unidades_por_presentacion'],
                 'minimo'                    => $minimo?->redondeado(2),
+                'minimo_era'                => null,
             ];
         }
 
@@ -305,7 +325,6 @@ class CreateProducto extends CreateItem
             'principiosActivos'             => $modelo->principiosActivos->modelKeys(),
             FormasDeVenta::CAMPO            => $filas,
             FormasDeVenta::SUELTA_PRINCIPAL => $estado[FormasDeVenta::SUELTA_PRINCIPAL],
-            FormasDeVenta::MINIMO_SUELTA    => $minimos['suelta']?->redondeado(2),
         ];
     }
 }
