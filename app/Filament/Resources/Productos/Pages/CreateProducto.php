@@ -5,78 +5,131 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Productos\Pages;
 
 use App\Domain\Exceptions\SihlaException;
+use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\PrecioDeForma;
 use App\Filament\Resources\Items\Pages\CreateItem;
 use App\Filament\Resources\Items\Schemas\FormasDeVenta;
 use App\Filament\Resources\Productos\ProductoResource;
 use App\Models\Item;
-use App\Services\SincronizadorDeFormasDeVenta;
+use App\Models\Producto;
+use App\Services\PreciosDesdeLosMinimos;
+use App\Services\RegistradorDeProducto;
 use App\Services\SincronizadorDePrincipiosActivos;
 use App\Services\UbicadorDeProducto;
+use App\Support\NumeroDeFormulario;
+use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Support\Exceptions\Halt;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Url;
 
 /**
  * Alta de un producto de farmacia.
  *
- * Hereda de `CreateItem` y solo cambia el Resource: el alta de un ítem
- * es el mismo caso de uso de los dos lados del catálogo, y duplicarlo
- * dejaría dos caminos que escriben lo mismo, uno de los cuales
- * envejecería.
+ * ─────────────────────────────────────────────────────────────────────
+ * 🔴 RÁPIDO Y CON PRECIO (Mauricio, 2-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
  *
- * Lo que sí cambia: el producto nace con sus formas de venta —la caja,
- * el blíster— en la misma transacción, y al terminar se va a la ficha.
+ * «Que registrar un producto sea más sencillo, profesional y rápido.»
+ *
+ *   · El producto nace con precio: el mínimo de cada forma se escribe al
+ *     lado de la forma (`FormasDeVenta`) y se guarda junto con la ficha,
+ *     los envases y dónde hay, todo o nada (`RegistradorDeProducto`).
+ *   · «Guardar y registrar otro» es el botón principal: guarda y deja el
+ *     formulario listo para el siguiente, con el tipo, la categoría, en
+ *     qué se dispensa y dónde hay ya puestos, y el cursor en Nombre.
+ *   · «Registrar uno parecido» —desde la lista o la ficha— abre el alta
+ *     con todo copiado de otro producto menos el nombre y el código de
+ *     barras, y lo mantiene producto tras producto: es como se cargan
+ *     las series (TUBO ENDOTRAQUEAL 2, 3, 3.5…).
+ *
+ * ─────────────────────────────────────────────────────────────────────
+ * ⚠️ YA NO PASA POR EL ALTA DEL CATÁLOGO DE SERVICIOS
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * Hereda de `CreateItem` por el código asignado al guardar
+ * (`mutateFormDataBeforeCreate`), pero NO por su `handleRecordCreation`:
+ * esa escribe los precios de servicios por pagador y exige el de lista
+ * escrito como número suelto, que en farmacia no existe —acá la lista
+ * sale del mínimo—. Llamarla rompía el alta de cualquier producto
+ * («Falta el precio de lista»). Tampoco hay un `afterCreate` en el padre
+ * desde el 13-oct-2026: llamarlo era otro error.
  */
 class CreateProducto extends CreateItem
 {
     protected static string $resource = ProductoResource::class;
 
-    /**
-     * Cuántos envases nacieron con el producto, para que el aviso diga
-     * lo que hay y no lo que falta.
-     */
-    protected int $envasesCargados = 0;
+    private const MOTIVO = 'PRECIO DEL ALTA DEL PRODUCTO';
 
     /**
-     * ─────────────────────────────────────────────────────────────────
-     * 🔴 EL PRODUCTO NACE CON SUS FORMAS DE VENTA (11-oct-2026)
-     * ─────────────────────────────────────────────────────────────────
-     *
-     * Antes el alta era la mitad: había que guardar, volver a la ficha y
-     * cargar cada envase en su modal. Ahora la caja y el blíster vienen
-     * en el mismo formulario y se guardan juntos con el producto, o no
-     * se guarda nada (`SincronizadorDeFormasDeVenta`).
-     *
-     * Y, si nace con stock infinito, con sus lugares —«Dónde hay»—
-     * (13-oct-2026): por defecto farmacia, o lo que se haya marcado.
-     *
+     * Lo que se repite de un producto al siguiente con «Guardar y
+     * registrar otro». El resto se limpia.
+     */
+    private const SE_REPITE = [
+        'tipo',
+        'categoria_id',
+        'unidad_dispensacion_id',
+        'stock_infinito',
+        'ubicaciones',
+        'se_almacena',
+        'regimen_isv',
+    ];
+
+    /**
+     * Lo que NUNCA se copia de un parecido: es lo que lo hace otro
+     * producto.
+     */
+    private const NO_SE_COPIA = [
+        'nombre',
+        'codigo',
+        'codigo_barras',
+        'descripcion',
+    ];
+
+    /**
+     * El producto del que se copia («Registrar uno parecido»). Viaja en
+     * la dirección para que «Guardar y registrar otro» siga copiando.
+     */
+    #[Url]
+    public ?int $parecido = null;
+
+    /**
+     * Lo que quedó cobrando cada forma, para el aviso.
+     */
+    protected string $preciosDelAlta = '';
+
+    /**
      * @param array<string, mixed> $data
+     *
+     * @throws Halt
      */
     protected function handleRecordCreation(array $data): Model
     {
-        $formas = FormasDeVenta::paraGuardar($data[FormasDeVenta::CAMPO] ?? null);
+        $formas = FormasDeVenta::paraRegistrar($data[FormasDeVenta::CAMPO] ?? null);
         $sueltaPrincipal = FormasDeVenta::esSi($data[FormasDeVenta::SUELTA_PRINCIPAL] ?? null);
-
+        $minimoSuelto = NumeroDeFormulario::aDecimal($data[FormasDeVenta::MINIMO_SUELTA] ?? null);
         $lugares = UbicadorDeProducto::idsDelFormulario($data['ubicaciones'] ?? null);
 
-        unset($data[FormasDeVenta::CAMPO], $data[FormasDeVenta::SUELTA_PRINCIPAL], $data['ubicaciones']);
+        unset(
+            $data[FormasDeVenta::CAMPO],
+            $data[FormasDeVenta::SUELTA_PRINCIPAL],
+            $data[FormasDeVenta::MINIMO_SUELTA],
+            $data['ubicaciones'],
+            $data['precios'],
+            $data['precios_motivo'],
+        );
 
         try {
-            $producto = DB::transaction(function () use ($data, $formas, $sueltaPrincipal, $lugares): Model {
-                $creado = parent::handleRecordCreation($data);
-
-                if ($creado instanceof Item) {
-                    app(SincronizadorDeFormasDeVenta::class)->sincronizar($creado, $formas, $sueltaPrincipal);
-
-                    if ($creado->tieneStockInfinito()) {
-                        $ubicador = app(UbicadorDeProducto::class);
-                        $ubicador->dejarEn($creado, $lugares !== [] ? $lugares : $ubicador->porDefecto());
-                    }
-                }
-
-                return $creado;
-            });
+            $registrado = app(RegistradorDeProducto::class)->registrar(
+                atributos: $data,
+                formas: $formas,
+                sueltaPrincipal: $sueltaPrincipal,
+                minimoSuelto: $minimoSuelto,
+                lugares: $lugares,
+                motivo: self::MOTIVO,
+            );
         } catch (SihlaException $e) {
             Notification::make()
                 ->danger()
@@ -88,15 +141,77 @@ class CreateProducto extends CreateItem
             throw new Halt;
         }
 
-        $this->envasesCargados = count($formas);
+        $this->preciosDelAlta = implode(' · ', array_map(
+            static fn (PrecioDeForma $forma): string => $forma->rotulo.' '.$forma->lista->formateado(),
+            $registrado['precios']->formas,
+        ));
 
-        return $producto;
+        return $registrado['producto'];
     }
 
     /**
-     * Se va a la ficha y no al listado: lo que sigue es el precio, y
-     * mandar al listado obligaba a buscar de nuevo el producto que se
-     * acababa de crear.
+     * «Guardar y registrar otro» primero: es lo que se hace cuando se
+     * carga mercadería nueva, uno detrás de otro. «Guardar» lleva a la
+     * ficha del que se acaba de crear.
+     *
+     * @return array<Action>
+     */
+    protected function getFormActions(): array
+    {
+        return [
+            $this->getCreateAnotherFormAction()
+                ->label('Guardar y registrar otro')
+                ->color('primary'),
+            $this->getCreateFormAction()
+                ->label('Guardar')
+                ->color('gray'),
+            $this->getCancelFormAction(),
+        ];
+    }
+
+    /**
+     * Lo que se repite al registrar otro. Viniendo de un parecido se
+     * repite todo menos lo que lo hace otro producto: así se carga una
+     * serie sin volver a escribir los envases ni los precios.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @return array<string, mixed>
+     */
+    protected function preserveFormDataWhenCreatingAnother(array $data): array
+    {
+        return $this->parecido !== null
+            ? Arr::except($data, self::NO_SE_COPIA)
+            : Arr::only($data, self::SE_REPITE);
+    }
+
+    /**
+     * Viniendo de «Registrar uno parecido», el formulario abre con todo
+     * lo del otro producto menos lo que lo hace otro.
+     */
+    protected function afterFill(): void
+    {
+        if ($this->parecido === null) {
+            return;
+        }
+
+        $modelo = Producto::query()->find($this->parecido);
+
+        if (! $modelo instanceof Producto) {
+            $this->parecido = null;
+
+            return;
+        }
+
+        $this->form->fill([
+            ...$this->form->getRawState(),
+            ...self::plantillaDe($modelo),
+        ]);
+    }
+
+    /**
+     * Se va a la ficha y no al listado: «Guardar» es para seguir con ese
+     * producto. Para seguir cargando está «Guardar y registrar otro».
      */
     protected function getRedirectUrl(): string
     {
@@ -107,25 +222,12 @@ class CreateProducto extends CreateItem
             : $this->getResource()::getUrl('index');
     }
 
-    /**
-     * Sin envases el producto igual sirve —se recibe y se vende suelto—,
-     * pero casi nunca es lo que se quiso: el aviso lo dice.
-     */
     protected function getCreatedNotification(): ?Notification
     {
-        if ($this->envasesCargados > 0) {
-            return Notification::make()
-                ->success()
-                ->title('Producto creado con sus formas de venta');
-        }
-
         return Notification::make()
             ->success()
-            ->title('Producto creado — se vende solo suelto')
-            ->body(
-                'Si llega en caja o en blíster, agregalo en «Formas de venta»: así se recibe y se '
-                .'cobra sin abrir.'
-            );
+            ->title('Producto creado con su precio')
+            ->body($this->preciosDelAlta !== '' ? $this->preciosDelAlta : null);
     }
 
     /**
@@ -137,20 +239,73 @@ class CreateProducto extends CreateItem
      * columna generada `nombre_busqueda` — el buscador del mostrador. El
      * porqué completo está en `SincronizadorDePrincipiosActivos`.
      *
-     * ⚠️ Y llama al padre. Antes no lo hacía, y eso dejaba muerto en
-     * silencio todo lo que `CreateItem::afterCreate()` hace. Hoy no
-     * cambia nada —el formulario de farmacia ya no pide precio de lista,
-     * así que el padre sale por su propia guarda— pero un override que
-     * tapa al padre sin decirlo es la forma de que el día que se agregue
-     * algo allá, acá no pase.
+     * Y el cursor vuelve a Nombre: con «Guardar y registrar otro» lo que
+     * sigue es escribir el nombre del siguiente. Con «Guardar» la página
+     * se va a la ficha y esto no se nota.
      */
     protected function afterCreate(): void
     {
-        parent::afterCreate();
-
         /** @var Item $producto */
         $producto = $this->record;
 
         app(SincronizadorDePrincipiosActivos::class)->actualizarElTextoDe($producto);
+
+        $this->js("setTimeout(() => document.querySelector('input[id$=\".nombre\"]')?.focus(), 60)");
+    }
+
+    /**
+     * Lo que se copia de un producto a uno parecido: la ficha, los
+     * envases como nuevos, dónde hay, los principios activos y lo mínimo
+     * de cada forma.
+     *
+     * @return array<string, mixed>
+     */
+    private static function plantillaDe(Producto $modelo): array
+    {
+        $ubicador = app(UbicadorDeProducto::class);
+        $donde = $ubicador->dondeEsta($modelo);
+        $estado = FormasDeVenta::estadoDe($modelo);
+        $minimos = app(PreciosDesdeLosMinimos::class)->minimosDe($modelo, now());
+
+        $filas = [];
+
+        foreach ($estado[FormasDeVenta::CAMPO] as $fila) {
+            $trae = NumeroDeFormulario::aDecimal($fila['unidades_por_presentacion']);
+            $minimo = $trae instanceof Decimal
+                ? ($minimos['envases'][PreciosDesdeLosMinimos::clave($fila['unidad_id'], $trae)] ?? null)
+                : null;
+
+            $filas[(string) Str::uuid()] = [
+                'presentacion_id'           => null,
+                'usada'                     => false,
+                'principal'                 => $fila['principal'],
+                'era'                       => null,
+                'era_clave'                 => null,
+                'unidad_id'                 => $fila['unidad_id'],
+                'unidades_por_presentacion' => $fila['unidades_por_presentacion'],
+                'minimo'                    => $minimo?->redondeado(2),
+            ];
+        }
+
+        return [
+            'tipo'                          => $modelo->tipo->value,
+            'categoria_id'                  => $modelo->categoria_id,
+            'unidad_dispensacion_id'        => $modelo->unidad_dispensacion_id,
+            'stock_infinito'                => (bool) $modelo->stock_infinito,
+            'ubicaciones'                   => $donde !== [] ? $donde : $ubicador->porDefecto(),
+            'regimen_isv'                   => $modelo->regimen_isv->value,
+            'requiere_lote'                 => (bool) $modelo->requiere_lote,
+            'requiere_receta'               => (bool) $modelo->requiere_receta,
+            'es_controlado'                 => (bool) $modelo->es_controlado,
+            'fraccionable'                  => (bool) $modelo->fraccionable,
+            'unidad_fraccion_id'            => $modelo->unidad_fraccion_id,
+            'fracciones_por_unidad'         => $modelo->fracciones_por_unidad,
+            'horas_caducidad_post_apertura' => $modelo->horas_caducidad_post_apertura,
+            'codigo_atc'                    => $modelo->codigo_atc,
+            'principiosActivos'             => $modelo->principiosActivos->modelKeys(),
+            FormasDeVenta::CAMPO            => $filas,
+            FormasDeVenta::SUELTA_PRINCIPAL => $estado[FormasDeVenta::SUELTA_PRINCIPAL],
+            FormasDeVenta::MINIMO_SUELTA    => $minimos['suelta']?->redondeado(2),
+        ];
     }
 }

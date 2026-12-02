@@ -17,15 +17,11 @@ use App\Domain\ValueObjects\PreciosPorForma;
 use App\Models\CategoriaItem;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
-use App\Models\Producto;
 use App\Models\Unidad;
 use App\Services\AsignadorDeCodigoDeItem;
-use App\Services\CalculadoraDePreciosPorForma;
-use App\Services\FijadorDePreciosPorForma;
+use App\Services\BuscadorDeProductosParecidos;
 use App\Services\RedondeoDePrecio;
-use App\Services\SincronizadorDeFormasDeVenta;
-use App\Services\SincronizadorDePrincipiosActivos;
-use App\Services\UbicadorDeProducto;
+use App\Services\RegistradorDeProducto;
 use App\Support\NormalizadorDeTexto;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
@@ -41,11 +37,10 @@ use Throwable;
  * QUÉ HACE CON CADA RENGLÓN
  * ─────────────────────────────────────────────────────────────────────
  *
- * Lo mismo que «Farmacia → Productos → Crear» y después «Cambiar el
- * precio», por las mismas puertas: `SincronizadorDeFormasDeVenta` para
- * los envases, `UbicadorDeProducto` para el stock infinito y
- * `FijadorDePreciosPorForma` para el precio. Ningún atajo que la pantalla
- * no tenga.
+ * Lo mismo que «Farmacia → Productos → Nuevo producto», por la misma
+ * puerta: `RegistradorDeProducto` crea la ficha, los envases, dónde hay y
+ * el precio en una sola transacción. Ningún atajo que la pantalla no
+ * tenga.
  *
  *   · Tipo INSUMO, ISV EXENTO (Mauricio, 1-dic-2026: «todo eso es
  *     exento», agua, biberones, pañal y oxímetros incluidos).
@@ -54,7 +49,8 @@ use Throwable;
  *     `mínimo ÷ (1 − 40 %)` redondeada hacia arriba, como en la ficha.
  *   · El envase más grande es el principal. Los recargos de la suelta y
  *     del envase chico NO son los de «Márgenes y recargos»: salen de la
- *     misma hoja, para que cada forma cueste lo que el hospital escribió.
+ *     misma hoja (`PreciosDesdeLosMinimos`, el mismo cálculo que el alta
+ *     en pantalla), para que cada forma cueste lo que el hospital escribió.
  *     Antes de guardar se comprueba que cada lista sea exactamente la que
  *     da el precio de la hoja; si una no cuadra, ese insumo no se carga.
  *   · Stock infinito o contado, igual que al crear desde la pantalla
@@ -103,18 +99,6 @@ class CargarInsumos extends Command
     private const MOTIVO = 'LISTA DE INSUMOS DEL HOSPITAL (2-DIC-2026)';
 
     private const COLUMNAS = 13;
-
-    /**
-     * Desde qué parecido (pg_trgm, de 0 a 1) se avisa que un insumo nuevo
-     * podría ser uno que ya está con otra grafía.
-     */
-    private const PARECIDO = '0.6';
-
-    /**
-     * Cuánto pueden diferir los recargos de dos envases chicos para
-     * tratarlos como uno solo: la ficha guarda un único recargo de envase.
-     */
-    private const TOLERANCIA = '0.0001';
 
     /**
      * Lo que la hoja trae mal escrito: como viene => como queda.
@@ -175,11 +159,8 @@ class CargarInsumos extends Command
 
     public function handle(
         AsignadorDeCodigoDeItem $codigos,
-        SincronizadorDeFormasDeVenta $formas,
-        UbicadorDeProducto $ubicador,
-        SincronizadorDePrincipiosActivos $principios,
-        CalculadoraDePreciosPorForma $calculadora,
-        FijadorDePreciosPorForma $fijador,
+        RegistradorDeProducto $registrador,
+        BuscadorDeProductosParecidos $buscador,
         RedondeoDePrecio $redondeo,
     ): int {
         $revisar = (bool) $this->option('revisar');
@@ -200,7 +181,7 @@ class CargarInsumos extends Command
         $unidades = self::unidades();
         $categorias = self::categorias($hoy);
 
-        /** @var list<array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>, minimo: Decimal, recargoEnvase: Decimal|null, recargoSuelta: Decimal|null}> $planes */
+        /** @var list<array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>}> $planes */
         $planes = [];
 
         /** @var list<string> $corregidos */
@@ -250,12 +231,7 @@ class CargarInsumos extends Command
                 continue;
             }
 
-            $parecido = Item::query()
-                ->where('se_almacena', true)
-                ->whereRaw('similarity(nombre, ?) >= '.self::PARECIDO, [$nombre])
-                ->orderByRaw('similarity(nombre, ?) desc', [$nombre])
-                ->orderBy('id')
-                ->first(['id', 'codigo', 'nombre']);
+            $parecido = $buscador->para($nombre, cuantos: 1)->first();
 
             if ($parecido instanceof Item) {
                 $parecidos[] = "{$nombre}  ≈  {$parecido->codigo} {$parecido->nombre}";
@@ -278,11 +254,7 @@ class CargarInsumos extends Command
                         $hoy,
                         $infinito,
                         $codigos,
-                        $formas,
-                        $ubicador,
-                        $principios,
-                        $calculadora,
-                        $fijador,
+                        $registrador,
                         $redondeo,
                     ));
 
@@ -309,9 +281,12 @@ class CargarInsumos extends Command
     }
 
     /**
-     * Un insumo, por las mismas puertas que la pantalla.
+     * Un insumo, por la misma puerta que el alta en pantalla
+     * (`RegistradorDeProducto`). Si una lista no cuadra con la hoja, la
+     * excepción deshace ese insumo y nada más: va en su propio punto de
+     * guardado.
      *
-     * @param array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>, minimo: Decimal, recargoEnvase: Decimal|null, recargoSuelta: Decimal|null} $plan
+     * @param array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>} $plan
      *
      * @return array{0: string, 1: string, 2: string, 3: string}
      *
@@ -322,63 +297,45 @@ class CargarInsumos extends Command
         CarbonInterface $hoy,
         bool $infinito,
         AsignadorDeCodigoDeItem $codigos,
-        SincronizadorDeFormasDeVenta $formas,
-        UbicadorDeProducto $ubicador,
-        SincronizadorDePrincipiosActivos $principios,
-        CalculadoraDePreciosPorForma $calculadora,
-        FijadorDePreciosPorForma $fijador,
+        RegistradorDeProducto $registrador,
         RedondeoDePrecio $redondeo,
     ): array {
-        $producto = Producto::query()->create([
-            'codigo'                 => $codigos->siguiente($plan['categoria']),
-            'nombre'                 => $plan['nombre'],
-            'tipo'                   => TipoItem::Insumo,
-            'categoria_id'           => $plan['categoria']->id,
-            'unidad_dispensacion_id' => $plan['unidad']->id,
-            'regimen_isv'            => RegimenIsv::Exento,
-            'politica_cargo'         => PoliticaCargo::Cobrable,
-            'requiere_lote'          => TipoItem::Insumo->requiereLote(),
-            'stock_infinito'         => $infinito,
-            'vigencia_desde'         => $hoy->toDateString(),
-        ]);
-
         $ultimo = count($plan['envases']) - 1;
         $deVenta = [];
 
         foreach ($plan['envases'] as $i => $envase) {
             $deVenta[] = [
-                'presentacion_id'           => null,
                 'unidad_id'                 => $envase['unidad']->id,
                 'unidades_por_presentacion' => $envase['trae']->paraBase(),
                 'principal'                 => $i === $ultimo,
+                'minimo'                    => $envase['precio'],
             ];
         }
 
-        $formas->sincronizar($producto, $deVenta, $plan['envases'] === []);
-
-        if ($producto->tieneStockInfinito()) {
-            $ubicador->dejarEn($producto, $ubicador->porDefecto());
-        }
-
-        $principios->actualizarElTextoDe($producto);
-
-        $presentaciones = ItemPresentacion::query()
-            ->with('unidad')
-            ->where('item_id', $producto->id)
-            ->get();
-
-        $precios = $calculadora->desdeElMinimo(
-            item: $producto,
-            presentaciones: $presentaciones,
-            minimoDeLaPrincipal: $plan['minimo'],
-            fecha: $hoy,
-            recargoEnvase: $plan['recargoEnvase'],
-            recargoSuelta: $plan['recargoSuelta'],
+        [
+            'producto' => $producto,
+            'precios'  => $precios,
+        ] = $registrador->registrar(
+            atributos: [
+                'codigo'                 => $codigos->siguiente($plan['categoria']),
+                'nombre'                 => $plan['nombre'],
+                'tipo'                   => TipoItem::Insumo,
+                'categoria_id'           => $plan['categoria']->id,
+                'unidad_dispensacion_id' => $plan['unidad']->id,
+                'regimen_isv'            => RegimenIsv::Exento,
+                'politica_cargo'         => PoliticaCargo::Cobrable,
+                'requiere_lote'          => TipoItem::Insumo->requiereLote(),
+                'stock_infinito'         => $infinito,
+                'vigencia_desde'         => $hoy->toDateString(),
+            ],
+            formas: $deVenta,
+            sueltaPrincipal: $plan['envases'] === [],
+            minimoSuelto: $plan['precio'],
+            lugares: null,
+            motivo: self::MOTIVO,
         );
 
         self::exigirLaHoja($plan, $precios, $redondeo);
-
-        $fijador->fijar($producto, $precios, null, self::MOTIVO, $hoy);
 
         return [
             $producto->codigo,
@@ -396,7 +353,7 @@ class CargarInsumos extends Command
      * hoja —no la de otra forma más un recargo aproximado—: lo que paga la
      * cuarta edad es lo que el hospital escribió.
      *
-     * @param array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>, minimo: Decimal, recargoEnvase: Decimal|null, recargoSuelta: Decimal|null} $plan
+     * @param array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>} $plan
      *
      * @throws SihlaException
      */
@@ -425,7 +382,7 @@ class CargarInsumos extends Command
     }
 
     /**
-     * @param array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>, minimo: Decimal, recargoEnvase: Decimal|null, recargoSuelta: Decimal|null} $plan
+     * @param array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>} $plan
      */
     private static function precioDeLaHoja(array $plan, PrecioDeForma $forma): ?Decimal
     {
@@ -507,7 +464,7 @@ class CargarInsumos extends Command
      * @param array<string, Unidad> $unidades
      * @param array<string, CategoriaItem> $categorias
      *
-     * @return array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>, minimo: Decimal, recargoEnvase: Decimal|null, recargoSuelta: Decimal|null}|string
+     * @return array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>}|string
      */
     private static function plan(string $nombre, array $fila, array $unidades, array $categorias): array|string
     {
@@ -624,74 +581,13 @@ class CargarInsumos extends Command
             $vistos[$clave] = true;
         }
 
-        $recargos = self::recargos($precio, $envases);
-
-        if (is_string($recargos)) {
-            return $recargos;
-        }
-
         return [
-            'nombre'        => $nombre,
-            'categoria'     => $categoria,
-            'unidad'        => $unidad,
-            'precio'        => $precio,
-            'envases'       => $envases,
-            'minimo'        => $recargos['minimo'],
-            'recargoEnvase' => $recargos['envase'],
-            'recargoSuelta' => $recargos['suelta'],
+            'nombre'    => $nombre,
+            'categoria' => $categoria,
+            'unidad'    => $unidad,
+            'precio'    => $precio,
+            'envases'   => $envases,
         ];
-    }
-
-    /**
-     * El mínimo de la principal y los recargos que dan, desde él, los
-     * precios de la hoja.
-     *
-     * Sin envases no hace falta ninguno: queda el de «Márgenes y
-     * recargos», el mismo que pondría la ficha. Un recargo que da
-     * negativo —la suelta a L 3.34 cuando el paquete sale a L 3.344 la
-     * unidad— se deja en cero: la base no admite rebajas por suelto, y el
-     * redondeo de la lista lo absorbe (lo comprueba `exigirLaHoja`).
-     *
-     * @param list<array{unidad: Unidad, trae: Decimal, precio: Decimal}> $envases de menor a mayor
-     *
-     * @return array{minimo: Decimal, envase: Decimal|null, suelta: Decimal|null}|string
-     */
-    private static function recargos(Decimal $suelto, array $envases): array|string
-    {
-        if ($envases === []) {
-            return ['minimo' => $suelto, 'envase' => null, 'suelta' => null];
-        }
-
-        $principal = $envases[count($envases) - 1];
-        $porUnidad = $principal['precio']->entre($principal['trae']);
-
-        $deLaSuelta = self::noNegativo($suelto->entre($porUnidad)->restar('1'));
-
-        $deLosChicos = [];
-
-        foreach (array_slice($envases, 0, -1) as $chico) {
-            $deLosChicos[] = $chico['precio']->entre($chico['trae'])->entre($porUnidad)->restar('1');
-        }
-
-        $deLosEnvases = null;
-
-        if ($deLosChicos !== []) {
-            foreach ($deLosChicos as $otro) {
-                $diferencia = $otro->restar($deLosChicos[0]);
-
-                if ($diferencia->esNegativo()) {
-                    $diferencia = $deLosChicos[0]->restar($otro);
-                }
-
-                if ($diferencia->mayorQue(self::TOLERANCIA)) {
-                    return 'los envases chicos no guardan la misma proporción con el principal, y la ficha lleva un solo recargo de envase.';
-                }
-            }
-
-            $deLosEnvases = self::noNegativo($deLosChicos[0]);
-        }
-
-        return ['minimo' => $principal['precio'], 'envase' => $deLosEnvases, 'suelta' => $deLaSuelta];
     }
 
     // ── Lo que ya hay ─────────────────────────────────────────────────
@@ -815,10 +711,5 @@ class CargarInsumos extends Command
         $sinMiles = str_replace(',', '', trim($texto));
 
         return preg_match('/^\d+(\.\d+)?$/', $sinMiles) === 1 ? Decimal::de($sinMiles) : null;
-    }
-
-    private static function noNegativo(Decimal $recargo): Decimal
-    {
-        return $recargo->esNegativo() ? Decimal::cero() : $recargo;
     }
 }

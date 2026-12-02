@@ -257,7 +257,7 @@ it('🔴 lo que la hoja trae mal no entra y se dice por qué; lo demás sí', fu
         ->expectsOutputToContain('4 no se cargaron')
         ->expectsOutputToContain('GASA DE PRUEBA: el envase UNIDAD dice que trae «1»')
         ->expectsOutputToContain('«CATEGORIA QUE NO EXISTE» no está entre las de farmacia')
-        ->expectsOutputToContain('GUANTE DE PRUEBA: los envases chicos no guardan la misma proporción')
+        ->expectsOutputToContain('GUANTE DE PRUEBA: Los envases chicos no guardan la misma proporción')
         ->expectsOutputToContain('trae 2 columnas y deberían ser 13')
         ->assertFailed();
 

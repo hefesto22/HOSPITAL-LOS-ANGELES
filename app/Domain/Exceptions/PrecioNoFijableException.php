@@ -96,4 +96,28 @@ final class PrecioNoFijableException extends SihlaException
             .'porcentaje que ese día todavía no se había firmado.'
         );
     }
+
+    /**
+     * Al dar de alta un producto con su precio: la forma principal es la
+     * que da el mínimo del que salen todas las demás.
+     */
+    public static function faltaElMinimoDe(string $forma): self
+    {
+        return new self(
+            "Falta el mínimo de {$forma}, la forma principal. Es lo que paga la cuarta edad, y de ahí "
+            .'salen los precios de las demás formas.'
+        );
+    }
+
+    /**
+     * Dos envases más chicos que el principal que salen a distinto precio
+     * por unidad: la ficha guarda un solo recargo de envase.
+     */
+    public static function envasesSinProporcion(): self
+    {
+        return new self(
+            'Los envases chicos no guardan la misma proporción con el principal, y la ficha lleva un solo '
+            .'recargo de envase. Dejá vacío el mínimo de uno de ellos y sale con el del otro.'
+        );
+    }
 }

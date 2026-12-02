@@ -10,6 +10,7 @@ use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\TipoItem;
 use App\Filament\Resources\Items\Actions\CalcularPrecioAction;
+use App\Filament\Resources\Productos\ProductoResource;
 use App\Models\CategoriaItem;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
@@ -512,6 +513,22 @@ final class ItemsTable
                 ->iconButton()
                 ->tooltip('Calcular precio')
                 ->visible(fn (Item $record): bool => CalcularPrecioAction::puedeVerse($record));
+        }
+
+        /*
+         * «Registrar uno parecido» (2-dic-2026): abre el alta con todo lo
+         * de este producto menos el nombre y el código de barras. Es como
+         * se cargan las series —TUBO ENDOTRAQUEAL 2, 3, 3.5…— sin volver
+         * a escribir envases ni precios.
+         */
+        if ($ambito === AmbitoCatalogo::Productos) {
+            $acciones[] = Action::make('registrarParecido')
+                ->iconButton()
+                ->icon('heroicon-o-document-duplicate')
+                ->color('gray')
+                ->tooltip('Registrar uno parecido')
+                ->url(fn (Item $record): string => ProductoResource::getUrl('create', ['parecido' => $record->id]))
+                ->visible(fn (): bool => ProductoResource::canCreate());
         }
 
         $acciones[] = EditAction::make()

@@ -19,6 +19,7 @@ use App\Services\SincronizadorDeFormasDeVenta;
 use App\Services\SincronizadorDePrincipiosActivos;
 use App\Services\UbicadorDeProducto;
 use Carbon\CarbonInterface;
+use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Support\Exceptions\Halt;
 use Illuminate\Database\Eloquent\Model;
@@ -35,6 +36,26 @@ use Illuminate\Support\HtmlString;
 class EditProducto extends EditItem
 {
     protected static string $resource = ProductoResource::class;
+
+    /**
+     * «Registrar uno parecido» primero (2-dic-2026): desde la ficha de un
+     * producto, el alta del siguiente de la serie con todo copiado menos
+     * el nombre y el código de barras.
+     *
+     * @return array<int, mixed>
+     */
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('registrarParecido')
+                ->label('Registrar uno parecido')
+                ->icon('heroicon-o-document-duplicate')
+                ->color('gray')
+                ->url(fn (Item $record): string => ProductoResource::getUrl('create', ['parecido' => $record->id]))
+                ->visible(fn (): bool => ProductoResource::canCreate()),
+            ...parent::getHeaderActions(),
+        ];
+    }
 
     /**
      * Las formas de venta no son columnas del producto: son sus

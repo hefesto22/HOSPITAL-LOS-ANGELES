@@ -11,6 +11,7 @@ use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\TipoItem;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Resources\PrincipiosActivos\Schemas\PrincipioActivoForm;
+use App\Filament\Resources\Productos\ProductoResource;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Almacen;
 use App\Models\CategoriaItem;
@@ -23,6 +24,7 @@ use App\Models\PrincipioActivo;
 use App\Models\Tarifario;
 use App\Models\Unidad;
 use App\Services\AsignadorDeCodigoDeItem;
+use App\Services\BuscadorDeProductosParecidos;
 use App\Services\PreciosDeLaFicha;
 use App\Services\UbicadorDeProducto;
 use Closure;
@@ -715,11 +717,60 @@ final class ItemForm
                 ->hintIcon(
                     'heroicon-o-information-circle',
                     'Principio activo, concentración y forma. El tamaño del envase no va acá: la caja '
-                    .'de 100 y el frasco de 120 ml se cargan en Presentaciones.',
+                    .'de 100 y el frasco de 120 ml se cargan en Formas de venta.',
                 )
+                ->live(onBlur: true)
+                ->belowContent(fn (mixed $state, ?Item $record): ?HtmlString => self::avisoDeParecidos($state, $record))
             : $campo
                 ->placeholder('ALIMENTACION POR DIA')
                 ->hintIcon('heroicon-o-information-circle', 'Como debe salir impreso en la cuenta del paciente.');
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * EL REPETIDO SE AVISA MIENTRAS SE ESCRIBE (2-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Al salir del nombre, si ya hay uno igual o muy parecido —«JERINGA
+     * 5CC» y «JERINGA DE 5CC»—, se dice cuál, con su enlace (en otra
+     * pestaña, para no perder lo escrito). No es un texto de ayuda: solo
+     * aparece cuando hay algo que ver. No bloquea: dos productos pueden
+     * llamarse parecido y ser distintos, y eso lo decide una persona
+     * (`BuscadorDeProductosParecidos`).
+     */
+    private static function avisoDeParecidos(mixed $nombre, ?Item $record): ?HtmlString
+    {
+        if (! is_string($nombre)) {
+            return null;
+        }
+
+        $parecidos = app(BuscadorDeProductosParecidos::class)->para(
+            $nombre,
+            $record instanceof Item && $record->exists ? (int) $record->id : null,
+        );
+
+        if ($parecidos->isEmpty()) {
+            return null;
+        }
+
+        $mismo = $parecidos->contains(
+            fn (Item $item): bool => BuscadorDeProductosParecidos::mismoNombre($item, $nombre),
+        );
+
+        $enlaces = $parecidos->map(function (Item $item): string {
+            $retirado = $item->vigencia_hasta !== null && $item->vigencia_hasta->lt(today());
+
+            return '<a href="'.e(ProductoResource::getUrl('edit', ['record' => $item])).'" target="_blank" '
+                .'style="text-decoration:underline">'.e($item->codigo.' '.$item->nombre).'</a>'
+                .($retirado ? ' (retirado)' : '');
+        })->all();
+
+        return new HtmlString(
+            '<div style="font-size:.8125rem;color:rgb(217 119 6)">'
+            .($mismo ? 'Ya existe con ese nombre: ' : 'Se parece a: ')
+            .implode(' · ', $enlaces)
+            .'</div>'
+        );
     }
 
     /**
