@@ -418,6 +418,55 @@ it('🔴 en la ficha se cambia el precio de una forma, con su porqué, y rige de
         ->and(app(ResumenDePrecios::class)->de($jeringa, null, now())['porQue'])->toContain('PRECIO NUEVO DEL PROVEEDOR');
 })->note('Mauricio: «de acá que se cambie el precio a cada presentación, así más fácil». L 9.00 ÷ 0.60 = L 15.00; la caja sigue en L 297 escritos, L 495.00 de lista.');
 
+it('🔴 en la ficha, escribirle su precio a una forma más grande que la principal la vuelve la principal; la suelta queda con el suyo', function (): void {
+    cajeroDelAlta();
+
+    $jeringa = app(RegistradorDeProducto::class)->registrar(
+        atributos: [
+            'nombre'                 => 'JERINGA 5CC',
+            'tipo'                   => TipoItem::Insumo,
+            'categoria_id'           => categoriaDelAlta('DES')->id,
+            'unidad_dispensacion_id' => unidadDelAlta('UND')->id,
+            'stock_infinito'         => true,
+        ],
+        formas: [[
+            'unidad_id'                 => unidadDelAlta('CAJA')->id,
+            'unidades_por_presentacion' => '100',
+            'principal'                 => false,
+            'minimo'                    => null,
+        ]],
+        sueltaPrincipal: true,
+        minimoSuelto: Decimal::de('8.00'),
+        lugares: null,
+        motivo: 'PRECIO DEL ALTA DEL PRODUCTO',
+    )['producto'];
+
+    $ficha = Livewire::test(EditProducto::class, ['record' => $jeringa->getRouteKey()]);
+
+    $caja = null;
+
+    foreach ((array) $ficha->get('data.formas_de_venta') as $clave => $fila) {
+        if (is_array($fila) && ($fila['es_suelta'] ?? false) !== true) {
+            $caja = (string) $clave;
+        }
+    }
+
+    expect($caja)->not->toBeNull();
+
+    $ficha->fillForm([
+        "formas_de_venta.{$caja}.minimo" => '297.00',
+        'precio_motivo'                  => 'LA CAJA CON SU PROPIO PRECIO',
+    ])
+        ->assertFormSet(["formas_de_venta.{$caja}.principal" => true])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $presentacion = ItemPresentacion::query()->where('item_id', $jeringa->id)->sole();
+
+    expect(listasDelAlta($jeringa))->toEqual(['1' => '13.50', '100' => '495.00'])
+        ->and($presentacion->es_predeterminada)->toBeTrue();
+})->note('Mauricio, 2-dic-2026: «cada precio ahí es individual». La suelta era la principal y la caja salía de ella (L 800); con L 297 escritos la caja pasa a mandar y la suelta sigue en sus L 8.');
+
 it('un precio cambiado en la ficha pide por qué', function (): void {
     cajeroDelAlta();
     $jeringa = jeringaDelAlta();

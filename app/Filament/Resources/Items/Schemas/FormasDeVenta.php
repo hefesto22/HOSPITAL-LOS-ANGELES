@@ -189,7 +189,7 @@ final class FormasDeVenta
                  */
                 ->table([
                     TableColumn::make('Forma')->width('25%'),
-                    TableColumn::make('Trae')->width('25%'),
+                    TableColumn::make('Equivale a')->width('25%'),
                     TableColumn::make('Precio')->width('20%')->alignment(Alignment::End),
                     TableColumn::make('Tercera edad')->width('12%')->alignment(Alignment::End),
                     TableColumn::make('Cuarta edad')->width('12%')->alignment(Alignment::End),
@@ -271,6 +271,14 @@ final class FormasDeVenta
                                     }
                                 },
                             ])
+                            /*
+                             * «1 ROLLO = 286 UND»: se lee cuántas de la
+                             * suelta salen de un envase, no cuántos
+                             * envases (Mauricio leía «1» como «1 rollo»).
+                             */
+                            ->prefix(fn (Get $get): ?string => ($envase = self::unidad($get('unidad_id'))) instanceof Unidad
+                                ? '1 '.$envase->nombre.' ='
+                                : null)
                             ->suffix(fn (Get $get): ?string => self::codigoDe($get('../../unidad_dispensacion_id')))
                             ->live(onBlur: true)
                             ->helperText(fn (Get $get): ?HtmlString => self::relacionDeLaFila($get))
@@ -300,7 +308,19 @@ final class FormasDeVenta
                          */
                         ->required(fn (Get $get, TextInput $component, string $operation): bool => $operation === 'create'
                             && self::esLaPrincipal($get, $component))
-                        ->disabled(fn (Get $get, TextInput $component): bool => self::esMasGrandeQueLaPrincipal($get, $component))
+                        /*
+                         * Cada forma con su precio (Mauricio, 2-dic-2026):
+                         * una más grande que la principal también se
+                         * escribe, y al escribirle su precio pasa a ser la
+                         * principal. Las demás quedan con el suyo: las más
+                         * chicas que la principal llevan precio propio.
+                         */
+                        ->afterStateUpdated(function (Get $get, Set $set, TextInput $component, mixed $state): void {
+                            if (NumeroDeFormulario::aDecimal($state) instanceof Decimal
+                                && self::esMasGrandeQueLaPrincipal($get, $component)) {
+                                self::marcarLaPrincipal($get, $set, self::claveDeLaFila($get, $component), '../../');
+                            }
+                        })
                         ->placeholder(fn (Get $get, TextInput $component): string => match (true) {
                             self::esMasGrandeQueLaPrincipal($get, $component) => 'Sale de la principal',
                             self::esLaPrincipal($get, $component)             => '0.00',
@@ -685,15 +705,17 @@ final class FormasDeVenta
     }
 
     /**
-     * Por qué no se acepta un envase que trae una sola: es la misma forma
-     * que la suelta, y su precio saldría de ella.
+     * Por qué no se acepta un envase que trae una sola: «Trae» no es
+     * cuántos envases, es cuántas de la suelta salen de uno (Mauricio,
+     * 2-dic-2026, leyó «1» como «1 rollo»).
      */
     private static function traeUnoSolo(Get $get): string
     {
-        $suelta = self::unidad($get('../../unidad_dispensacion_id'))?->nombre ?? 'unidad';
+        $suelta = self::unidad($get('../../unidad_dispensacion_id'))->nombre ?? 'UNIDAD';
+        $envase = self::unidad($get('unidad_id'))->nombre ?? 'envase';
 
-        return "Un envase trae más de una {$suelta}. Si trae una sola, es la misma forma que la suelta: "
-            .'escribí cuántas trae (el rollo de algodón, 286).';
+        return "1 {$envase} no es 1 {$suelta}: escribí cuántas {$suelta} salen de 1 {$envase} "
+            .'(el rollo de algodón, 286). Es para llevar la existencia; el precio de cada una es el que escribís.';
     }
 
     // ── El precio, en el alta ─────────────────────────────────────────
@@ -918,12 +940,13 @@ final class FormasDeVenta
         $notas = [];
 
         /*
-         * Una forma más grande que la principal no lleva precio propio:
-         * sale de la principal. Para darle el suyo, pasa a ser ella la
-         * principal y las más chicas se escriben aparte.
+         * Una forma más grande que la principal, vacía, sale de la
+         * principal. Escribirle su precio la vuelve la principal (el
+         * `afterStateUpdated` del precio) y las más chicas quedan con el
+         * suyo.
          */
         if (self::esMasGrandeQueLaPrincipal($get, $component)) {
-            $notas[] = 'Para darle su propio precio, márcala con ☆';
+            $notas[] = 'Vacío sale de la principal; con su precio pasa a ser la principal';
         }
 
         $antes = self::antes($get('minimo'), $get('minimo_era'));
@@ -1182,13 +1205,13 @@ final class FormasDeVenta
             : 'Es la principal porque es la más grande. Tocá la estrella de otra para cambiarla.';
     }
 
-    private static function marcarLaPrincipal(Get $get, Set $set, ?string $cual): void
+    private static function marcarLaPrincipal(Get $get, Set $set, ?string $cual, string $raiz = ''): void
     {
         if ($cual === null) {
             return;
         }
 
-        $filas = $get(self::CAMPO);
+        $filas = $get($raiz.self::CAMPO);
         $marcadas = [];
 
         foreach (is_array($filas) ? $filas : [] as $clave => $fila) {
@@ -1197,8 +1220,8 @@ final class FormasDeVenta
                 : $fila;
         }
 
-        $set(self::CAMPO, $marcadas);
-        $set(self::SUELTA_PRINCIPAL, $cual === self::LA_SUELTA);
+        $set($raiz.self::CAMPO, $marcadas);
+        $set($raiz.self::SUELTA_PRINCIPAL, $cual === self::LA_SUELTA);
     }
 
     /**
