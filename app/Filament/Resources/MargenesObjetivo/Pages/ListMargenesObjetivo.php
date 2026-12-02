@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\MargenesObjetivo\Pages;
 
-use App\Domain\Enums\TipoItem;
 use App\Filament\Resources\MargenesObjetivo\Actions\FijarMargenAction;
 use App\Filament\Resources\MargenesObjetivo\MargenObjetivoResource;
 use App\Models\MargenObjetivo;
+use App\Services\FijadorDeMargenObjetivo;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Support\Facades\Gate;
 
@@ -17,8 +17,9 @@ class ListMargenesObjetivo extends ListRecords
 
     public function getSubheading(): string
     {
-        return 'Cómo sale el precio de farmacia. Con el descuento de ley dentro del precio en 0 %, lo escrito '
-            .'en cada producto es el precio de todos y la tercera y la cuarta edad reciben su descuento de verdad.';
+        return 'Cómo sale el precio de farmacia, uno para medicamentos y materiales. Con el descuento de ley dentro '
+            .'del precio en 0 %, lo escrito en cada producto es el precio de todos y la tercera y la cuarta edad '
+            .'reciben su descuento de verdad.';
     }
 
     /**
@@ -28,10 +29,7 @@ class ListMargenesObjetivo extends ListRecords
      */
     private static function faltaAlguno(): bool
     {
-        $tipos = array_map(
-            static fn (TipoItem $tipo): string => $tipo->value,
-            array_values(array_filter(TipoItem::cases(), static fn (TipoItem $tipo): bool => $tipo->precioDerivadoDelCosto())),
-        );
+        $tipos = FijadorDeMargenObjetivo::tiposDeFarmacia();
 
         $conFila = MargenObjetivo::query()
             ->whereNull('vigencia_hasta')

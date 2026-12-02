@@ -10,6 +10,7 @@ use App\Domain\Exceptions\PrecioNoFijableException;
 use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\Monto;
+use App\Domain\ValueObjects\PreciosPorForma;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\PrecioMinimo;
@@ -19,6 +20,7 @@ use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Los precios de farmacia se acomodan solos (Mauricio, 13-oct-2026).
@@ -187,6 +189,31 @@ final class ReajustadorDePrecios
         CarbonInterface $dia,
         string $motivo,
     ): ?array {
+        /**
+         * Descartar lo que un ajuste anterior dejó programado y escribir lo
+         * nuevo van juntos, o no va ninguno.
+         *
+         * @var Reajuste|null $reajuste
+         */
+        $reajuste = DB::transaction(fn (): ?array => $this->reajustarLaLlave($item, $politica, $presentaciones, $dia, $motivo));
+
+        return $reajuste;
+    }
+
+    /**
+     * @param Collection<int, ItemPresentacion> $presentaciones
+     *
+     * @return Reajuste|null
+     *
+     * @throws PrecioNoFijableException
+     */
+    private function reajustarLaLlave(
+        Item $item,
+        PrecioMinimo $politica,
+        Collection $presentaciones,
+        CarbonInterface $dia,
+        string $motivo,
+    ): ?array {
         $vigentes = $this->deLaLlave($item, $politica->sede_id)->vigentesEn($dia)->get();
 
         if (! $this->salioDeUnMinimo($vigentes)) {
@@ -205,22 +232,65 @@ final class ReajustadorDePrecios
             recargoSuelta: $politica->recargoSuelta(),
         );
 
-        $formas = [];
-        $cambia = false;
+        $sede = $politica->sede_id === null ? null : Sede::query()->find($politica->sede_id);
+        $nombreDeLaSede = $sede instanceof Sede ? $sede->nombre : 'Todas las sedes';
 
-        foreach ($precios->formas as $forma) {
-            $presentacionId = $forma->presentacion?->id;
-            $fila = $vigentes->first(fn (Tarifario $una): bool => $una->item_presentacion_id === $presentacionId);
-            $antes = $fila instanceof Tarifario ? ($forma->esLaSuelta() ? $fila->monto() : $fila->montoDelEnvase()) : null;
+        /*
+         * ─────────────────────────────────────────────────────────────
+         * LO QUE UN AJUSTE ANTERIOR DEJÓ PARA MAÑANA (2-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * El algodón ya se había cobrado hoy, así que pasar a 0 % le dejó
+         * L 1.00 para mañana. Volver a 40 % el mismo día comparaba solo
+         * contra el de hoy —L 1.70, igual— y no escribía nada: mañana
+         * quedaba el L 1.00 de un porcentaje que ya no regía.
+         *
+         * Lo que programó un ajuste y nadie usó todavía es un cálculo
+         * viejo: si no coincide con el de ahora, se descarta y el precio de
+         * hoy sigue. Lo que programó una persona no se toca.
+         */
+        $programadas = $this->deLaLlave($item, $politica->sede_id)
+            ->whereDate('vigencia_desde', '>', $dia->toDateString())
+            ->orderBy('vigencia_desde')
+            ->get();
 
-            if (! $antes instanceof Monto || ! $antes->igualA($forma->lista)) {
-                $cambia = true;
+        $primera = $programadas->first();
+        $ultima = $programadas->last();
+
+        if ($primera instanceof Tarifario && $ultima instanceof Tarifario && $this->sonAjustesSinUsar($programadas)) {
+            $loProgramado = $this->contra($precios, $programadas->filter(
+                fn (Tarifario $fila): bool => $fila->vigencia_desde->toDateString() === $ultima->vigencia_desde->toDateString(),
+            ));
+
+            if (! self::algunaCambia($loProgramado)) {
+                return null;
             }
 
-            $formas[] = ['rotulo' => $forma->rotulo, 'antes' => $antes, 'ahora' => $forma->lista];
+            $cerradasEl = $primera->vigencia_desde->copy()->subDay()->toDateString();
+            $hasta = $ultima->vigencia_hasta?->toDateString();
+
+            foreach ($programadas as $fila) {
+                $fila->delete();
+            }
+
+            foreach ($vigentes as $fila) {
+                if ($fila->vigencia_hasta?->toDateString() === $cerradasEl) {
+                    $fila->update(['vigencia_hasta' => $hasta]);
+                }
+            }
+
+            if (! self::algunaCambia($this->contra($precios, $vigentes))) {
+                return [
+                    'sede'   => $nombreDeLaSede,
+                    'desde'  => $primera->vigencia_desde->copy(),
+                    'formas' => array_reverse($loProgramado),
+                ];
+            }
         }
 
-        if (! $cambia) {
+        $formas = $this->contra($precios, $vigentes);
+
+        if (! self::algunaCambia($formas)) {
             return null;
         }
 
@@ -230,15 +300,60 @@ final class ReajustadorDePrecios
             $desde = $desde->addDay();
         }
 
-        $sede = $politica->sede_id === null ? null : Sede::query()->find($politica->sede_id);
-
         $this->fijador->reajustar($item, $precios, $sede instanceof Sede ? $sede : null, $motivo, $desde);
 
         return [
-            'sede'   => $sede instanceof Sede ? $sede->nombre : 'Todas las sedes',
+            'sede'   => $nombreDeLaSede,
             'desde'  => $desde,
             'formas' => array_reverse($formas),
         ];
+    }
+
+    /**
+     * Cada forma que sale del mínimo, al lado de lo que dicen estas filas.
+     *
+     * @param Collection<int, Tarifario> $filas
+     *
+     * @return list<array{rotulo: string, antes: Monto|null, ahora: Monto}>
+     */
+    private function contra(PreciosPorForma $precios, Collection $filas): array
+    {
+        $formas = [];
+
+        foreach ($precios->formas as $forma) {
+            $presentacionId = $forma->presentacion?->id;
+            $fila = $filas->first(fn (Tarifario $una): bool => $una->item_presentacion_id === $presentacionId);
+            $antes = $fila instanceof Tarifario ? ($forma->esLaSuelta() ? $fila->monto() : $fila->montoDelEnvase()) : null;
+
+            $formas[] = ['rotulo' => $forma->rotulo, 'antes' => $antes, 'ahora' => $forma->lista];
+        }
+
+        return $formas;
+    }
+
+    /**
+     * @param list<array{rotulo: string, antes: Monto|null, ahora: Monto}> $formas
+     */
+    private static function algunaCambia(array $formas): bool
+    {
+        foreach ($formas as $forma) {
+            if (! $forma['antes'] instanceof Monto || ! $forma['antes']->igualA($forma['ahora'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * ¿Todo lo programado lo dejó un ajuste automático, y nadie lo usó
+     * todavía? Solo eso se puede volver a calcular.
+     *
+     * @param Collection<int, Tarifario> $filas
+     */
+    private function sonAjustesSinUsar(Collection $filas): bool
+    {
+        return $filas->every(fn (Tarifario $fila): bool => str_contains($fila->motivo, self::PREFIJO) && ! $fila->yaSeUso());
     }
 
     /**

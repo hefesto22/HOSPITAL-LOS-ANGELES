@@ -13,12 +13,14 @@ use App\Models\Almacen;
 use App\Models\CategoriaItem;
 use App\Models\Item;
 use App\Models\MargenObjetivo;
+use App\Models\Tarifario;
 use App\Models\Unidad;
 use App\Services\FijadorDeMargenObjetivo;
 use App\Services\PoliticaDeDescuentoComercial;
 use App\Services\ReajustadorDePrecios;
 use App\Services\RegistradorDeProducto;
 use App\Services\ResumenDePrecios;
+use Carbon\CarbonInterface;
 use Database\Seeders\CategoriasDelCatalogoSeeder;
 use Database\Seeders\DescuentosLegalesSeeder;
 use Database\Seeders\UnidadesSeeder;
@@ -60,9 +62,9 @@ beforeEach(function (): void {
     config(['sihla.inventario.stock_infinito_al_crear' => true]);
 });
 
-function margenDelCubre(?string $cubre): void
+function margenDelCubre(?string $cubre, TipoItem $tipo = TipoItem::Insumo): void
 {
-    MargenObjetivo::factory()->para(TipoItem::Insumo)->cubriendo($cubre)->create();
+    MargenObjetivo::factory()->para($tipo)->cubriendo($cubre)->create();
 }
 
 function jeringaDelCubre(string $nombre = 'JERINGA 5CC', string $suelta = '8.00', string $caja = '297.00'): Item
@@ -99,11 +101,11 @@ function jeringaDelCubre(string $nombre = 'JERINGA 5CC', string $suelta = '8.00'
  *
  * @return array<string, array{lista: string, porEdad: list<string>}>
  */
-function preciosDelCubre(Item $item): array
+function preciosDelCubre(Item $item, ?CarbonInterface $dia = null): array
 {
     $precios = [];
 
-    foreach (app(ResumenDePrecios::class)->de($item, null, now())['formas'] as $forma) {
+    foreach (app(ResumenDePrecios::class)->de($item, null, $dia ?? now())['formas'] as $forma) {
         $precios[$forma['contenido'] === null ? 'suelta' : 'caja'] = [
             'lista'   => $forma['lista']->valor(),
             'porEdad' => array_map(fn (array $edad): string => $edad['paga']->valor(), $forma['porEdad']),
@@ -235,36 +237,93 @@ it('🔴 la base rechaza un porcentaje fuera de rango aunque no pase por el fija
 })->with(['uno' => '1.0000', 'negativo' => '-0.1000'])
     ->throws(QueryException::class, 'margenes_objetivo_cubre_descuento_en_rango');
 
-it('🔴 «Cambiar» toca solo el porcentaje, en su lugar, y recalcula solo ese tipo con el porqué', function (): void {
+it('🔴 «Cambiar» es uno para medicamentos y materiales: toca solo el porcentaje, en su lugar, y recalcula con el porqué', function (): void {
     $cola = Queue::fake();
+    margenDelCubre(null, TipoItem::Medicamento);
     margenDelCubre(null);
     $jeringa = jeringaDelCubre();
-    $margen = MargenObjetivo::query()->firstOrFail();
 
-    app(FijadorDeMargenObjetivo::class)->cambiarLoQueCubre($margen, Decimal::cero());
+    app(FijadorDeMargenObjetivo::class)->cambiarLoQueCubreEnFarmacia(Decimal::cero());
 
-    $margen->refresh();
+    $margenes = MargenObjetivo::query()->orderBy('id')->get();
 
-    expect(MargenObjetivo::query()->count())->toBe(1)
-        ->and($margen->cubreDescuento()?->paraBase(4))->toBe('0.0000')
-        ->and($margen->fraccion()->paraBase(4))->toBe('1.2000')
-        ->and($margen->recargoEnvase()->paraBase(4))->toBe('0.1000')
-        ->and($margen->recargoSuelta()->paraBase(4))->toBe('0.2500')
-        ->and($margen->motivo)->toBe('Default de la instalación para esta prueba');
+    expect($margenes)->toHaveCount(2);
 
-    $trabajo = $cola->pushed(AjustarPreciosAlDescuentoPorEdad::class)->first();
+    foreach ($margenes as $margen) {
+        expect($margen->cubreDescuento()?->paraBase(4))->toBe('0.0000')
+            ->and($margen->fraccion()->paraBase(4))->toBe('1.2000')
+            ->and($margen->recargoEnvase()->paraBase(4))->toBe('0.1000')
+            ->and($margen->recargoSuelta()->paraBase(4))->toBe('0.2500')
+            ->and($margen->motivo)->toBe('Default de la instalación para esta prueba');
+    }
 
-    expect($trabajo)->toBeInstanceOf(AjustarPreciosAlDescuentoPorEdad::class);
+    $trabajos = $cola->pushed(AjustarPreciosAlDescuentoPorEdad::class);
+    $trabajo = $trabajos->first();
+
+    expect($trabajos)->toHaveCount(1)
+        ->and($trabajo)->toBeInstanceOf(AjustarPreciosAlDescuentoPorEdad::class);
     assert($trabajo instanceof AjustarPreciosAlDescuentoPorEdad);
 
-    expect($trabajo->tipo)->toBe(TipoItem::Insumo);
+    expect($trabajo->tipo)->toBeNull();
 
     $trabajo->handle(app(ReajustadorDePrecios::class));
 
     expect(preciosDelCubre($jeringa)['suelta']['lista'])->toBe('8.00')
         ->and(app(ResumenDePrecios::class)->de($jeringa, null, now())['porQue'])
         ->toContain('TODO EL DE LEY → 0 %');
-})->note('Mauricio: «no debe crearse uno nuevo, debe reemplazarse el existente» y «solo debe haber un porcentaje, el resto no se ve afectado».');
+})->note('Mauricio: «medicamento o material es el mismo descuento, así que en vez de dos solo uno», «no debe crearse uno nuevo» y «el resto no se ve afectado». Un solo trabajo recalcula toda la farmacia.');
+
+it('«Cambiar» con el mismo porcentaje no recalcula nada', function (): void {
+    Queue::fake();
+    margenDelCubre('0.0000', TipoItem::Medicamento);
+    margenDelCubre('0.0000');
+
+    app(FijadorDeMargenObjetivo::class)->cambiarLoQueCubreEnFarmacia(Decimal::cero());
+
+    Queue::assertNotPushed(AjustarPreciosAlDescuentoPorEdad::class);
+});
+
+it('el tipo de farmacia que todavía no tenía margen toma lo que cubre el resto', function (): void {
+    margenDelCubre('0.0000');
+
+    $nuevo = app(FijadorDeMargenObjetivo::class)->fijar(
+        tipo: TipoItem::Medicamento,
+        fraccion: Decimal::de('1.2'),
+        motivo: 'FALTABA EL DE MEDICAMENTOS',
+        desde: now(),
+    );
+
+    expect($nuevo->cubreDescuento()?->paraBase(4))->toBe('0.0000');
+})->note('Es uno para toda la farmacia: sin esto, el que llega último quedaba en «todo el de ley» sin que nadie lo decidiera.');
+
+it('🔴 volver al porcentaje de antes el mismo día deshace el precio que había quedado para mañana', function (): void {
+    Queue::fake();
+    margenDelCubre(null);
+    $jeringa = jeringaDelCubre();
+
+    /*
+     * `refresh()`: la política de cobro la pone el default de la base, y
+     * los defaults de PostgreSQL no llegan al modelo en memoria (§9.C6).
+     */
+    cargarConStockInfinito(unaCuentaDeStockInfinito(), $jeringa->refresh(), '1');
+
+    $fijador = app(FijadorDeMargenObjetivo::class);
+    $reajustador = app(ReajustadorDePrecios::class);
+
+    $fijador->cambiarLoQueCubreEnFarmacia(Decimal::cero());
+    $reajustador->alDescuentoPorEdad(now());
+
+    expect(preciosDelCubre($jeringa)['suelta']['lista'])->toBe('13.50')
+        ->and(preciosDelCubre($jeringa, now()->addDay())['suelta']['lista'])->toBe('8.00')
+        ->and($reajustador->alDescuentoPorEdad(now()))->toBe(0);
+
+    $fijador->cambiarLoQueCubreEnFarmacia(null);
+
+    expect($reajustador->alDescuentoPorEdad(now()))->toBe(1)
+        ->and(preciosDelCubre($jeringa)['suelta']['lista'])->toBe('13.50')
+        ->and(preciosDelCubre($jeringa, now()->addDay()))->toBe(preciosDelCubre($jeringa))
+        ->and(Tarifario::query()->where('item_id', $jeringa->id)->whereDate('vigencia_desde', '>', now()->toDateString())->count())->toBe(0);
+})->note('El algodón de pruebas: cobrado hoy a L 1.70, el 0 % le dejó L 1.00 para mañana, y al volver a 40 % ese L 1.00 se quedaba. Lo que programó un ajuste y nadie usó es un cálculo viejo: se descarta y el de hoy sigue.');
 
 it('«Cambiar» sin tocar lo que cubre no recalcula nada', function (): void {
     Queue::fake();

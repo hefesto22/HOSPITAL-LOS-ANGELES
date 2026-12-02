@@ -343,14 +343,16 @@ Por eso los porcentajes van como **configuración con vigencia y jamás hardcode
 > **La doctora:** «que se trabaje con descuento real para la tercera y cuarta edad».
 > **Mauricio:** «que se pueda configurar: si es 0, son precios y descuentos reales; si es otro número, ahí empiezan a cambiar los precios. Y que los descuentos de farmacia cambien en consecuencia de lo que esté configurado».
 
-Hasta acá (§4.6) la lista era **siempre** el precio escrito ÷ (1 − el descuento de ley más alto). Ahora ese divisor es configuración: `margenes_objetivo.cubre_descuento`, por tipo (medicamento / insumo), con vigencia y motivo, en «Márgenes y recargos».
+Hasta acá (§4.6) la lista era **siempre** el precio escrito ÷ (1 − el descuento de ley más alto). Ahora ese divisor es configuración: `margenes_objetivo.cubre_descuento`, en «Márgenes y recargos». Se guarda en la fila de cada tipo (medicamento / insumo) pero es **uno para toda la farmacia** (ver la tabla).
 
 | Decisión | Resolución |
 |---|---|
 | Vacío (nulo) | **Todo el de ley**, y sigue a la ley si cambia: lo de §4.6 y §4.7. Es lo que reciben las filas que ya existían: la migración no cambia ningún precio |
 | 0 % | Lo escrito es el precio de **todos**. La tercera y la cuarta edad reciben su descuento de ley **real** sobre él |
 | Otro número (0 a < 100 %) | Lista = escrito ÷ (1 − ese número), hacia arriba. El resto del descuento de ley es real |
-| Al cambiarlo | Se recalculan solos todos los productos de ese tipo con un precio escrito (`ReajustadorDePrecios`), con el porqué: «CAMBIÓ LO QUE EL PRECIO CUBRE DEL DESCUENTO DE LEY (TODO EL DE LEY → 0 %)». Si rige más adelante, lo aplica `precios:seguir-el-descuento` ese día |
+| Uno para toda la farmacia | Mauricio: «medicamento o material es el mismo descuento, así que en vez de dos solo uno». Es la misma categoría del Art. 30 (numeral 6). La pantalla muestra una sola fila, «Medicamentos y materiales», y «Cambiar» les escribe el mismo porcentaje a todas las filas de farmacia (`FijadorDeMargenObjetivo::cambiarLoQueCubreEnFarmacia`); el margen y los recargos de cada tipo no se tocan. Un tipo que todavía no tenía fila toma el del resto |
+| Al cambiarlo | Se recalculan solos, en un solo trabajo de la cola, todos los productos de farmacia con un precio escrito (`ReajustadorDePrecios`), con el porqué: «CAMBIÓ LO QUE EL PRECIO CUBRE DEL DESCUENTO DE LEY (TODO EL DE LEY → 0 %)». Si rige más adelante, lo aplica `precios:seguir-el-descuento` ese día |
+| Lo que quedó para mañana | Un producto ya cobrado hoy recibe el precio nuevo mañana. Si el porcentaje vuelve a cambiar el mismo día, lo que un ajuste dejó programado —y nadie usó— se recalcula: si ya no corresponde se descarta y el precio de hoy sigue. Lo que programó una persona no se toca |
 | Descuento del hospital en farmacia | Se achica en la misma proporción: tope × (lo que cubre ÷ descuento de ley más alto). Cubre todo → 30 % / +10 % / 0; cubre 20 % → 15 % / +5 % / 0; cubre 0 % → sin descuento del hospital en farmacia. Lo que la ley no le dio a un adulto mayor (pagador sin Art. 30) se le sigue sumando entero. Servicios y cafetería no cambian |
 | Aviso de la ficha | «Paga menos que el mínimo» solo si el precio cubre todo el de ley: con un número fijo, que la cuarta edad pague menos que lo escrito es lo decidido |
 | En pantalla | El campo del alta y de «Cambiar el precio» se llama **Precio**. La frase que explica el número vive en `App\Support\LoQueCubreElPrecio` |

@@ -7,42 +7,46 @@ namespace App\Filament\Resources\MargenesObjetivo\Tables;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Resources\MargenesObjetivo\Actions\FijarMargenAction;
 use App\Models\MargenObjetivo;
+use App\Services\FijadorDeMargenObjetivo;
 use App\Support\LoQueCubreElPrecio;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Una fila por tipo —medicamentos, insumos—, con lo que rige hoy
+ * Una sola fila: medicamentos y materiales, con lo que rige hoy
  * (2-dic-2026).
  *
- * Mauricio: «no debe crearse uno nuevo, debe reemplazarse el existente»
- * y «se ve horrible». La fila se cambia en su lugar con «Cambiar», así
- * que la tabla es la configuración tal cual está, y muestra solo lo que
- * se usa: el descuento de ley dentro del precio. Los recargos y el margen
- * siguen en la fila pero no se muestran (Mauricio: «no los estamos
- * utilizando»). Las filas que se cerraron antes no se muestran: ya no
- * rigen.
+ * Mauricio: «no debe crearse uno nuevo, debe reemplazarse el existente»,
+ * «se ve horrible» y «medicamento o material es el mismo descuento, así
+ * que en vez de dos solo uno». Cada tipo sigue teniendo su fila en la
+ * base —el margen y los recargos son de cada uno—, pero lo que se usa, el
+ * descuento de ley dentro del precio, es uno para toda la farmacia: se
+ * muestra una de las filas y «Cambiar» les escribe a todas
+ * (`FijadorDeMargenObjetivo::cambiarLoQueCubreEnFarmacia`). Los recargos y
+ * el margen no se muestran (Mauricio: «no los estamos utilizando»).
  */
 final class MargenesObjetivoTable
 {
     public static function configure(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query): Builder => $query->whereNull('vigencia_hasta'))
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->whereIn(
+                'id',
+                MargenObjetivo::query()
+                    ->select('id')
+                    ->whereNull('vigencia_hasta')
+                    ->whereIn('tipo_item', FijadorDeMargenObjetivo::tiposDeFarmacia())
+                    ->orderBy('id')
+                    ->limit(1),
+            ))
             ->columns([
-                /*
-                 * ⚠️ `->state()` y NO `formatStateUsing()`: con `tipo_item`
-                 * nulo —la fila del default— Filament corta antes de
-                 * formatear y pinta la celda vacía.
-                 */
                 TextColumn::make('tipo_item')
                     ->label('Productos')
-                    ->state(fn (MargenObjetivo $record): string => $record->tipo_item?->etiqueta() ?? 'Todo lo demás')
+                    ->state('Medicamentos y materiales')
                     ->weight('bold')
                     ->wrap()
-                    ->description(fn (MargenObjetivo $record): string => 'Rige desde el '
-                        .$record->vigencia_desde->format('d/m/Y')),
+                    ->description('Todo lo de farmacia: medicamentos, insumos y material quirúrgico'),
 
                 TextColumn::make('cubre_descuento')
                     ->label('Descuento de ley dentro del precio')
@@ -67,11 +71,10 @@ final class MargenesObjetivoTable
                         };
                     }),
             ])
-            ->defaultSort('tipo_item', 'desc')
             ->paginated(false)
             ->recordActions([FijarMargenAction::cambiar()])
             ->toolbarActions([])
             ->emptyStateHeading('Todavía no hay ningún margen definido')
-            ->emptyStateDescription('Con «Fijar un margen nuevo» se define el de medicamentos y el de insumos.');
+            ->emptyStateDescription('Con «Fijar un margen nuevo» se define el de la farmacia.');
     }
 }

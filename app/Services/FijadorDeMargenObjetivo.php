@@ -60,7 +60,8 @@ final class FijadorDeMargenObjetivo
      * LO QUE CUBRE DEL DESCUENTO DE LEY TAMBIÉN (2-dic-2026)
      * ─────────────────────────────────────────────────────────────────
      *
-     * `false` —no decirlo— conserva lo del margen vigente. `null` es
+     * `false` —no decirlo— conserva lo del margen vigente o, si el tipo
+     * todavía no tiene, lo del resto de la farmacia. `null` es
      * «todo el de ley», y un `Decimal` es un porcentaje fijo: 0 deja el
      * precio escrito como el de todos. Si cambia y rige desde hoy o
      * antes, los precios de farmacia se recalculan en la cola; si rige
@@ -135,7 +136,14 @@ final class FijadorDeMargenObjetivo
              */
             $vigente?->update(['vigencia_hasta' => $dia->copy()->subDay()->toDateString()]);
 
-            $cubre = $cubreDescuento === false ? $vigente?->cubreDescuento() : $cubreDescuento;
+            /*
+             * Lo que cubre es UNO para toda la farmacia (2-dic-2026): el
+             * tipo que todavía no tenía fila toma el de los demás, no
+             * «todo el de ley» porque sí.
+             */
+            $cubre = $cubreDescuento !== false
+                ? $cubreDescuento
+                : ($vigente instanceof MargenObjetivo ? $vigente->cubreDescuento() : $this->cubreDeLaFarmacia($tipo));
 
             return MargenObjetivo::query()->create([
                 'tipo_item'       => $tipo,
@@ -197,8 +205,7 @@ final class FijadorDeMargenObjetivo
         if (! self::mismoCubre($antes, $cubreDescuento)) {
             AjustarPreciosAlDescuentoPorEdad::dispatch(
                 $margen->tipo_item,
-                'CAMBIÓ LO QUE EL PRECIO CUBRE DEL DESCUENTO DE LEY ('
-                    .ReajustadorDePrecios::cubreComoTexto($antes).' → '.ReajustadorDePrecios::cubreComoTexto($cubreDescuento).')',
+                self::porQueCambioLoQueCubre($antes, $cubreDescuento),
             )->afterCommit();
         }
 
@@ -206,25 +213,94 @@ final class FijadorDeMargenObjetivo
     }
 
     /**
-     * Solo cuánto del descuento de ley va dentro del precio; el margen, los
-     * recargos y el porqué de la fila quedan como estaban (Mauricio,
-     * 2-dic-2026: «solo debe haber un porcentaje, el resto no se ve
-     * afectado por esto»).
+     * Cuánto del descuento de ley va dentro del precio, UNO para toda la
+     * farmacia (Mauricio, 2-dic-2026): «medicamento o material es el mismo
+     * descuento, así que en vez de dos solo uno, para que afecte a todo
+     * medicamento y material». Los dos tipos caen en la misma categoría
+     * del Art. 30 (numeral 6).
+     *
+     * Cada tipo conserva su fila —el margen y los recargos son de cada
+     * uno, y no se tocan—; esto les escribe a todas el mismo porcentaje,
+     * en su lugar. Si alguna cambió, los precios de farmacia se recalculan
+     * en la cola, en un solo trabajo, con el porqué en el historial.
      *
      * @param Decimal|null $cubreDescuento fracción; nulo = todo el de ley
      *
      * @throws MargenNoFijableException
      */
-    public function cambiarLoQueCubre(MargenObjetivo $margen, ?Decimal $cubreDescuento): MargenObjetivo
+    public function cambiarLoQueCubreEnFarmacia(?Decimal $cubreDescuento): void
     {
-        return $this->cambiar(
-            margen: $margen,
-            fraccion: $margen->fraccion(),
-            recargoEnvase: $margen->recargoEnvase(),
-            recargoSuelta: $margen->recargoSuelta(),
-            cubreDescuento: $cubreDescuento,
-            motivo: null,
-        );
+        if ($cubreDescuento instanceof Decimal && ($cubreDescuento->esNegativo() || ! $cubreDescuento->menorQue('1'))) {
+            throw MargenNoFijableException::cubreFueraDeRango($cubreDescuento->comoPorcentaje());
+        }
+
+        $cambian = MargenObjetivo::query()
+            ->whereNull('vigencia_hasta')
+            ->whereIn('tipo_item', self::tiposDeFarmacia())
+            ->orderBy('id')
+            ->get()
+            ->reject(fn (MargenObjetivo $margen): bool => self::mismoCubre($margen->cubreDescuento(), $cubreDescuento))
+            ->values();
+
+        $primera = $cambian->first();
+
+        if (! $primera instanceof MargenObjetivo) {
+            return;
+        }
+
+        $antes = $primera->cubreDescuento();
+
+        DB::transaction(function () use ($cambian, $cubreDescuento): void {
+            foreach ($cambian as $margen) {
+                $margen->update(['cubre_descuento' => $cubreDescuento?->paraBase(4)]);
+            }
+        });
+
+        AjustarPreciosAlDescuentoPorEdad::dispatch(null, self::porQueCambioLoQueCubre($antes, $cubreDescuento))->afterCommit();
+    }
+
+    /**
+     * Los tipos de farmacia: los que se compran y llevan su precio desde
+     * un mínimo. Comparten el descuento de ley (Art. 30, numeral 6), así
+     * que comparten lo que el precio cubre de él.
+     *
+     * @return list<string>
+     */
+    public static function tiposDeFarmacia(): array
+    {
+        return array_values(array_map(
+            static fn (TipoItem $tipo): string => $tipo->value,
+            array_filter(TipoItem::cases(), static fn (TipoItem $tipo): bool => $tipo->precioDerivadoDelCosto()),
+        ));
+    }
+
+    /**
+     * Lo que cubre hoy el resto de la farmacia, para el tipo que todavía
+     * no tiene fila. Fuera de farmacia, o sin ninguna fila, todo el de ley.
+     */
+    private function cubreDeLaFarmacia(?TipoItem $tipo): ?Decimal
+    {
+        if (! $tipo instanceof TipoItem || ! in_array($tipo->value, self::tiposDeFarmacia(), true)) {
+            return null;
+        }
+
+        return MargenObjetivo::query()
+            ->whereNull('vigencia_hasta')
+            ->whereIn('tipo_item', self::tiposDeFarmacia())
+            ->where('tipo_item', '!=', $tipo->value)
+            ->orderBy('id')
+            ->first()
+            ?->cubreDescuento();
+    }
+
+    /**
+     * «CAMBIÓ LO QUE EL PRECIO CUBRE DEL DESCUENTO DE LEY (TODO EL DE LEY
+     * → 0 %)»: lo que queda en el historial de cada precio recalculado.
+     */
+    private static function porQueCambioLoQueCubre(?Decimal $antes, ?Decimal $ahora): string
+    {
+        return 'CAMBIÓ LO QUE EL PRECIO CUBRE DEL DESCUENTO DE LEY ('
+            .ReajustadorDePrecios::cubreComoTexto($antes).' → '.ReajustadorDePrecios::cubreComoTexto($ahora).')';
     }
 
     /**

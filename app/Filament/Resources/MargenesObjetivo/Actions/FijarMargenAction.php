@@ -17,7 +17,6 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -46,9 +45,8 @@ final class FijarMargenAction
             ->modalHeading('Fijar un margen nuevo')
             ->modalDescription(
                 'El margen vigente se cierra el día anterior y este arranca en la fecha que elijas. '
-                .'El margen y los recargos aplican a los precios que se fijen de acá en adelante. Si '
-                .'cambia el descuento de ley dentro del precio, los precios de farmacia de ese tipo se '
-                .'recalculan solos.'
+                .'El margen y los recargos aplican a los precios que se fijen de acá en adelante. El '
+                .'descuento de ley dentro del precio es el mismo de toda la farmacia: se cambia en la tabla.'
             )
             ->modalSubmitActionLabel('Fijar')
             ->modalWidth('lg')
@@ -132,41 +130,6 @@ final class FijarMargenAction
                     ->validationMessages(['regex' => 'Solo el número: 25, o 22.5.'])
                     ->helperText('La tableta suelta: cuánto más que en el envase principal.'),
 
-                /*
-                 * ─────────────────────────────────────────────────────
-                 * EL DESCUENTO DE LEY DENTRO DEL PRECIO (2-dic-2026)
-                 * ─────────────────────────────────────────────────────
-                 *
-                 * La doctora: descuento real para la tercera y la cuarta
-                 * edad. Mauricio: «si es 0, son precios y descuentos
-                 * reales; si es otro número, ahí cambian los precios».
-                 * «Todo el de ley» es lo de antes: la cuarta edad paga lo
-                 * escrito y el precio sigue a la ley si cambia.
-                 */
-                ToggleButtons::make('cubre_modo')
-                    ->label('Descuento de ley dentro del precio')
-                    ->options([
-                        'igual' => 'Igual que ahora',
-                        'fijo'  => 'Un porcentaje',
-                        'todo'  => 'Todo el de ley',
-                    ])
-                    ->default('igual')
-                    ->inline()
-                    ->live()
-                    ->helperText(
-                        'Cuánto se sube el precio escrito para que el descuento de ley quepa adentro. También '
-                        .'achica en la misma proporción el descuento que el hospital puede dar en farmacia.'
-                    ),
-
-                TextInput::make('cubre')
-                    ->label('Porcentaje del descuento de ley dentro del precio')
-                    ->suffix('%')
-                    ->visible(fn (Get $get): bool => $get('cubre_modo') === 'fijo')
-                    ->required(fn (Get $get): bool => $get('cubre_modo') === 'fijo')
-                    ->rule('regex:/^\d{1,2}(\.\d{1,2})?$/')
-                    ->validationMessages(['regex' => 'Solo el número, de 0 a 99: 0, 20 o 25.5.'])
-                    ->helperText('0 = precios y descuentos reales: lo escrito es el precio de todos, y la tercera y la cuarta edad reciben su descuento encima.'),
-
                 DatePicker::make('vigencia_desde')
                     ->label('Vigente desde')
                     ->required()
@@ -206,11 +169,12 @@ final class FijarMargenAction
                         desde: Carbon::parse($desde),
                         recargoEnvase: self::fraccionONula($data['recargo_envase'] ?? null),
                         recargoSuelta: self::fraccionONula($data['recargo_suelta'] ?? null),
-                        cubreDescuento: match ($data['cubre_modo'] ?? 'igual') {
-                            'todo'  => null,
-                            'fijo'  => self::fraccionONula($data['cubre'] ?? null) ?? false,
-                            default => false,
-                        },
+                        /*
+                         * Lo que cubre del descuento de ley es uno para
+                         * toda la farmacia (2-dic-2026): el tipo nuevo toma
+                         * el que ya rige, y se cambia en la tabla.
+                         */
+                        cubreDescuento: false,
                     );
                 } catch (MargenNoFijableException $e) {
                     Notification::make()
@@ -243,15 +207,17 @@ final class FijarMargenAction
     }
 
     /**
-     * «Cambiar» en la fila de cada tipo: un solo porcentaje, en su lugar
+     * «Cambiar»: un solo porcentaje, en su lugar, para toda la farmacia
      * (2-dic-2026).
      *
      * Mauricio: «no debe crearse uno nuevo, debe reemplazarse el
-     * existente» y «solo debe haber un porcentaje; el resto no se ve
-     * afectado por esto». La ventana pide únicamente cuánto del descuento
-     * de ley va dentro del precio; el margen, los recargos y el porqué de
-     * la fila quedan como estaban (`FijadorDeMargenObjetivo::cambiarLoQueCubre`).
-     * Lo que explica cada precio de ayer ya está escrito en el precio mismo.
+     * existente», «solo debe haber un porcentaje; el resto no se ve
+     * afectado por esto» y «medicamento o material es el mismo descuento,
+     * así que en vez de dos solo uno». La ventana pide únicamente cuánto
+     * del descuento de ley va dentro del precio y se lo escribe a
+     * medicamentos e insumos a la vez; el margen, los recargos y el porqué
+     * de cada fila quedan como estaban
+     * (`FijadorDeMargenObjetivo::cambiarLoQueCubreEnFarmacia`).
      */
     public static function cambiar(): Action
     {
@@ -260,8 +226,8 @@ final class FijarMargenAction
             ->icon(Heroicon::OutlinedPencilSquare)
             ->button()
             ->size('sm')
-            ->modalHeading(fn (MargenObjetivo $record): string => $record->tipo_item?->etiqueta() ?? 'Todo lo demás')
-            ->modalDescription('Rige desde ya. Los precios de farmacia de este tipo se recalculan solos en unos segundos.')
+            ->modalHeading('Medicamentos y materiales')
+            ->modalDescription('Rige desde ya para todo lo de farmacia. Los precios se recalculan solos en unos segundos.')
             ->modalWidth('md')
             ->modalSubmitActionLabel('Guardar')
             ->fillForm(function (MargenObjetivo $record): array {
@@ -282,9 +248,11 @@ final class FijarMargenAction
                         .'reciben su descuento de verdad. Vacío = el precio sube para cubrir todo el descuento de ley.'
                     ),
             ])
-            ->action(function (array $data, Action $action, MargenObjetivo $record, FijadorDeMargenObjetivo $fijador): void {
+            ->action(function (array $data, Action $action, FijadorDeMargenObjetivo $fijador): void {
+                $cubre = self::fraccionONula($data['cubre'] ?? null);
+
                 try {
-                    $margen = $fijador->cambiarLoQueCubre($record, self::fraccionONula($data['cubre'] ?? null));
+                    $fijador->cambiarLoQueCubreEnFarmacia($cubre);
                 } catch (MargenNoFijableException $e) {
                     Notification::make()
                         ->danger()
@@ -300,8 +268,8 @@ final class FijarMargenAction
 
                 Notification::make()
                     ->success()
-                    ->title('Descuento de ley dentro del precio: '.LoQueCubreElPrecio::rotulo($margen->cubreDescuento()))
-                    ->body(LoQueCubreElPrecio::explicacion($margen->cubreDescuento()))
+                    ->title('Descuento de ley dentro del precio: '.LoQueCubreElPrecio::rotulo($cubre))
+                    ->body(LoQueCubreElPrecio::explicacion($cubre))
                     ->send();
             })
             ->visible(fn (MargenObjetivo $record): bool => $record->vigencia_hasta === null
