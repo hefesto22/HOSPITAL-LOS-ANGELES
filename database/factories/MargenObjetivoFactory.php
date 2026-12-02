@@ -48,6 +48,15 @@ class MargenObjetivoFactory extends Factory
         return $this->state(fn (): array => ['porcentaje' => $fraccion]);
     }
 
+    /**
+     * Cuánto del descuento de ley va dentro del precio. Nulo = todo,
+     * como fue siempre (2-dic-2026).
+     */
+    public function cubriendo(?string $fraccion): self
+    {
+        return $this->state(fn (): array => ['cubre_descuento' => $fraccion]);
+    }
+
     public function vigenteEntre(string $desde, ?string $hasta = null): self
     {
         return $this->state(fn (): array => [

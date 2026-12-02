@@ -34,9 +34,23 @@ use Illuminate\Support\Collection;
  *        · la principal y los envases MÁS GRANDES, sin recargo;
  *        · los envases más chicos, el recargo de envase (+10 %);
  *        · la unidad suelta, el recargo de suelta (+25 %).
- *   3. La lista: mínimo ÷ (1 − descuento máximo de ley), redondeada
- *      HACIA ARRIBA (`RedondeoDePrecio`). Con el 40 % de la cuarta edad,
- *      L 120 → L 200: la cuarta edad paga exactamente el mínimo.
+ *   3. La lista: mínimo ÷ (1 − lo que el precio cubre del descuento de
+ *      ley), redondeada HACIA ARRIBA (`RedondeoDePrecio`). Si cubre todo
+ *      el de ley —40 % la cuarta edad—, L 120 → L 200 y la cuarta edad
+ *      paga exactamente el mínimo.
+ *
+ * ─────────────────────────────────────────────────────────────────────
+ * 🔴 CUÁNTO DEL DESCUENTO VA EN EL PRECIO ES CONFIGURACIÓN (2-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * La doctora pidió descuento real para la tercera y la cuarta edad, y
+ * Mauricio que se configure en «Márgenes y recargos»
+ * (`MargenObjetivo::cubreDescuento()`):
+ *
+ *   · vacío → todo el de ley, y sigue a la ley si cambia (lo de antes);
+ *   · 0 %   → el precio escrito es el de todos: L 120 → L 120, y la
+ *             cuarta edad paga L 72 —el 40 % es descuento de verdad—;
+ *   · 20 %  → L 120 ÷ 0.80 = L 150, la cuarta edad paga L 90.
  *
  *   CAJA X 100     L 120.00 → L 200.00   tercera L 150.00 · cuarta L 120.00
  *   BLISTER X 10    L 13.20 →  L 22.00   tercera  L 16.50 · cuarta  L 13.20
@@ -91,7 +105,8 @@ final class CalculadoraDePreciosPorForma
         $recargoSuelta ??= $this->recargoSueltaDe($item, $fecha);
 
         $descuentoMaximo = $this->descuentos->maximoParaItem($item, $fecha)->fraccion;
-        $divisor = Decimal::de('1')->restar($descuentoMaximo);
+        $cubre = $this->cubreDelDescuento($item, $fecha);
+        $divisor = Decimal::de('1')->restar($cubre ?? $descuentoMaximo);
 
         $envases = $this->envasesDe($presentaciones);
         $principal = $this->principalEntre($envases);
@@ -133,7 +148,18 @@ final class CalculadoraDePreciosPorForma
             recargoEnvase: $recargoEnvase,
             recargoSuelta: $recargoSuelta,
             descuentoMaximo: $descuentoMaximo,
+            cubre: $cubre,
         );
+    }
+
+    /**
+     * Cuánto del descuento de ley va dentro del precio de este ítem ese
+     * día. Nulo es «todo el de ley»: el precio se divide por el descuento
+     * más alto que rija, y la cuarta edad paga lo escrito.
+     */
+    public function cubreDelDescuento(Item $item, CarbonInterface $fecha): ?Decimal
+    {
+        return $this->politicas->cubrePara($item->tipo, $fecha);
     }
 
     /**

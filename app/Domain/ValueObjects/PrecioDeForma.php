@@ -21,7 +21,7 @@ final readonly class PrecioDeForma
      * @param ItemPresentacion|null $presentacion nula = la unidad suelta
      * @param Decimal $contenido en unidades del kardex: 100 la caja, 1 la suelta
      * @param Decimal $recargo fracción sobre el precio por unidad de la principal
-     * @param Monto $minimo lo menos que se cobra: lo que paga la cuarta edad
+     * @param Monto $minimo el precio escrito para esta forma, antes de cubrir el descuento de ley
      * @param Monto $lista lo que paga cualquiera, ya redondeado hacia arriba
      * @param list<array{rango: RangoEdad, paga: Monto}> $porEdad lo que paga cada rango con descuento de ley
      */

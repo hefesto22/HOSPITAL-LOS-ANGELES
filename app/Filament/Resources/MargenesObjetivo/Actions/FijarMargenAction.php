@@ -8,14 +8,19 @@ use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\MargenNoFijableException;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Schemas\Components\CampoMayusculas;
+use App\Models\MargenObjetivo;
 use App\Services\FijadorDeMargenObjetivo;
+use App\Services\ResolutorDeMargenObjetivo;
+use App\Support\LoQueCubreElPrecio;
 use Carbon\Carbon;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
 
 /**
@@ -40,8 +45,9 @@ final class FijarMargenAction
             ->modalHeading('Fijar un margen nuevo')
             ->modalDescription(
                 'El margen vigente se cierra el día anterior y este arranca en la fecha que elijas. '
-                .'Los precios ya calculados no cambian solos: este margen aplica a lo que se calcule '
-                .'de acá en adelante.'
+                .'El margen y los recargos aplican a los precios que se fijen de acá en adelante. Si '
+                .'cambia el descuento de ley dentro del precio, los precios de farmacia de ese tipo se '
+                .'recalculan solos.'
             )
             ->modalSubmitActionLabel('Fijar')
             ->modalWidth('lg')
@@ -64,6 +70,20 @@ final class FijarMargenAction
                     ->options(self::tiposQueSeCompran())
                     ->placeholder('Todo lo demás (no hace falta)')
                     ->native(false)
+                    /*
+                     * Al elegir el tipo se trae su margen de hoy: quien
+                     * viene a cambiar solo los recargos o el descuento de
+                     * ley no tiene que volver a escribir el 120.
+                     */
+                    ->live()
+                    ->afterStateUpdated(function (mixed $state, Set $set): void {
+                        $tipo = is_string($state) ? TipoItem::tryFrom($state) : null;
+                        $vigente = $tipo instanceof TipoItem ? app(ResolutorDeMargenObjetivo::class)->para($tipo, now()) : null;
+
+                        if ($vigente instanceof MargenObjetivo) {
+                            $set('porcentaje', self::porciento($vigente->fraccion()));
+                        }
+                    })
                     ->helperText(
                         'Medicamentos e insumos son los únicos tipos que se compran, y ya tienen el '
                         .'suyo. Dejarlo vacío solo serviría para tarifar un tipo futuro sin que nadie '
@@ -111,6 +131,41 @@ final class FijarMargenAction
                     ->validationMessages(['regex' => 'Solo el número: 25, o 22.5.'])
                     ->helperText('La tableta suelta: cuánto más que en el envase principal.'),
 
+                /*
+                 * ─────────────────────────────────────────────────────
+                 * EL DESCUENTO DE LEY DENTRO DEL PRECIO (2-dic-2026)
+                 * ─────────────────────────────────────────────────────
+                 *
+                 * La doctora: descuento real para la tercera y la cuarta
+                 * edad. Mauricio: «si es 0, son precios y descuentos
+                 * reales; si es otro número, ahí cambian los precios».
+                 * «Todo el de ley» es lo de antes: la cuarta edad paga lo
+                 * escrito y el precio sigue a la ley si cambia.
+                 */
+                ToggleButtons::make('cubre_modo')
+                    ->label('Descuento de ley dentro del precio')
+                    ->options([
+                        'igual' => 'Igual que ahora',
+                        'fijo'  => 'Un porcentaje',
+                        'todo'  => 'Todo el de ley',
+                    ])
+                    ->default('igual')
+                    ->inline()
+                    ->live()
+                    ->helperText(
+                        'Cuánto se sube el precio escrito para que el descuento de ley quepa adentro. También '
+                        .'achica en la misma proporción el descuento que el hospital puede dar en farmacia.'
+                    ),
+
+                TextInput::make('cubre')
+                    ->label('Porcentaje del descuento de ley dentro del precio')
+                    ->suffix('%')
+                    ->visible(fn (Get $get): bool => $get('cubre_modo') === 'fijo')
+                    ->required(fn (Get $get): bool => $get('cubre_modo') === 'fijo')
+                    ->rule('regex:/^\d{1,2}(\.\d{1,2})?$/')
+                    ->validationMessages(['regex' => 'Solo el número, de 0 a 99: 0, 20 o 25.5.'])
+                    ->helperText('0 = precios y descuentos reales: lo escrito es el precio de todos, y la tercera y la cuarta edad reciben su descuento encima.'),
+
                 DatePicker::make('vigencia_desde')
                     ->label('Vigente desde')
                     ->required()
@@ -150,6 +205,11 @@ final class FijarMargenAction
                         desde: Carbon::parse($desde),
                         recargoEnvase: self::fraccionONula($data['recargo_envase'] ?? null),
                         recargoSuelta: self::fraccionONula($data['recargo_suelta'] ?? null),
+                        cubreDescuento: match ($data['cubre_modo'] ?? 'igual') {
+                            'todo'  => null,
+                            'fijo'  => self::fraccionONula($data['cubre'] ?? null) ?? false,
+                            default => false,
+                        },
                     );
                 } catch (MargenNoFijableException $e) {
                     Notification::make()
@@ -175,8 +235,8 @@ final class FijarMargenAction
                     ->title('Margen fijado en '.$margen->fraccion()->comoPorcentaje())
                     ->body('Envase más chico +'.$margen->recargoEnvase()->comoPorcentaje()
                         .' · suelta +'.$margen->recargoSuelta()->comoPorcentaje()
-                        .'. Aplica a los precios que se fijen desde el '
-                        .$margen->vigencia_desde->format('d/m/Y').'.')
+                        .' · descuento de ley dentro del precio: '.LoQueCubreElPrecio::rotulo($margen->cubreDescuento())
+                        .'. Rige desde el '.$margen->vigencia_desde->format('d/m/Y').'.')
                     ->send();
             });
     }
@@ -205,6 +265,16 @@ final class FijarMargenAction
         $ganancia = Decimal::de($porcentaje)->entre('100')->por('100')->redondeado(2);
 
         return "Lo que costó L 100.00 tendría que dejar L {$ganancia} de ganancia.";
+    }
+
+    /**
+     * 1.2 → «120», para volver a poner un margen en el campo.
+     */
+    private static function porciento(Decimal $fraccion): string
+    {
+        $texto = $fraccion->por('100')->redondeado(2);
+
+        return str_contains($texto, '.') ? rtrim(rtrim($texto, '0'), '.') : $texto;
     }
 
     /**

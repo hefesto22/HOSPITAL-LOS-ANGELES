@@ -9,8 +9,9 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
 /**
- * Cambió un descuento por edad: los precios de farmacia se acomodan
- * (Mauricio, 13-oct-2026).
+ * Cambió un descuento por edad —o cuánto de él cubre el precio, desde el
+ * 2-dic-2026—: los precios de farmacia se acomodan (Mauricio,
+ * 13-oct-2026).
  *
  * Va a la cola y no en la pantalla del que cargó el porcentaje: recalcula
  * todos los productos con un mínimo guardado, y eso no se hace dentro del

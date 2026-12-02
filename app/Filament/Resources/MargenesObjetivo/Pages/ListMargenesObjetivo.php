@@ -16,10 +16,11 @@ class ListMargenesObjetivo extends ListRecords
 
     public function getSubheading(): string
     {
-        return 'El precio de lista se calcula con estos números y con el descuento máximo de ley: '
-            .'costo × (1 + margen) ÷ (1 − descuento). Dividir por el descuento es lo que convierte '
-            .'el margen en piso garantizado y no en objetivo que se incumple con cada paciente mayor. '
-            .'Los recargos dicen cuánto más se cobra por unidad el blíster y la tableta suelta que la caja.';
+        return 'El precio de farmacia es el que se escribe en cada producto, dividido por (1 − el descuento '
+            .'de ley dentro del precio) y redondeado hacia arriba. Con 0 %, lo escrito es el precio de todos y '
+            .'la tercera y la cuarta edad reciben su descuento de verdad; cambiarlo recalcula solos los precios. '
+            .'Los recargos dicen cuánto más se cobra por unidad el blíster y la tableta suelta que la caja. El '
+            .'margen sobre el costo solo cuenta cuando una compra trae costo y el producto aún no tiene precio.';
     }
 
     /**

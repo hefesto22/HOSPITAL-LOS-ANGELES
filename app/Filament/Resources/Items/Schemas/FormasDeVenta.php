@@ -17,6 +17,7 @@ use App\Models\Unidad;
 use App\Services\FormasDeCobro;
 use App\Services\PreciosDesdeLosMinimos;
 use App\Services\SincronizadorDeFormasDeVenta;
+use App\Support\LoQueCubreElPrecio;
 use App\Support\NumeroDeFormulario;
 use Closure;
 use Filament\Actions\Action;
@@ -89,7 +90,7 @@ use Illuminate\Support\Str;
  * ─────────────────────────────────────────────────────────────────────
  *
  * Mauricio: «que registrar un producto sea más sencillo, profesional y
- * rápido». Cada forma lleva su «Mínimo (cuarta edad)», como en la hoja
+ * rápido». Cada forma lleva su «Precio», como en la hoja
  * de precios del hospital, y debajo se ve en vivo lo que queda: la lista
  * y lo que paga cada edad. Se guarda con el producto
  * (`RegistradorDeProducto`); en la ficha ya guardada el precio se cambia
@@ -159,7 +160,7 @@ final class FormasDeVenta
                 ->afterContent(self::estrella(self::LA_SUELTA)),
 
             TextInput::make(self::MINIMO_SUELTA)
-                ->label('Mínimo (cuarta edad)')
+                ->label('Precio')
                 ->visibleOn('create')
                 ->columnSpan(['default' => 'full', 'lg' => 2])
                 ->prefix('L')
@@ -170,9 +171,8 @@ final class FormasDeVenta
                 ->placeholder(fn (Get $get): string => self::laPrincipalEs($get, self::LA_SUELTA) ? '0.00' : 'Opcional')
                 ->hintIcon(
                     'heroicon-o-information-circle',
-                    'Lo que paga la cuarta edad por esta forma, como en la hoja de precios. De la '
-                    .'principal sale el precio de lista; una forma más chica vacía lleva el recargo '
-                    .'de «Márgenes y recargos».',
+                    'El precio de esta forma, como en la hoja de precios. Debajo se ve lo que paga '
+                    .'cada edad; una forma más chica vacía lleva el recargo de «Márgenes y recargos».',
                 ),
 
             Repeater::make(self::CAMPO)
@@ -187,7 +187,7 @@ final class FormasDeVenta
                     ? [
                         TableColumn::make('Envase')->width('22%')->markAsRequired(),
                         TableColumn::make('Trae')->width('16%')->markAsRequired(),
-                        TableColumn::make('Mínimo (cuarta edad)')->width('18%'),
+                        TableColumn::make('Precio')->width('18%'),
                         TableColumn::make('Así se vende')->width('44%'),
                     ]
                     : [
@@ -554,7 +554,7 @@ final class FormasDeVenta
         $suelta = self::unidad($get('unidad_dispensacion_id'));
 
         if (! $tipo instanceof TipoItem || ! $suelta instanceof Unidad) {
-            return self::enGris('Elegí el tipo y en qué se dispensa, escribí el mínimo de la principal y acá aparece el precio de cada forma.');
+            return self::enGris('Elegí el tipo y en qué se dispensa, escribí el precio de la principal y acá aparece lo que paga cada edad.');
         }
 
         $filas = $get(self::CAMPO);
@@ -647,6 +647,8 @@ final class FormasDeVenta
         return new HtmlString(
             '<table style="width:100%;max-width:40rem;font-size:.875rem;border-collapse:collapse">'
             .'<thead><tr>'.$encabezado.'</tr></thead><tbody>'.$cuerpo.'</tbody></table>'
+            .'<p style="margin-top:.5rem;font-size:.8125rem;opacity:.7">'
+            .e(LoQueCubreElPrecio::explicacion($precios->cubre)).'</p>'
         );
     }
 

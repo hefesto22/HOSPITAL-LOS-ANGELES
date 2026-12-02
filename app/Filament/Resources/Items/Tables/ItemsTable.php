@@ -9,7 +9,6 @@ use App\Domain\Enums\CategoriaLegalDeDescuento;
 use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\TipoItem;
-use App\Filament\Resources\Items\Actions\CalcularPrecioAction;
 use App\Filament\Resources\Productos\ProductoResource;
 use App\Models\CategoriaItem;
 use App\Models\Item;
@@ -462,13 +461,15 @@ final class ItemsTable
     }
 
     /**
-     * Las acciones de la fila: la calculadora y el lápiz. Nada más.
+     * Las acciones de la fila: «Registrar uno parecido» (solo en
+     * productos) y el lápiz. Nada más. «Calcular precio» se quitó el
+     * 2-dic-2026: ver `EditItem::getHeaderActions()`.
      *
      * ─────────────────────────────────────────────────────────────────
      * POR QUÉ ÍCONOS Y NO ETIQUETAS
      * ─────────────────────────────────────────────────────────────────
      *
-     * Con etiquetas, «Calcular precio» + «Editar» come casi un tercio
+     * Con etiquetas, «Registrar uno parecido» + «Editar» come casi un tercio
      * del ancho de la fila y empuja el nombre —que es lo que se lee—
      * contra el borde. Dos íconos alineados a la derecha ocupan lo que
      * ocupan y no se mueven.
@@ -498,22 +499,6 @@ final class ItemsTable
     private static function acciones(AmbitoCatalogo $ambito): array
     {
         $acciones = [];
-
-        /*
-         * Dos condiciones, y la segunda es de permisos: el modal muestra
-         * el margen objetivo y lo que deja cada rango de edad. Eso es
-         * política comercial, y la matriz solo se lo concede a dirección
-         * y auditoría. Ver `CalcularPrecioAction::puedeVerse()`.
-         *
-         * En farmacia ni se registra: el precio del producto sale del
-         * costo promedio, no de una cuenta a mano.
-         */
-        if ($ambito === AmbitoCatalogo::Servicios) {
-            $acciones[] = CalcularPrecioAction::make()
-                ->iconButton()
-                ->tooltip('Calcular precio')
-                ->visible(fn (Item $record): bool => CalcularPrecioAction::puedeVerse($record));
-        }
 
         /*
          * «Registrar uno parecido» (2-dic-2026): abre el alta con todo lo

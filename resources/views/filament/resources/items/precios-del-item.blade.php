@@ -118,14 +118,15 @@
                     <p>
                         @if ($resumen['origen'] !== null)
                             <strong>Cómo sale.</strong>
-                            Se escribió lo mínimo de {{ $resumen['principal'] }}:
-                            <strong>{{ $resumen['minimo']?->formateado() }}</strong>,
-                            lo que paga la cuarta edad. De ahí sale el precio para todos, redondeado hacia arriba,
-                            y lo demás con su recargo por unidad. Los seguros pagan este mismo precio.
+                            Se escribió el precio de {{ $resumen['principal'] }}:
+                            <strong>{{ $resumen['minimo']?->formateado() }}</strong>.
+                            {{ \App\Support\LoQueCubreElPrecio::explicacion($resumen['cubre']) }}
+                            Lo demás sale con su recargo por unidad, redondeado hacia arriba. Los seguros pagan este mismo precio.
                         @else
                             <strong>Cómo funciona.</strong>
-                            Se escribe lo mínimo del envase principal —lo que paga la cuarta edad— y de ahí salen el
-                            precio para todos y el de cada forma de venta. Los seguros pagan este mismo precio.
+                            Se escribe el precio del envase principal y de ahí salen el de cada forma de venta y lo que
+                            paga cada edad. {{ \App\Support\LoQueCubreElPrecio::explicacion($resumen['cubre']) }}
+                            Los seguros pagan este mismo precio.
                         @endif
                     </p>
                 </div>

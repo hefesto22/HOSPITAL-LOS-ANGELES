@@ -81,6 +81,7 @@ final class ResumenDePrecios
      *     origen: Origen|null,
      *     principal: string,
      *     minimo: Monto|null,
+     *     cubre: Decimal|null,
      *     debajoDelMinimo: array{rotulo: string, rango: string, paga: Monto, minimo: Monto}|null,
      *     seguros: list<array{pagador: string, rotulo: string, monto: Monto, desde: CarbonInterface}>,
      *     otros: list<Cambio>,
@@ -166,6 +167,7 @@ final class ResumenDePrecios
         }
 
         $seguros = $this->seguros($item, $sedeId, $hoy, $presentaciones);
+        $cubre = $this->calculadora->cubreDelDescuento($item, $hoy);
 
         foreach ($seguros['ids'] as $id) {
             $ganadoras[$id] = true;
@@ -179,10 +181,17 @@ final class ResumenDePrecios
             'origen'              => $origen,
             'principal'           => $principal instanceof ItemPresentacion ? $principal->envase() : $this->calculadora->rotuloDeLaSuelta($item),
             'minimo'              => $origen === null ? null : Monto::de($origen['minimo']->redondeado(2)),
-            'debajoDelMinimo'     => $this->debajoDelMinimo($formas, $origen),
-            'seguros'             => $seguros['filas'],
-            'otros'               => $this->otros($item, $sedeId, $hoy, $ganadoras),
-            'sinPrecio'           => $sinPrecio,
+            'cubre'               => $cubre,
+            /*
+             * Solo si el precio cubre TODO el descuento de ley: con un
+             * porcentaje fijo —0 %, el descuento real de la doctora— que
+             * la cuarta edad pague menos que lo escrito es lo que se
+             * decidió, no un precio atrasado (2-dic-2026).
+             */
+            'debajoDelMinimo' => $cubre === null ? $this->debajoDelMinimo($formas, $origen) : null,
+            'seguros'         => $seguros['filas'],
+            'otros'           => $this->otros($item, $sedeId, $hoy, $ganadoras),
+            'sinPrecio'       => $sinPrecio,
         ];
     }
 

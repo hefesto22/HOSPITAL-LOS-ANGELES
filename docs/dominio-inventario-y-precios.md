@@ -338,6 +338,31 @@ Por eso los porcentajes van como **configuración con vigencia y jamás hardcode
 | Caja de 100 a 120 | **L 240.00** (X 120) | L 22.00 | L 2.50 |
 | Estrella al blíster | L 200.00 | **L 20.00** | L 2.50 |
 
+### 4.8 Cuánto del descuento de ley va dentro del precio — DECIDIDO Y CONSTRUIDO (2-dic-2026)
+
+> **La doctora:** «que se trabaje con descuento real para la tercera y cuarta edad».
+> **Mauricio:** «que se pueda configurar: si es 0, son precios y descuentos reales; si es otro número, ahí empiezan a cambiar los precios. Y que los descuentos de farmacia cambien en consecuencia de lo que esté configurado».
+
+Hasta acá (§4.6) la lista era **siempre** el precio escrito ÷ (1 − el descuento de ley más alto). Ahora ese divisor es configuración: `margenes_objetivo.cubre_descuento`, por tipo (medicamento / insumo), con vigencia y motivo, en «Márgenes y recargos».
+
+| Decisión | Resolución |
+|---|---|
+| Vacío (nulo) | **Todo el de ley**, y sigue a la ley si cambia: lo de §4.6 y §4.7. Es lo que reciben las filas que ya existían: la migración no cambia ningún precio |
+| 0 % | Lo escrito es el precio de **todos**. La tercera y la cuarta edad reciben su descuento de ley **real** sobre él |
+| Otro número (0 a < 100 %) | Lista = escrito ÷ (1 − ese número), hacia arriba. El resto del descuento de ley es real |
+| Al cambiarlo | Se recalculan solos todos los productos de ese tipo con un precio escrito (`ReajustadorDePrecios`), con el porqué: «CAMBIÓ LO QUE EL PRECIO CUBRE DEL DESCUENTO DE LEY (TODO EL DE LEY → 0 %)». Si rige más adelante, lo aplica `precios:seguir-el-descuento` ese día |
+| Descuento del hospital en farmacia | Se achica en la misma proporción: tope × (lo que cubre ÷ descuento de ley más alto). Cubre todo → 30 % / +10 % / 0; cubre 20 % → 15 % / +5 % / 0; cubre 0 % → sin descuento del hospital en farmacia. Lo que la ley no le dio a un adulto mayor (pagador sin Art. 30) se le sigue sumando entero. Servicios y cafetería no cambian |
+| Aviso de la ficha | «Paga menos que el mínimo» solo si el precio cubre todo el de ley: con un número fijo, que la cuarta edad pague menos que lo escrito es lo decidido |
+| En pantalla | El campo del alta y de «Cambiar el precio» se llama **Precio**. La frase que explica el número vive en `App\Support\LoQueCubreElPrecio` |
+
+**Golden tests** (`tests/Feature/Catalogo/DescuentoDentroDelPrecioTest.php`), JERINGA 5CC de la hoja: L 8.00 la unidad, L 297.00 la caja de 100; medicamentos y material 25 % / 40 %:
+
+| Cubre | Suelta | Tercera | Cuarta | Caja | Tercera | Cuarta |
+|---|---:|---:|---:|---:|---:|---:|
+| Todo el de ley | L 13.50 | — | L 8.10 | L 495.00 | — | L 297.00 |
+| 20 % | L 10.00 | L 7.50 | L 6.00 | L 372.00 | L 279.00 | L 223.20 |
+| 0 % | L 8.00 | L 6.00 | L 4.80 | L 297.00 | L 222.75 | L 178.20 |
+
 ## 5. Convenios y seguros
 
 **Confirmado por Mauricio:** los seguros y el Hospital Militar tienen **precios propios e independientes** para habitación, camilla, servicios del hospital, laboratorio y radiografía. No son un porcentaje sobre el precio normal.

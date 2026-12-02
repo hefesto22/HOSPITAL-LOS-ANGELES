@@ -6,6 +6,7 @@ namespace App\Filament\Resources\MargenesObjetivo\Tables;
 
 use App\Domain\ValueObjects\Decimal;
 use App\Models\MargenObjetivo;
+use App\Support\LoQueCubreElPrecio;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 
@@ -61,6 +62,25 @@ final class MargenesObjetivoTable
                         .$record->recargoEnvase()->comoPorcentaje())
                     ->description(fn (MargenObjetivo $record): string => 'Suelta +'
                         .$record->recargoSuelta()->comoPorcentaje()),
+
+                /*
+                 * Cuánto del descuento de ley va dentro del precio de
+                 * farmacia (2-dic-2026). `->state()` por la misma razón
+                 * que la primera columna: vacío es un valor —«todo el de
+                 * ley»—, no una celda en blanco.
+                 */
+                TextColumn::make('cubre_descuento')
+                    ->label('Descuento de ley en el precio')
+                    ->state(fn (MargenObjetivo $record): string => LoQueCubreElPrecio::rotulo($record->cubreDescuento()))
+                    ->description(function (MargenObjetivo $record): string {
+                        $cubre = $record->cubreDescuento();
+
+                        return match (true) {
+                            ! $cubre instanceof Decimal => 'La cuarta edad paga lo escrito',
+                            $cubre->esCero()            => 'Lo escrito es el precio de todos',
+                            default                     => 'El resto es descuento real',
+                        };
+                    }),
 
                 TextColumn::make('vigencia_desde')
                     ->label('Desde')

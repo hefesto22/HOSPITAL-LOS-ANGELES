@@ -181,7 +181,7 @@ it('🔴 sin el mínimo de la principal no hay precio, y dice cuál falta', func
         0,
         'CAJA X 100 UND',
     );
-})->throws(PrecioNoFijableException::class, 'Falta el mínimo de CAJA X 100 UND');
+})->throws(PrecioNoFijableException::class, 'Falta el precio de CAJA X 100 UND');
 
 it('dos envases chicos que no guardan la proporción no se pueden guardar con un solo recargo', function (): void {
     app(PreciosDesdeLosMinimos::class)->recargos(

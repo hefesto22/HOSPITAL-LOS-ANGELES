@@ -82,8 +82,8 @@ final class PrecioNoFijableException extends SihlaException
     public static function sinMinimo(): self
     {
         return new self(
-            'Falta el mínimo: lo menos que se puede cobrar por el envase principal, lo que paga la '
-            .'cuarta edad. Sin ese número no hay de dónde sacar los demás precios.'
+            'Falta el precio del envase principal. Sin ese número no hay de dónde sacar los demás '
+            .'precios.'
         );
     }
 
@@ -104,8 +104,8 @@ final class PrecioNoFijableException extends SihlaException
     public static function faltaElMinimoDe(string $forma): self
     {
         return new self(
-            "Falta el mínimo de {$forma}, la forma principal. Es lo que paga la cuarta edad, y de ahí "
-            .'salen los precios de las demás formas.'
+            "Falta el precio de {$forma}, la forma principal: de ahí salen los precios de las demás "
+            .'formas.'
         );
     }
 

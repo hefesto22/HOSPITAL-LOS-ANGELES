@@ -37,4 +37,14 @@ final class ResolutorDeMargenObjetivo
     {
         return $this->para($tipo, $fecha)?->fraccion();
     }
+
+    /**
+     * Cuánto del descuento de ley va dentro del precio de ese tipo, ese
+     * día. Nulo —sin margen, o con el campo vacío— es «todo el de ley»,
+     * como fue siempre antes del 2-dic-2026.
+     */
+    public function cubrePara(TipoItem $tipo, CarbonInterface $fecha): ?Decimal
+    {
+        return $this->para($tipo, $fecha)?->cubreDescuento();
+    }
 }

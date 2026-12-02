@@ -88,7 +88,14 @@ final class CalculadoraDePrecioDeLista
 
         $descuentoMaximo = $this->descuentos->maximoParaItem($item, $fecha);
 
-        $lista = $this->listaDesde($costoPromedio, $margen, $descuentoMaximo->fraccion);
+        /*
+         * Dividido por lo que el precio cubre del descuento de ley, igual
+         * que la lista que sale del precio escrito (2-dic-2026). Vacío es
+         * todo el de ley, como fue siempre.
+         */
+        $cubre = $this->margenes->cubrePara($item->tipo, $fecha) ?? $descuentoMaximo->fraccion;
+
+        $lista = $this->listaDesde($costoPromedio, $margen, $cubre);
 
         return new PrecioSugerido(
             costo: $costoPromedio,

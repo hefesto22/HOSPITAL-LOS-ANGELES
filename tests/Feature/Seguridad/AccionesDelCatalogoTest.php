@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Domain\Enums\CategoriaLegalDeDescuento;
 use App\Domain\Enums\TipoItem;
-use App\Filament\Resources\Items\Actions\CalcularPrecioAction;
 use App\Models\Convenio;
 use App\Models\Item;
 use App\Models\MargenObjetivo;
@@ -19,16 +18,14 @@ use Spatie\Permission\PermissionRegistrar;
  * Los BOTONES también son autorización.
  *
  * Las policies deciden si alguien puede ver un Resource. Pero dentro de un
- * Resource que sí puede ver hay acciones que hacen otra cosa: la
- * calculadora muestra el margen del hospital, «Fijar un precio» escribe el
- * precio de venta, «Pactar un porcentaje» cambia lo que se le cobra a una
- * aseguradora.
+ * Resource que sí puede ver hay acciones que hacen otra cosa: «Fijar un
+ * precio» escribe el precio de venta, «Pactar un porcentaje» cambia lo que
+ * se le cobra a una aseguradora, «Fijar un margen» cambia la política.
  *
- * ⚠️ Las tres nacieron sin condición de permisos. Con el catálogo abierto
- * a todos no se notaba; en cuanto las policies empezaron a cerrar el paso,
- * quedó a la vista que bodega podía abrir la calculadora y ver el margen
- * que la matriz le niega, y que cualquiera que abriera la ficha de un ítem
- * podía fijarle el precio de venta al hospital.
+ * ⚠️ Nacieron sin condición de permisos. Con el catálogo abierto a todos
+ * no se notaba; en cuanto las policies empezaron a cerrar el paso, quedó a
+ * la vista que cualquiera que abriera la ficha de un ítem podía fijarle el
+ * precio de venta al hospital.
  *
  * Ver algo y poder cambiarlo son permisos distintos, y el botón tiene que
  * saberlo.
@@ -72,41 +69,6 @@ function unMedicamentoCualquiera(): Item
         CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico,
     )->create();
 }
-
-/*
-|--------------------------------------------------------------------------
-| La calculadora muestra el margen: no es para cualquiera
-|--------------------------------------------------------------------------
-*/
-
-it('bodega no ve el boton de calcular precio', function (): void {
-    comoElRol('bodega');
-
-    expect(CalcularPrecioAction::puedeVerse(unMedicamentoCualquiera()))->toBeFalse();
-})->note('Bodega ve el catálogo porque es contra lo que entra la mercadería, pero el modal muestra el margen objetivo y lo que deja cada rango de edad. Eso la matriz no se lo concede.');
-
-it('auditoria si ve el boton de calcular precio', function (): void {
-    comoElRol('auditoria');
-
-    expect(CalcularPrecioAction::puedeVerse(unMedicamentoCualquiera()))->toBeTrue();
-})->note('Auditoría lee el margen: sin verlo no puede cerrar un hallazgo sobre lo que se le cobró a un paciente.');
-
-it('direccion ve el boton de calcular precio', function (): void {
-    comoElRol('direccion');
-
-    expect(CalcularPrecioAction::puedeVerse(unMedicamentoCualquiera()))->toBeTrue();
-});
-
-it('el boton sigue oculto en lo que no se compra, aunque el permiso sobre', function (): void {
-    comoElRol('direccion');
-
-    $honorario = Item::factory()->de(
-        TipoItem::Honorario,
-        CategoriaLegalDeDescuento::ConsultaEspecializada,
-    )->create();
-
-    expect(CalcularPrecioAction::puedeVerse($honorario))->toBeFalse();
-})->note('Son dos condiciones distintas y las dos tienen que cumplirse: permiso para ver el margen, y un ítem que de verdad tenga costo del cual derivar (Ruta B del §4.1).');
 
 /*
 |--------------------------------------------------------------------------

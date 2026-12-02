@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property string $porcentaje
  * @property string $recargo_envase fracción: 0.1000 = 10 %
  * @property string $recargo_suelta fracción: 0.2500 = 25 %
+ * @property string|null $cubre_descuento fracción del descuento de ley que va dentro del precio; nulo = todo
  * @property string $motivo
  * @property CarbonInterface $vigencia_desde
  * @property CarbonInterface|null $vigencia_hasta
@@ -48,6 +49,7 @@ class MargenObjetivo extends Model
         'vigencia_hasta',
         'recargo_envase',
         'recargo_suelta',
+        'cubre_descuento',
     ];
 
     /** @var list<string> */
@@ -80,6 +82,19 @@ class MargenObjetivo extends Model
     public function recargoSuelta(): Decimal
     {
         return Decimal::de($this->recargo_suelta);
+    }
+
+    /**
+     * Cuánto del descuento de ley va DENTRO del precio (2-dic-2026).
+     *
+     * Nulo es «todo el de ley»: la lista se divide por el descuento más
+     * alto que rija ese día, y si la ley cambia, el precio la sigue. Un
+     * número es fijo: 0 deja el precio escrito como el de todos y el
+     * descuento de ley es real.
+     */
+    public function cubreDescuento(): ?Decimal
+    {
+        return $this->cubre_descuento === null ? null : Decimal::de($this->cubre_descuento);
     }
 
     public function fraccion(): Decimal

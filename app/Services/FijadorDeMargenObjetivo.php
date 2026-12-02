@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\MargenNoFijableException;
 use App\Domain\ValueObjects\Decimal;
+use App\Jobs\AjustarPreciosAlDescuentoPorEdad;
 use App\Models\MargenObjetivo;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -55,9 +56,20 @@ final class FijadorDeMargenObjetivo
      * instalación (`sihla.precios.recargo_por_fraccionar`): cambiar el
      * margen no puede borrar en silencio lo que se decidió del blíster.
      *
+     * ─────────────────────────────────────────────────────────────────
+     * LO QUE CUBRE DEL DESCUENTO DE LEY TAMBIÉN (2-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * `false` —no decirlo— conserva lo del margen vigente. `null` es
+     * «todo el de ley», y un `Decimal` es un porcentaje fijo: 0 deja el
+     * precio escrito como el de todos. Si cambia y rige desde hoy o
+     * antes, los precios de farmacia se recalculan en la cola; si rige
+     * más adelante, los recalcula `precios:seguir-el-descuento` ese día.
+     *
      * @param TipoItem|null $tipo nulo = el default de la instalación
      * @param Decimal|null $recargoEnvase fracción: 0.10 = 10 %
      * @param Decimal|null $recargoSuelta fracción: 0.25 = 25 %
+     * @param Decimal|false|null $cubreDescuento fracción; nulo = todo el de ley; `false` = el que ya tiene
      *
      * @throws MargenNoFijableException
      */
@@ -68,8 +80,19 @@ final class FijadorDeMargenObjetivo
         CarbonInterface $desde,
         ?Decimal $recargoEnvase = null,
         ?Decimal $recargoSuelta = null,
+        Decimal|false|null $cubreDescuento = false,
     ): MargenObjetivo {
         $dia = $desde->copy()->startOfDay();
+
+        if ($cubreDescuento instanceof Decimal && ($cubreDescuento->esNegativo() || ! $cubreDescuento->menorQue('1'))) {
+            throw MargenNoFijableException::cubreFueraDeRango($cubreDescuento->comoPorcentaje());
+        }
+
+        $cubriaAntes = MargenObjetivo::query()
+            ->where(fn (Builder $sub): Builder => $this->delMismoTipo($sub, $tipo))
+            ->vigentesEn($dia)
+            ->first()
+            ?->cubreDescuento();
 
         /*
          * El `@var` no es decorado: `DB::transaction()` está declarado
@@ -85,6 +108,7 @@ final class FijadorDeMargenObjetivo
             $dia,
             $recargoEnvase,
             $recargoSuelta,
+            $cubreDescuento,
         ): MargenObjetivo {
             $posterior = MargenObjetivo::query()
                 ->where(fn (Builder $sub): Builder => $this->delMismoTipo($sub, $tipo))
@@ -111,18 +135,37 @@ final class FijadorDeMargenObjetivo
              */
             $vigente?->update(['vigencia_hasta' => $dia->copy()->subDay()->toDateString()]);
 
+            $cubre = $cubreDescuento === false ? $vigente?->cubreDescuento() : $cubreDescuento;
+
             return MargenObjetivo::query()->create([
-                'tipo_item'      => $tipo,
-                'porcentaje'     => $fraccion->paraBase(4),
-                'recargo_envase' => ($recargoEnvase ?? $this->recargoEnvaseDe($vigente))->paraBase(4),
-                'recargo_suelta' => ($recargoSuelta ?? $this->recargoSueltaDe($vigente))->paraBase(4),
-                'motivo'         => $motivo,
-                'vigencia_desde' => $dia->toDateString(),
-                'vigencia_hasta' => null,
+                'tipo_item'       => $tipo,
+                'porcentaje'      => $fraccion->paraBase(4),
+                'recargo_envase'  => ($recargoEnvase ?? $this->recargoEnvaseDe($vigente))->paraBase(4),
+                'recargo_suelta'  => ($recargoSuelta ?? $this->recargoSueltaDe($vigente))->paraBase(4),
+                'cubre_descuento' => $cubre?->paraBase(4),
+                'motivo'          => $motivo,
+                'vigencia_desde'  => $dia->toDateString(),
+                'vigencia_hasta'  => null,
             ]);
         });
 
+        if (! self::mismoCubre($cubriaAntes, $creado->cubreDescuento()) && ! $dia->greaterThan(now()->startOfDay())) {
+            AjustarPreciosAlDescuentoPorEdad::dispatch()->afterCommit();
+        }
+
         return $creado;
+    }
+
+    /**
+     * Nulo y nulo son lo mismo («todo el de ley»); nulo y 0 % no.
+     */
+    private static function mismoCubre(?Decimal $una, ?Decimal $otra): bool
+    {
+        if (! $una instanceof Decimal || ! $otra instanceof Decimal) {
+            return ! $una instanceof Decimal && ! $otra instanceof Decimal;
+        }
+
+        return $una->igualA($otra);
     }
 
     private function recargoEnvaseDe(?MargenObjetivo $vigente): Decimal

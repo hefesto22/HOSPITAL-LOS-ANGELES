@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Domain\Enums\CategoriaLegalDeDescuento;
 use App\Domain\Enums\RangoEdad;
+use App\Domain\Enums\TipoItem;
 use App\Domain\ValueObjects\Decimal;
 use App\Models\Cuenta;
 use Carbon\CarbonInterface;
@@ -60,6 +61,25 @@ use Carbon\CarbonInterface;
  * intacto.
  *
  * ─────────────────────────────────────────────────────────────────────
+ * 🔴 EN FARMACIA SE MUEVEN CON LO QUE CUBRE EL PRECIO (2-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * Mauricio: «que los descuentos de farmacia cambien en consecuencia de
+ * lo que esté configurado». El 30 / +10 / 0 de arriba salen del espacio
+ * que deja un precio que cubre TODO el descuento de ley —40 % en
+ * medicamentos—. Si en «Márgenes y recargos» el precio cubre menos, ese
+ * espacio se achica en la misma proporción (`factorDeFarmacia()`):
+ *
+ *   cubre todo (o 40 %)  → joven 30 %   · tercera +10 %  · cuarta 0
+ *   cubre 20 %           → joven 15 %   · tercera  +5 %  · cuarta 0
+ *   cubre 0 %            → sin descuento del hospital en farmacia
+ *
+ * Así, a quien no tiene descuento de ley, el del hospital nunca lo deja
+ * por debajo del precio escrito, y el orden joven < tercera < cuarta se
+ * mantiene con cualquier número. Lo que la ley no le dio a un adulto
+ * mayor (un seguro sin Art. 30) se le sigue sumando entero.
+ *
+ * ─────────────────────────────────────────────────────────────────────
  * POR QUÉ FALLA CERRADO
  * ─────────────────────────────────────────────────────────────────────
  *
@@ -82,6 +102,7 @@ final class PoliticaDeDescuentoComercial
 
     public function __construct(
         private readonly ResolutorDeDescuentoLegal $ley,
+        private readonly ResolutorDeMargenObjetivo $margenes,
     ) {}
 
     /**
@@ -134,13 +155,21 @@ final class PoliticaDeDescuentoComercial
      * legales, estos topes se mueven solos.
      *
      * Medicamentos y lo que queda fuera del Art. 30 (cafetería, parqueo)
-     * siguen con la configuración de siempre.
+     * siguen con la configuración de siempre; medicamentos, achicada por
+     * lo que cubre el precio (`factorDeFarmacia()`).
+     *
+     * @param TipoItem|null $tipo el del ítem, si se sabe: medicamento e insumo pueden cubrir distinto
      */
     public function topeDeLaCategoria(
         ?RangoEdad $rango,
         CategoriaLegalDeDescuento $categoria,
         CarbonInterface $fecha,
+        ?TipoItem $tipo = null,
     ): Decimal {
+        if ($categoria === CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico) {
+            return $this->achicado($this->topePara($rango), $this->factorDeFarmacia($fecha, $tipo));
+        }
+
         if (! $this->esDeServicios($categoria)) {
             return $this->topePara($rango);
         }
@@ -169,6 +198,63 @@ final class PoliticaDeDescuentoComercial
         $tope = $deLaTercera->fraccion->restar(Decimal::de($colchon));
 
         return $tope->esNegativo() ? Decimal::cero() : $tope;
+    }
+
+    /**
+     * Qué parte del tope de farmacia queda, según cuánto del descuento de
+     * ley cubre el precio ese día: 1 si cubre todo, 0 si no cubre nada.
+     *
+     * Sin tipo —la banda de la cuenta, antes de cargar nada— vale el más
+     * chico de medicamentos e insumos: la pantalla nunca ofrece más de lo
+     * que el cargo después acepta.
+     */
+    public function factorDeFarmacia(CarbonInterface $fecha, ?TipoItem $tipo = null): Decimal
+    {
+        $tipos = $tipo instanceof TipoItem && $tipo->precioDerivadoDelCosto()
+            ? [$tipo]
+            : array_values(array_filter(
+                TipoItem::cases(),
+                static fn (TipoItem $uno): bool => $uno->precioDerivadoDelCosto(),
+            ));
+
+        $maximo = $this->ley->maximoPara(CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico, $fecha)->fraccion;
+        $factor = Decimal::de('1');
+
+        foreach ($tipos as $uno) {
+            $cubre = $this->margenes->cubrePara($uno, $fecha);
+
+            /*
+             * Vacío es «todo el de ley»: el tope entero, como siempre.
+             */
+            if (! $cubre instanceof Decimal) {
+                continue;
+            }
+
+            $suyo = match (true) {
+                ! $maximo->mayorQue('0')    => $cubre->mayorQue('0') ? Decimal::de('1') : Decimal::cero(),
+                ! $cubre->menorQue($maximo) => Decimal::de('1'),
+                default                     => $cubre->entre($maximo),
+            };
+
+            if ($suyo->menorQue($factor)) {
+                $factor = $suyo;
+            }
+        }
+
+        return $factor;
+    }
+
+    /**
+     * El tope por la parte que queda. Cuatro decimales, como se guardan
+     * los porcentajes: 30 % × 1/3 es 10 %, no 9.9999…
+     */
+    private function achicado(Decimal $tope, Decimal $factor): Decimal
+    {
+        if ($factor->igualA('1')) {
+            return $tope;
+        }
+
+        return Decimal::de($tope->por($factor)->redondeado(4));
     }
 
     /**
@@ -224,6 +310,7 @@ final class PoliticaDeDescuentoComercial
      * @param Decimal $recibio la que de verdad se aplicó, según la base del pagador
      * @param CategoriaLegalDeDescuento $categoria de qué es la rebaja: decide si rige la configuración o la regla de servicios
      * @param CarbonInterface|null $fecha la del servicio; con ella se lee la ley de la tercera edad
+     * @param TipoItem|null $tipo el del ítem: en farmacia decide cuánto cubre el precio
      */
     public function topeParaLaLinea(
         ?RangoEdad $rango,
@@ -231,8 +318,9 @@ final class PoliticaDeDescuentoComercial
         Decimal $recibio,
         CategoriaLegalDeDescuento $categoria = CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico,
         ?CarbonInterface $fecha = null,
+        ?TipoItem $tipo = null,
     ): Decimal {
-        $tope = $this->topeDeLaCategoria($rango, $categoria, $fecha ?? now());
+        $tope = $this->topeDeLaCategoria($rango, $categoria, $fecha ?? now(), $tipo);
         $loQueNoLlego = $leTocaba->restar($recibio);
 
         if ($loQueNoLlego->esCero() || $loQueNoLlego->esNegativo()) {

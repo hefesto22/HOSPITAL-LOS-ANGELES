@@ -8054,7 +8054,7 @@ class CuentasAbiertas extends Page
         $politica = app(PoliticaDeDescuentoComercial::class);
 
         if (! $cuenta instanceof Cuenta) {
-            return $politica->topePara(null);
+            return $politica->topeDeLaCategoria(null, CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico, now());
         }
 
         return $politica->topeEnLaCuenta(
@@ -8074,7 +8074,14 @@ class CuentasAbiertas extends Page
         $tope = $this->topeDeDescuento($cuenta);
 
         if ($tope->esCero()) {
-            return 'No aplica: ya recibe el descuento de ley más alto.';
+            /*
+             * Dos razones distintas para el mismo cero (2-dic-2026): el
+             * paciente ya recibe el descuento de ley más alto, o el precio
+             * de farmacia no cubre nada del de ley y no deja espacio.
+             */
+            return app(PoliticaDeDescuentoComercial::class)->factorDeFarmacia(now())->esCero()
+                ? 'No aplica: los precios de farmacia ya son el precio real.'
+                : 'No aplica: ya recibe el descuento de ley más alto.';
         }
 
         $caso = $cuenta instanceof Cuenta ? $cuenta->encuentro->persona->rangoDeEdadEn(now()) : null;

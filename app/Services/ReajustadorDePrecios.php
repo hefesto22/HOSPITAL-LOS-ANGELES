@@ -45,6 +45,10 @@ use Illuminate\Database\Eloquent\Collection;
  * Lo que se conserva es el mínimo POR UNIDAD: un envase más grande sale
  * proporcionalmente más caro, nunca más barato por tableta.
  *
+ * Desde el 2-dic-2026 también cuando cambia, en «Márgenes y recargos»,
+ * cuánto del descuento de ley cubre el precio: de todo el de ley a 0 %,
+ * la CAJA de L 120 pasa de L 200 a L 120 para todos.
+ *
  * ─────────────────────────────────────────────────────────────────────
  * SOLO SI CAMBIA ALGO, Y CON SU PORQUÉ
  * ─────────────────────────────────────────────────────────────────────
@@ -124,8 +128,8 @@ final class ReajustadorDePrecios
 
     /**
      * Todos los productos con un mínimo guardado, contra el descuento por
-     * edad que rige `$dia`. Es lo que corre cuando cambia la ley o un
-     * descuento del hospital.
+     * edad que rige `$dia`. Es lo que corre cuando cambia la ley, un
+     * descuento del hospital, o cuánto del descuento cubre el precio.
      *
      * Cada producto en su propia transacción: si uno no se puede ajustar
      * —tiene un precio programado para más adelante—, los demás siguen.
@@ -316,8 +320,33 @@ final class ReajustadorDePrecios
             }
         }
 
-        return $cambios === []
-            ? 'PARA QUE NINGUNA EDAD PAGUE MENOS QUE EL MÍNIMO'
-            : 'CAMBIÓ EL DESCUENTO POR EDAD ('.implode('; ', $cambios).')';
+        $cubria = $this->calculadora->cubreDelDescuento($item, $antes);
+        $cubre = $this->calculadora->cubreDelDescuento($item, $hoy);
+        $cambioLoQueCubre = $cubria instanceof Decimal && $cubre instanceof Decimal
+            ? ! $cubria->igualA($cubre)
+            : $cubria instanceof Decimal || $cubre instanceof Decimal;
+
+        $porQue = [];
+
+        if ($cambios !== []) {
+            $porQue[] = 'CAMBIÓ EL DESCUENTO POR EDAD ('.implode('; ', $cambios).')';
+        }
+
+        if ($cambioLoQueCubre) {
+            $porQue[] = 'CAMBIÓ LO QUE EL PRECIO CUBRE DEL DESCUENTO DE LEY ('
+                .self::cubreComoTexto($cubria).' → '.self::cubreComoTexto($cubre).')';
+        }
+
+        return $porQue === []
+            ? 'PARA QUE EL PRECIO SIGA AL DESCUENTO DE LEY'
+            : implode('; ', $porQue);
+    }
+
+    /**
+     * «TODO EL DE LEY» o «0 %», como se lee en «Márgenes y recargos».
+     */
+    public static function cubreComoTexto(?Decimal $cubre): string
+    {
+        return $cubre instanceof Decimal ? $cubre->comoPorcentaje() : 'TODO EL DE LEY';
     }
 }

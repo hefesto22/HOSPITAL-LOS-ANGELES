@@ -20,6 +20,7 @@ use App\Services\CalculadoraDePreciosPorForma;
 use App\Services\FijadorDePreciosPorForma;
 use App\Services\ResumenDePrecios;
 use App\Support\ContextoSede;
+use App\Support\LoQueCubreElPrecio;
 use App\Support\NumeroDeFormulario;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -96,8 +97,8 @@ final class FijarPrecioDeVentaAction
             ->modalHeading(fn (RelationManager $livewire): string => self::yaTienePrecio($livewire)
                 ? 'Cambiar el precio de venta'
                 : 'Fijar el precio de venta')
-            ->modalDescription(fn (RelationManager $livewire): string => 'Escribí lo menos que se puede cobrar por '
-                .self::laPrincipal($livewire).' —lo que paga la cuarta edad—. Todo lo demás se calcula solo, '
+            ->modalDescription(fn (RelationManager $livewire): string => 'Escribí el precio de '
+                .self::laPrincipal($livewire).'. Todo lo demás se calcula solo, '
                 .'y abajo se ve a cuánto se va a vender cada cosa.')
             ->modalSubmitActionLabel('Guardar los precios')
             ->modalWidth('4xl')
@@ -127,7 +128,7 @@ final class FijarPrecioDeVentaAction
             ->schema([
                 Grid::make(['default' => 1, 'sm' => 2])->schema([
                     TextInput::make('minimo')
-                        ->label(fn (RelationManager $livewire): string => 'Lo mínimo por '.self::laPrincipal($livewire))
+                        ->label(fn (RelationManager $livewire): string => 'Precio de '.self::laPrincipal($livewire))
                         ->prefix('L')
                         ->required()
                         ->autofocus()
@@ -140,7 +141,7 @@ final class FijarPrecioDeVentaAction
                         ->validationMessages([
                             'regex' => 'Escribí solo el número, con punto decimal: 120 o 87.50.',
                         ])
-                        ->helperText('Lo que paga la cuarta edad, con el descuento de ley ya descontado.'),
+                        ->helperText('El de la hoja de precios: de ahí salen las demás formas y lo que paga cada edad.'),
 
                     DatePicker::make('vigencia_desde')
                         ->label('Rige desde')
@@ -336,9 +337,10 @@ final class FijarPrecioDeVentaAction
         usort($filas, fn (array $una, array $otra): int => $otra['contenido']->comparar($una['contenido']));
 
         return view('filament.forms.asi-se-vendera', [
-            'filas'  => $filas,
-            'edades' => $edades,
-            'hayHoy' => $hoy !== [],
+            'filas'       => $filas,
+            'edades'      => $edades,
+            'hayHoy'      => $hoy !== [],
+            'explicacion' => LoQueCubreElPrecio::explicacion($precios?->cubre),
         ]);
     }
 

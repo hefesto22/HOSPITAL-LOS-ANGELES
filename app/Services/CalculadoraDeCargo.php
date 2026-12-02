@@ -346,13 +346,18 @@ final class CalculadoraDeCargo
         $rango = $deLey->aplica() ? $deLey->rango : null;
         $categoria = $this->categoriaDeLaPolitica($linea);
         $deServicios = $this->politicaDelHospital->esDeServicios($categoria);
-        $tope = $this->politicaDelHospital->topeParaLaLinea($rango, $leTocaba, $recibio, $categoria, $fechaServicio);
+        $tope = $this->politicaDelHospital->topeParaLaLinea($rango, $leTocaba, $recibio, $categoria, $fechaServicio, $linea->item->tipo);
         $aQuien = $this->politicaDelHospital->aQuien($rango);
 
         if ($tope->esCero()) {
-            throw $deServicios
-                ? CargoException::sinDescuentoDelHospitalEnServicios($linea->item->nombre, $aQuien)
-                : CargoException::sinMargenParaDescuentoComercial($linea->item->nombre, $aQuien);
+            $farmaciaSinEspacio = $categoria === CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico
+                && $this->politicaDelHospital->factorDeFarmacia($fechaServicio, $linea->item->tipo)->esCero();
+
+            throw match (true) {
+                $deServicios        => CargoException::sinDescuentoDelHospitalEnServicios($linea->item->nombre, $aQuien),
+                $farmaciaSinEspacio => CargoException::sinDescuentoDelHospitalEnFarmacia($linea->item->nombre),
+                default             => CargoException::sinMargenParaDescuentoComercial($linea->item->nombre, $aQuien),
+            };
         }
 
         /*

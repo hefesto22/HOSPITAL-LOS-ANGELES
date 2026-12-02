@@ -350,8 +350,8 @@ class CargarInsumos extends Command
 
     /**
      * 🔴 Cada forma tiene que quedar con la lista que da SU precio de la
-     * hoja —no la de otra forma más un recargo aproximado—: lo que paga la
-     * cuarta edad es lo que el hospital escribió.
+     * hoja —no la de otra forma más un recargo aproximado—, dividido por
+     * lo que el precio cubre del descuento de ley («Márgenes y recargos»).
      *
      * @param array{nombre: string, categoria: CategoriaItem, unidad: Unidad, precio: Decimal, envases: list<array{unidad: Unidad, trae: Decimal, precio: Decimal}>} $plan
      *
@@ -359,7 +359,7 @@ class CargarInsumos extends Command
      */
     private static function exigirLaHoja(array $plan, PreciosPorForma $precios, RedondeoDePrecio $redondeo): void
     {
-        $divisor = Decimal::de('1')->restar($precios->descuentoMaximo);
+        $divisor = Decimal::de('1')->restar($precios->cubre ?? $precios->descuentoMaximo);
 
         foreach ($precios->formas as $forma) {
             $deLaHoja = self::precioDeLaHoja($plan, $forma);

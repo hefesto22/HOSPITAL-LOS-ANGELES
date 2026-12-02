@@ -22,4 +22,12 @@ final class MargenNoFijableException extends SihlaException
             .'reescribir el pasado dejaría precios viejos que la historia ya no explica.'
         );
     }
+
+    public static function cubreFueraDeRango(string $escrito): self
+    {
+        return new self(
+            "Lo que el precio cubre del descuento de ley tiene que ir de 0 % a menos de 100 %, y llegó {$escrito}. "
+            .'Con 0 % el precio escrito es el de todos y el descuento de ley es real.'
+        );
+    }
 }

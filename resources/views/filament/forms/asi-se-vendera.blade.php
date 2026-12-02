@@ -24,7 +24,7 @@
     </div>
 
     @if ($filas === [])
-        <div class="av-vacio">Escribí lo mínimo y acá aparece a cuánto se vende cada cosa.</div>
+        <div class="av-vacio">Escribí el precio y acá aparece a cuánto se vende cada cosa.</div>
     @else
         <div class="av-marco">
             <table class="av-tabla">
@@ -80,8 +80,8 @@
         </div>
 
         <p class="av-nota">
-            «Precio» es lo que paga cualquiera, y lo que pagan los seguros. La lista se redondea hacia arriba:
-            la cuarta edad nunca paga menos que lo mínimo.
+            «Precio» es lo que paga cualquiera, y lo que pagan los seguros, redondeado hacia arriba.
+            {{ $explicacion }}
         </p>
     @endif
 </div>

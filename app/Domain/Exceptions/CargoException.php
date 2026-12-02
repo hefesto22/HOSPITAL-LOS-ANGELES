@@ -148,6 +148,18 @@ final class CargoException extends SihlaException
         );
     }
 
+    /**
+     * El precio de farmacia no cubre nada del descuento de ley (2-dic-2026):
+     * ya es el precio real, y la dirección no dejó espacio para rebajarlo.
+     */
+    public static function sinDescuentoDelHospitalEnFarmacia(string $item): self
+    {
+        return new self(
+            "Sobre «{$item}» no hay descuento del hospital: en «Márgenes y recargos» el precio de farmacia "
+            .'no cubre nada del descuento de ley, así que ya es el precio real. El de ley se aplica igual.'
+        );
+    }
+
     public static function sinDescuentoDelHospitalEnServicios(string $item, string $aQuien): self
     {
         return new self(

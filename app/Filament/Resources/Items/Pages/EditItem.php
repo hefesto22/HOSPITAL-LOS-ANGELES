@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Items\Pages;
 
 use App\Domain\Exceptions\PrecioNoFijableException;
-use App\Filament\Resources\Items\Actions\CalcularPrecioAction;
 use App\Filament\Resources\Items\Actions\MoverDeAmbitoAction;
 use App\Filament\Resources\Items\ItemResource;
 use App\Models\Convenio;
@@ -49,9 +48,12 @@ class EditItem extends EditRecord
      * vigencia. Borrarlo dejaría cargos apuntando a un ítem inexistente y
      * una factura que ya no se puede reimprimir.
      *
-     * La calculadora sí está acá, y solo en lo que se compra: un
-     * honorario no tiene costo de entrada, así que el botón abriría un
-     * modal que solo sabe decir que no (Ruta B del §4.1).
+     * Sin «Calcular precio» (Mauricio, 2-dic-2026: «no sirve para
+     * nada»). Derivaba la lista de un costo escrito a mano, y el precio
+     * de farmacia ya no sale así: se escribe el mínimo de la forma
+     * principal y de ahí salen la lista y las otras formas
+     * (`PreciosDesdeLosMinimos`). Una lista fijada desde el costo no
+     * sale de un mínimo, y `ReajustadorDePrecios` no la toca (§9.M22).
      *
      * Y acá vive «mover de ámbito», que antes era un ícono en cada fila
      * del listado. Es la salida de la jaula —sin ella, la jeringa que
@@ -81,15 +83,6 @@ class EditItem extends EditRecord
                 ->modalContent(fn (Item $record): View => view('filament.pages.partials.historial-de-precios', [
                     'filas' => self::historialDe($record),
                 ])),
-
-            /*
-             * `true` = con botón de guardar. Llegar a esta pantalla ya
-             * exige permiso para modificar el ítem, así que la
-             * autorización queda resuelta por dónde se entró. Desde el
-             * listado la misma acción es de solo lectura.
-             */
-            CalcularPrecioAction::make(puedeGuardar: true)
-                ->visible(fn (Item $record): bool => CalcularPrecioAction::puedeVerse($record)),
 
             /*
              * Al listado después de mover, y no de vuelta a esta ficha:

@@ -20,12 +20,14 @@ final readonly class PreciosPorForma
     /**
      * @param list<PrecioDeForma> $formas de la más chica a la más grande
      * @param Decimal $descuentoMaximo el peor descuento de ley del ítem, como fracción
+     * @param Decimal|null $cubre cuánto de ese descuento va dentro del precio; nulo = todo (2-dic-2026)
      */
     public function __construct(
         public array $formas,
         public Decimal $recargoEnvase,
         public Decimal $recargoSuelta,
         public Decimal $descuentoMaximo,
+        public ?Decimal $cubre = null,
     ) {}
 
     public function laPrincipal(): ?PrecioDeForma
