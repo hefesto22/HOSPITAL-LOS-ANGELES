@@ -378,21 +378,22 @@ Hasta acá (§4.6) la lista era **siempre** el precio escrito ÷ (1 − el descu
 | Sin precio | En la ficha el precio no es obligatorio: un kit de laboratorio, que no se vende, se sigue guardando. En el alta sí |
 | «Cambiar el precio» | Sigue en «Precios», para elegir la fecha o los recargos |
 
-### 4.10 Formas sin proporción son productos distintos — DECIDIDO (2-dic-2026)
+### 4.10 Formas sin proporción medida: un producto con un número acordado — DECIDIDO (2-dic-2026)
 
-> **Mauricio:** «del rollo se saca bolita que cuesta un lempira, pero no hay manera de medir cuántas bolitas salen de un rollo».
+> **Mauricio:** «del rollo se saca bolita que cuesta un lempira, pero no hay manera de medir cuántas bolitas salen de un rollo». Y después, al verlos separados: «ambas son algodón, solo que tiene dos presentaciones, rollo y bolita».
 
-Un envase tiene que decir cuántas unidades trae: es lo que deja llevar el kardex y sacar un blíster de una caja (§3.1.1). Entre formas sin esa relación no hay envase posible, así que **cada forma es su propio producto**, con su precio y su existencia. `catalogo:insumos` separa así los dos renglones de la hoja que venían con envases que «traen 1»:
+Un envase tiene que decir cuántas unidades trae: es lo que deja llevar el kardex y sacar un blíster de una caja (§3.1.1). Cuando nadie lo midió, el número **se acuerda** y el producto sigue siendo uno: se despacha la unidad, cada envase trae lo que vale en unidades, el más grande es el principal y **cada forma lleva su precio escrito** (las más chicas que la principal admiten su propio mínimo). Primero se separaron en productos distintos; Mauricio los quiso juntos el mismo día.
 
-| Renglón de la hoja | Productos | Se despacha en | Precio escrito |
-|---|---|---|---|
-| ALGODON EN ROLLO | ALGODON EN ROLLO | ROLLO | L 286.00 |
-| | ALGODON EN BOLITA | UNIDAD | L 1.00 |
-| GASA HOSPITALARIA | GASA HOSPITALARIA EN ROLLO | ROLLO | L 1,298.00 |
-| | GASA HOSPITALARIA | UNIDAD | L 4.50 |
-| | GASA HOSPITALARIA EN PAQUETE | PAQUETE | L 45.00 |
+| Renglón de la hoja | Producto | Se despacha en | Envases | Precio escrito |
+|---|---|---|---|---|
+| ALGODON EN ROLLO | ALGODON | UNIDAD (la bolita), L 1.00 | ROLLO X 286 ★ | L 286.00 |
+| GASA HOSPITALARIA | GASA HOSPITALARIA | UNIDAD, L 4.50 | PAQUETE X 10 | L 45.00 |
+| | | | ROLLO X 289 ★ | L 1,298.00 |
 
-Los 301 renglones de la hoja son 304 productos.
+- **El número no es una medida.** Vender un rollo descuenta 286 bolitas; si al contar no cuadra, el conteo físico ajusta, y cuando se sepa cuántas salen de verdad se cambia en la ficha (un envase ya usado se reemplaza, §9.M21).
+- **La gasa es X 289 y no X 288**: con 288 la unidad del rollo saldría a L 4.507, más que la suelta (L 4.50), y la suelta no admite rebaja sobre la principal (`PreciosDesdeLosMinimos::recargos()` deja el recargo en cero y la suelta saldría a L 4.507 y no a lo escrito). Con 289 sale a L 4.491 y cada forma queda en su precio.
+
+Los 301 renglones de la hoja son 301 productos. `catalogo:insumos` lo hace con `SIN_PROPORCION`; si la hoja trae una forma de más o le falta una, ese renglón no entra.
 
 ## 5. Convenios y seguros
 

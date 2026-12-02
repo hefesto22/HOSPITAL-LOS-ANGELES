@@ -123,33 +123,41 @@ class CargarInsumos extends Command
     ];
 
     /**
-     * Un renglón de la hoja que son VARIOS productos (Mauricio, 2-dic-2026).
+     * Renglones cuyos envases la hoja deja en «trae 1» porque nadie sabe
+     * cuántas salen (Mauricio, 2-dic-2026: «no hay manera de medir cuántas
+     * bolitas salen de un rollo»). Son UN producto con varias formas
+     * —«ambas son algodón, solo que tiene dos presentaciones, rollo y
+     * bolita»—, cada una con su propio precio de la hoja. El inventario sí
+     * necesita saber cuántas trae cada envase (vender un rollo descuenta
+     * esas bolitas), así que se despacha la unidad y cada envase trae lo
+     * que vale en unidades:
      *
-     * «Del rollo se saca bolita que cuesta un lempira, pero no hay manera
-     * de medir cuántas bolitas salen de un rollo.» La hoja les pone envases
-     * que «traen 1»: entre esas formas no hay proporción, y un envase sin
-     * proporción rompe el inventario —cada envase tiene que decir cuántas
-     * unidades trae—. Por eso cada forma es su propio producto, con su
-     * precio y su existencia.
+     *   · ALGODON: la bolita a L 1 y el ROLLO X 286 a L 286 (Mauricio).
+     *   · GASA HOSPITALARIA: la unidad a L 4.50, el PAQUETE X 10 a L 45 y
+     *     el ROLLO X 289 a L 1,298. 289 y no 288: con 288 la unidad del
+     *     rollo saldría a más de L 4.50, y la suelta no puede salir más
+     *     barata que la principal (`PreciosDesdeLosMinimos::recargos()`).
      *
-     *   · ALGODON EN ROLLO: el rollo a L 286 y la bolita a L 1.
-     *   · GASA HOSPITALARIA: el rollo a L 1,298, la unidad a L 4.50 y el
-     *     paquete a L 45.
+     * El rollo es el principal (es el más grande) y las demás formas
+     * llevan su precio escrito. Cuando se sepa cuántas salen de verdad, el
+     * número se cambia en la ficha. Hasta el 2-dic-2026 eran productos
+     * separados; Mauricio los quiso juntos.
      *
-     * Renglón de la hoja => [producto => la unidad de la hoja con que se
-     * despacha].
+     * Renglón de la hoja => cómo se llama el producto, en qué se despacha
+     * y cuántas unidades trae cada envase.
      *
-     * @var array<string, array<string, string>>
+     * @var array<string, array{nombre: string, despacho: string, envases: array<string, string>}>
      */
-    private const SEPARADOS = [
+    private const SIN_PROPORCION = [
         'ALGODON EN ROLLO' => [
-            'ALGODON EN ROLLO'  => 'ROLLO',
-            'ALGODON EN BOLITA' => 'UNIDAD',
+            'nombre'   => 'ALGODON',
+            'despacho' => 'UNIDAD',
+            'envases'  => ['ROLLO' => '286'],
         ],
         'GASA HOSPITALARIA' => [
-            'GASA HOSPITALARIA EN ROLLO'   => 'ROLLO',
-            'GASA HOSPITALARIA'            => 'UNIDAD',
-            'GASA HOSPITALARIA EN PAQUETE' => 'PAQUETE',
+            'nombre'   => 'GASA HOSPITALARIA',
+            'despacho' => 'UNIDAD',
+            'envases'  => ['PAQUETE' => '10', 'ROLLO' => '289'],
         ],
     ];
 
@@ -187,8 +195,8 @@ class CargarInsumos extends Command
         }
 
         [$leidas, $noSeCargan] = self::leer($ruta);
-        [$filas, $sinSeparar] = self::separar($leidas);
-        $noSeCargan = [...$noSeCargan, ...$sinSeparar];
+        [$filas, $sinProporcion] = self::conProporcion($leidas);
+        $noSeCargan = [...$noSeCargan, ...$sinProporcion];
 
         $unidades = self::unidades();
         $categorias = self::categorias($hoy);
@@ -469,62 +477,79 @@ class CargarInsumos extends Command
     }
 
     /**
-     * Cada renglón de `SEPARADOS` se vuelve un renglón por producto, sin
-     * envases, despachado en la unidad que le toca y con su precio de la
-     * hoja. Los demás pasan como vienen.
+     * Cada renglón de `SIN_PROPORCION` queda como un producto despachado
+     * en la unidad, con el precio que la hoja le pone a cada forma y lo que
+     * trae cada envase. Si la hoja trae una forma que no está en la lista,
+     * o le falta una, el renglón no entra. Los demás pasan como vienen.
      *
      * @param list<array{linea: int, nombre: string, unidad: string, precio: string, envases: list<array{unidad: string, trae: string, precio: string}>, categoria: string}> $filas
      *
      * @return array{0: list<array{linea: int, nombre: string, unidad: string, precio: string, envases: list<array{unidad: string, trae: string, precio: string}>, categoria: string}>, 1: list<string>}
      */
-    private static function separar(array $filas): array
+    private static function conProporcion(array $filas): array
     {
-        $separadas = [];
+        $arregladas = [];
         $errores = [];
 
         foreach ($filas as $fila) {
-            $productos = self::SEPARADOS[$fila['nombre']] ?? null;
+            $como = self::SIN_PROPORCION[$fila['nombre']] ?? null;
 
-            if ($productos === null) {
-                $separadas[] = $fila;
+            if ($como === null) {
+                $arregladas[] = $fila;
 
                 continue;
             }
 
-            $formas = [['unidad' => $fila['unidad'], 'precio' => $fila['precio']]];
+            /** @var array<string, array{unidad: string, precio: string}> $formas */
+            $formas = [NormalizadorDeTexto::clave($fila['unidad']) => ['unidad' => $fila['unidad'], 'precio' => $fila['precio']]];
 
             foreach ($fila['envases'] as $envase) {
-                $formas[] = ['unidad' => $envase['unidad'], 'precio' => $envase['precio']];
+                $formas[NormalizadorDeTexto::clave($envase['unidad'])] = ['unidad' => $envase['unidad'], 'precio' => $envase['precio']];
             }
 
-            foreach ($productos as $nombre => $seDespachaEn) {
-                $forma = null;
+            $faltan = [];
+            $despacho = $formas[NormalizadorDeTexto::clave($como['despacho'])] ?? null;
 
-                foreach ($formas as $una) {
-                    if (NormalizadorDeTexto::clave($una['unidad']) === NormalizadorDeTexto::clave($seDespachaEn)) {
-                        $forma = $una;
+            if ($despacho === null) {
+                $faltan[] = $como['despacho'];
+            }
 
-                        break;
-                    }
-                }
+            $envases = [];
+
+            foreach ($como['envases'] as $unidad => $trae) {
+                $forma = $formas[NormalizadorDeTexto::clave($unidad)] ?? null;
 
                 if ($forma === null) {
-                    $errores[] = "{$nombre}: la hoja no trae el {$seDespachaEn} de {$fila['nombre']}.";
+                    $faltan[] = $unidad;
 
                     continue;
                 }
 
-                $separadas[] = [
-                    ...$fila,
-                    'nombre'  => $nombre,
-                    'unidad'  => $forma['unidad'],
-                    'precio'  => $forma['precio'],
-                    'envases' => [],
-                ];
+                $envases[] = ['unidad' => $forma['unidad'], 'trae' => $trae, 'precio' => $forma['precio']];
             }
+
+            if ($faltan !== [] || $despacho === null) {
+                $errores[] = "{$como['nombre']}: la hoja no trae ".implode(' ni ', $faltan)." en el renglón de {$fila['nombre']}.";
+
+                continue;
+            }
+
+            if (count($formas) !== count($como['envases']) + 1) {
+                $errores[] = "{$como['nombre']}: el renglón de {$fila['nombre']} trae formas que no se esperaban.";
+
+                continue;
+            }
+
+            $arregladas[] = [
+                ...$fila,
+                'nombre'  => $como['nombre'],
+                'unidad'  => $despacho['unidad'],
+                'precio'  => $despacho['precio'],
+                'envases' => $envases,
+            ];
         }
 
-        return [$separadas, $errores];
+        return [$arregladas, $errores];
     }
 
     /**
