@@ -52,6 +52,11 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->renderHook(PanelsRenderHook::HEAD_END, fn (): HtmlString => self::hojaDeEstilos())
             /*
+             * La tabla «Formas de venta y precios» del producto: el
+             * repetidor de Filament no deja poner un `<style>` adentro.
+             */
+            ->renderHook(PanelsRenderHook::HEAD_END, fn (): View => view('filament.forms.partials.estilos-formas-de-venta'))
+            /*
              * ─────────────────────────────────────────────────────────
              * EL MENÚ VA EN ORDEN DE USO, NO ALFABÉTICO
              * ─────────────────────────────────────────────────────────

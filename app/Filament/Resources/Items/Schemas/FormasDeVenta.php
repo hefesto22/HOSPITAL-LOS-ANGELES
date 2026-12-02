@@ -33,6 +33,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Enums\Alignment;
@@ -187,13 +188,19 @@ final class FormasDeVenta
                  * cuentan.
                  */
                 ->table([
-                    TableColumn::make('Forma')->width('26%'),
-                    TableColumn::make('Trae')->width('22%'),
-                    TableColumn::make('Precio')->width('18%'),
+                    TableColumn::make('Forma')->width('25%'),
+                    TableColumn::make('Trae')->width('25%'),
+                    TableColumn::make('Precio')->width('20%')->alignment(Alignment::End),
                     TableColumn::make('Tercera edad')->width('12%')->alignment(Alignment::End),
                     TableColumn::make('Cuarta edad')->width('12%')->alignment(Alignment::End),
                 ])
-                ->compact()
+                /*
+                 * El aspecto es el de «Precio vigente» (`precios-del-item`):
+                 * encabezado tenue, sin rayas verticales y la principal
+                 * resaltada. Lo pone `estilos-formas-de-venta`, que el
+                 * panel carga en el `<head>` (§9.A7).
+                 */
+                ->extraAttributes(['class' => 'fv'])
                 ->schema([
                     Hidden::make('es_suelta'),
                     Hidden::make('presentacion_id'),
@@ -209,48 +216,65 @@ final class FormasDeVenta
                     Hidden::make('minimo_era'),
 
                     /*
-                     * En la fila de la suelta no se elige: es la de «Se
-                     * dispensa en», y se ve aunque todavía no esté en el
-                     * estado (el alta recién abierta).
+                     * La forma: en la suelta, su nombre en letra (es la de
+                     * «Se dispensa en», no se elige); en un envase, el
+                     * selector. La principal lleva su marca, que es también
+                     * lo que pinta la fila (`estilos-formas-de-venta`).
                      */
-                    Select::make('unidad_id')
-                        ->hiddenLabel()
-                        ->options(fn (Get $get): array => self::envasesPosibles(
-                            $get('../../unidad_dispensacion_id'),
-                            $get('unidad_id'),
-                        ))
-                        ->placeholder(fn (Get $get): string => self::esLaSuelta($get)
-                            ? (self::unidad($get('../../unidad_dispensacion_id'))?->etiqueta() ?? 'Primero «Se dispensa en»')
-                            : 'Envase')
-                        ->disabled(fn (Get $get): bool => self::esLaSuelta($get))
-                        ->required(fn (Get $get): bool => ! self::esLaSuelta($get))
-                        ->native(false)
-                        ->live(),
+                    Group::make([
+                        Placeholder::make('forma_de_la_suelta')
+                            ->hiddenLabel()
+                            ->visible(fn (Get $get): bool => self::esLaSuelta($get))
+                            ->content(fn (Get $get, Placeholder $component): HtmlString => self::nombreDeLaSuelta($get, $component)),
 
-                    TextInput::make('unidades_por_presentacion')
-                        ->hiddenLabel()
-                        ->placeholder('¿Cuántas?')
-                        ->disabled(fn (Get $get): bool => self::esLaSuelta($get))
-                        ->required(fn (Get $get): bool => ! self::esLaSuelta($get))
-                        ->numeric()
-                        ->minValue(0.0001)
-                        ->suffix(fn (Get $get): ?string => self::codigoDe($get('../../unidad_dispensacion_id')))
-                        ->live(onBlur: true)
-                        ->helperText(fn (Get $get, TextInput $component): ?HtmlString => self::relacionDeLaFila($get, $component))
-                        /*
-                         * La fila que se acaba de agregar con «+ Caja»
-                         * llega con el cursor puesto acá: el envase ya
-                         * está elegido y lo único que falta es el número.
-                         * Solo si está vacío, para que al abrir la ficha
-                         * el cursor no salte a la primera fila.
-                         */
-                        ->extraInputAttributes([
-                            'x-init' => "\$el.value === '' && \$nextTick(() => \$el.focus())",
-                        ]),
+                        Select::make('unidad_id')
+                            ->hiddenLabel()
+                            ->visible(fn (Get $get): bool => ! self::esLaSuelta($get))
+                            ->options(fn (Get $get): array => self::envasesPosibles(
+                                $get('../../unidad_dispensacion_id'),
+                                $get('unidad_id'),
+                            ))
+                            ->placeholder('Envase')
+                            ->required()
+                            ->native(false)
+                            ->live()
+                            ->helperText(fn (Get $get, Select $component): ?HtmlString => self::esLaPrincipal($get, $component)
+                                ? new HtmlString(self::marcaDePrincipal())
+                                : null),
+                    ]),
+
+                    Group::make([
+                        Placeholder::make('trae_la_suelta')
+                            ->hiddenLabel()
+                            ->visible(fn (Get $get): bool => self::esLaSuelta($get))
+                            ->content(new HtmlString('<div class="fv-texto fv-tenue">Se vende suelta</div>')),
+
+                        TextInput::make('unidades_por_presentacion')
+                            ->hiddenLabel()
+                            ->visible(fn (Get $get): bool => ! self::esLaSuelta($get))
+                            ->placeholder('¿Cuántas?')
+                            ->required()
+                            ->numeric()
+                            ->minValue(0.0001)
+                            ->suffix(fn (Get $get): ?string => self::codigoDe($get('../../unidad_dispensacion_id')))
+                            ->live(onBlur: true)
+                            ->helperText(fn (Get $get): ?HtmlString => self::relacionDeLaFila($get))
+                            /*
+                             * La fila que se acaba de agregar con «+ Caja»
+                             * llega con el cursor puesto acá: el envase ya
+                             * está elegido y lo único que falta es el
+                             * número. Solo si está vacío, para que al abrir
+                             * la ficha el cursor no salte a la primera fila.
+                             */
+                            ->extraInputAttributes([
+                                'x-init' => "\$el.value === '' && \$nextTick(() => \$el.focus())",
+                            ]),
+                    ]),
 
                     TextInput::make('minimo')
                         ->hiddenLabel()
                         ->prefix('L')
+                        ->extraInputAttributes(['class' => 'fv-precio'])
                         ->numeric()
                         ->minValue(0.01)
                         ->live(onBlur: true)
@@ -568,27 +592,20 @@ final class FormasDeVenta
     // ── Lo que se lee ─────────────────────────────────────────────────
 
     /**
-     * Debajo de «Trae»: «trae 10 BLISTER · ★ PRINCIPAL», con lo que hay
-     * escrito ahora mismo en la ficha.
+     * Debajo de «Trae»: «trae 10 BLISTER», con lo que hay escrito ahora
+     * mismo en la ficha. La marca de la principal va en la forma.
      *
      * La relación entre envases se dice acá porque es lo que decide de
      * dónde sale un blíster sin abrir (`FormasDeCobro::cuantosTrae()`), y
      * quien carga el producto tiene que poder verla antes de guardar.
      */
-    private static function relacionDeLaFila(Get $get, Component $component): ?HtmlString
+    private static function relacionDeLaFila(Get $get): ?HtmlString
     {
-        $esLaPrincipal = self::esLaPrincipal($get, $component);
-        $marca = $esLaPrincipal ? self::marcaDePrincipal() : '';
-
-        if (self::esLaSuelta($get)) {
-            return new HtmlString('<span style="font-size:.75rem;opacity:.7">se vende suelta</span>'.$marca);
-        }
-
         $envase = self::unidad($get('unidad_id'));
         $trae = NumeroDeFormulario::aDecimal($get('unidades_por_presentacion'));
 
         if (! $envase instanceof Unidad || ! $trae instanceof Decimal || ! $trae->mayorQue('0')) {
-            return $marca === '' ? null : new HtmlString($marca);
+            return null;
         }
 
         $partes = [];
@@ -623,17 +640,32 @@ final class FormasDeVenta
             $cambio = is_string($era) && $get('era_clave') !== self::clave($envase->id, $trae->paraBase());
 
             $partes[] = $cambio
-                ? '<span style="color:rgb(217 119 6)">antes era '.e($era).': desde hoy se vende este y los precios se '
+                ? '<span class="fv-ojo">antes era '.e($era).': desde hoy se vende este y los precios se '
                     .'recalculan solos con el mismo mínimo; lo que ya entró sigue como entró</span>'
                 : 'ya entró mercadería así';
         }
 
-        if ($partes === [] && $marca === '') {
-            return null;
+        return $partes === []
+            ? null
+            : new HtmlString('<span class="fv-nota">'.implode(' · ', $partes).'</span>');
+    }
+
+    /**
+     * La forma de la suelta, en letra: la unidad de «Se dispensa en», con
+     * la marca si es la principal. Antes de elegir la unidad, lo que falta.
+     */
+    private static function nombreDeLaSuelta(Get $get, Component $component): HtmlString
+    {
+        $unidad = self::unidad($get('../../unidad_dispensacion_id'));
+
+        if (! $unidad instanceof Unidad) {
+            return new HtmlString('<div class="fv-texto fv-tenue">Primero «Se dispensa en»</div>');
         }
 
         return new HtmlString(
-            '<span style="font-size:.75rem;line-height:1.4;opacity:.8">'.implode(' · ', $partes).'</span>'.$marca
+            '<div class="fv-texto"><span class="fv-forma">'.e($unidad->nombre).'</span>'
+            .(self::esLaPrincipal($get, $component) ? self::marcaDePrincipal() : '')
+            .'</div>'
         );
     }
 
@@ -842,8 +874,8 @@ final class FormasDeVenta
         $paga = self::formaDeLaFila($get)?->porEdad[$edad]['paga'] ?? null;
 
         return new HtmlString(
-            '<div style="text-align:right;font-variant-numeric:tabular-nums;padding:.4rem .25rem 0 0;font-size:.875rem">'
-            .($paga instanceof Monto ? e($paga->formateado()) : '<span style="opacity:.35">—</span>')
+            '<div class="fv-texto fv-edad">'
+            .($paga instanceof Monto ? e($paga->formateado()) : '<span class="fv-tenue">—</span>')
             .'</div>'
         );
     }
@@ -1190,10 +1222,7 @@ final class FormasDeVenta
 
     private static function marcaDePrincipal(): string
     {
-        return '<span style="margin-left:.5rem;display:inline-flex;align-items:center;gap:.25rem;padding:.0625rem .5rem;'
-            .'border-radius:9999px;border:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.12);'
-            .'color:rgb(245 158 11);font-size:.6875rem;font-weight:600;letter-spacing:.03em;vertical-align:middle">'
-            .'★ PRINCIPAL</span>';
+        return '<span class="fv-chip fv-chip-principal">★ principal</span>';
     }
 
     /**
