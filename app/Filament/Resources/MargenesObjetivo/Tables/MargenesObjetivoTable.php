@@ -18,10 +18,11 @@ use Illuminate\Database\Eloquent\Builder;
  *
  * Mauricio: «no debe crearse uno nuevo, debe reemplazarse el existente»
  * y «se ve horrible». La fila se cambia en su lugar con «Cambiar», así
- * que la tabla es la configuración tal cual está: primero lo que más se
- * mira —el descuento de ley dentro del precio—, después los recargos y
- * al final el margen, que en farmacia casi no cuenta. Las filas que se
- * cerraron antes de esa fecha no se muestran: ya no rigen.
+ * que la tabla es la configuración tal cual está, y muestra solo lo que
+ * se usa: el descuento de ley dentro del precio. Los recargos y el margen
+ * siguen en la fila pero no se muestran (Mauricio: «no los estamos
+ * utilizando»). Las filas que se cerraron antes no se muestran: ya no
+ * rigen.
  */
 final class MargenesObjetivoTable
 {
@@ -65,17 +66,6 @@ final class MargenesObjetivoTable
                             default                     => 'El resto es descuento real',
                         };
                     }),
-
-                TextColumn::make('recargo_envase')
-                    ->label('Al fraccionar')
-                    ->state(fn (MargenObjetivo $record): string => 'Blíster +'.$record->recargoEnvase()->comoPorcentaje())
-                    ->description(fn (MargenObjetivo $record): string => 'Suelta +'.$record->recargoSuelta()->comoPorcentaje()),
-
-                TextColumn::make('porcentaje')
-                    ->label('Margen sobre el costo')
-                    ->state(fn (MargenObjetivo $record): string => $record->fraccion()->comoPorcentaje())
-                    ->color('gray')
-                    ->description('Solo con costo de compra'),
             ])
             ->defaultSort('tipo_item', 'desc')
             ->paginated(false)

@@ -255,7 +255,17 @@ final class CalculadoraDePreciosPorForma
         Decimal $divisor,
         array $descuentosPorEdad,
     ): PrecioDeForma {
-        $minimo = $porUnidad->por($contenido)->por(Decimal::de('1')->sumar($recargo));
+        /*
+         * 🔴 Al centavo ANTES de dividir y redondear hacia arriba
+         * (2-dic-2026). El recargo se guarda con cuatro decimales: la
+         * suelta de L 4.00 sobre la caja de L 121 da 1.21 × 3.3058 =
+         * 4.000018, y hacia arriba eso es L 4.05 —la AGUJA 18G salía cinco
+         * centavos más cara que lo que escribió el hospital—. Dividido por
+         * 0.60 no se notaba; con el descuento real (0 %) sí. Lo escrito
+         * nunca tiene más de dos decimales, así que el centavo lo devuelve
+         * exacto.
+         */
+        $minimo = Decimal::de($porUnidad->por($contenido)->por(Decimal::de('1')->sumar($recargo))->redondeado(2));
         $lista = Monto::de($this->redondeo->haciaArriba($minimo->entre($divisor)));
 
         $porEdad = self::loQuePagaCadaEdad($descuentosPorEdad, $lista);

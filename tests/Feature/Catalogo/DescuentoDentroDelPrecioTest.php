@@ -65,13 +65,13 @@ function margenDelCubre(?string $cubre): void
     MargenObjetivo::factory()->para(TipoItem::Insumo)->cubriendo($cubre)->create();
 }
 
-function jeringaDelCubre(): Item
+function jeringaDelCubre(string $nombre = 'JERINGA 5CC', string $suelta = '8.00', string $caja = '297.00'): Item
 {
     $unidad = fn (string $codigo): Unidad => Unidad::query()->where('codigo', $codigo)->firstOrFail();
 
     return app(RegistradorDeProducto::class)->registrar(
         atributos: [
-            'nombre'                 => 'JERINGA 5CC',
+            'nombre'                 => $nombre,
             'tipo'                   => TipoItem::Insumo,
             'categoria_id'           => CategoriaItem::query()->where('codigo', 'DES')->firstOrFail()->id,
             'unidad_dispensacion_id' => $unidad('UND')->id,
@@ -81,10 +81,10 @@ function jeringaDelCubre(): Item
             'unidad_id'                 => $unidad('CAJA')->id,
             'unidades_por_presentacion' => '100',
             'principal'                 => false,
-            'minimo'                    => Decimal::de('297.00'),
+            'minimo'                    => Decimal::de($caja),
         ]],
         sueltaPrincipal: false,
-        minimoSuelto: Decimal::de('8.00'),
+        minimoSuelto: Decimal::de($suelta),
         lugares: null,
         motivo: 'PRECIO DEL ALTA DEL PRODUCTO',
     )['producto'];
@@ -143,6 +143,15 @@ it('con 20 % el precio sube lo justo para esa parte, y el resto es descuento rea
     expect($precios['suelta'])->toBe(['lista' => '10.00', 'porEdad' => ['7.50', '6.00']])
         ->and($precios['caja'])->toBe(['lista' => '372.00', 'porEdad' => ['279.00', '223.20']]);
 })->note('8.00 ÷ 0.80 = 10.00. La caja: 297 ÷ 0.80 = 371.25, que de L 100 para arriba sube al lempira: 372.');
+
+it('🔴 con 0 % lo escrito sale exacto, sin el centavo de más del recargo guardado con cuatro decimales', function (): void {
+    margenDelCubre('0.0000');
+
+    $precios = preciosDelCubre(jeringaDelCubre('AGUJA 18G ROSADA', '4.00', '121.00'));
+
+    expect($precios['suelta']['lista'])->toBe('4.00')
+        ->and($precios['caja']['lista'])->toBe('121.00');
+})->note('La hoja: L 4.00 la unidad y L 121.00 la caja de 100. El recargo de la suelta se guarda como 3.3058 y 1.21 × 3.3058 = 4.000018: hacia arriba eso era L 4.05. Se lleva al centavo antes de redondear.');
 
 // ── Cambiarlo recalcula ─────────────────────────────────────────────────
 
