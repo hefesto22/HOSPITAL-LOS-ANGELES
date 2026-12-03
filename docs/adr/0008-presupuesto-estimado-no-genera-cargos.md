@@ -103,6 +103,8 @@ Mauricio: «que se pueda crear la cotización a nombre de x paciente sin una pla
 - **Nace con su fecha de vencimiento** (los días de la plantilla, o `sihla.presupuesto.dias_vigencia_por_defecto`): es lo que dice el papel desde la primera impresión. Agregarlo a la cuenta la vuelve a contar.
 - **El papel**: `presupuestos.imprimir`, mismo membrete que la factura, sin nada fiscal y con «ESTE DOCUMENTO NO ES UNA FACTURA» y la nota del descuento de ley de la tercera y cuarta edad. Lo abre quien puede ver el presupuesto.
 - **Quién cotiza**: caja, laboratorio y consulta externa (además de dirección). Las plantillas siguen siendo de dirección.
+- **Agregar como en la cuenta** (Mauricio: «que sea más rápido y eficiente, así como el agregar a cuenta»): un solo campo que escanea o busca desde tres letras, las mismas tarjetas de la cuenta, un resultado se elige solo, la forma (suelta o el envase) solo si hay más de una, y «Agregar» deja el modal abierto para el siguiente; «Listo» lo cierra. Sin paquetes ni gasto del servicio (`Item::buscar(sinPaquetes: true, soloLoQueSeCobra: true)`).
+- **Stock infinito no se topa**: el tope en la existencia (26-ago-2026) es para lo que lleva existencia de verdad. Con stock infinito no hay existencia que contar, y el tope no dejaba cotizar ningún medicamento.
 
 Verificado en `tests/Feature/Presupuestos/CotizacionTest.php`.
 

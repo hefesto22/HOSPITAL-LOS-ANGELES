@@ -7,6 +7,7 @@ namespace App\Providers\Filament;
 use App\Filament\Navegacion\GrupoDelMenu;
 use App\Filament\Navegacion\MenuLateral;
 use App\Filament\Pages\CuentasAbiertas;
+use App\Filament\Resources\Presupuestos\Pages\EditPresupuesto;
 use App\Models\BrandingSetting;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Http\Middleware\Authenticate;
@@ -58,13 +59,14 @@ class AdminPanelProvider extends PanelProvider
              */
             ->renderHook(PanelsRenderHook::HEAD_END, fn (): View => view('filament.forms.partials.estilos-formas-de-venta'))
             /*
-             * Las tarjetas del buscador de «Agregar a la cuenta»: solo en
-             * esa pantalla, que es la única que las tiene (2-dic-2026).
+             * Las tarjetas del buscador de «Agregar a la cuenta» (2-dic-2026)
+             * y de «Agregar» en la cotización, que es el mismo buscador
+             * (3-dic-2026): solo en esas dos pantallas.
              */
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
                 fn (): View => view('filament.forms.partials.estilos-buscador-de-la-cuenta'),
-                scopes: CuentasAbiertas::class,
+                scopes: [CuentasAbiertas::class, EditPresupuesto::class],
             )
             /*
              * ─────────────────────────────────────────────────────────

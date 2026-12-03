@@ -21,17 +21,20 @@ use App\Services\ResolutorDePrecio;
 use App\Support\AlmacenesDelUsuario;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
-use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
+use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontFamily;
+use Filament\Support\Enums\Size;
 use Filament\Support\Enums\TextSize;
 use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
@@ -70,6 +73,43 @@ class RenglonesRelationManager extends RelationManager
     protected static ?string $modelLabel = 'renglón';
 
     protected static ?string $pluralModelLabel = 'renglones';
+
+    /** La forma «suelta» en «¿Cómo se cotiza?»: la unidad, sin envase. */
+    private const string SUELTA = 'suelta';
+
+    /**
+     * Lo escrito en el buscador del modal cuando trajo varios resultados:
+     * las tarjetas se arman con esto en cada pintada (3-dic-2026).
+     */
+    public ?string $busquedaEscrita = null;
+
+    /**
+     * Lo que el buscador tiene que decir debajo del campo: «no hay nada
+     * con…». Debajo y no en una notificación, porque busca mientras se
+     * escribe.
+     */
+    public ?string $avisoDelBuscador = null;
+
+    /**
+     * Memoria por pintada de lo que encontró cada búsqueda.
+     *
+     * @var array<string, array<int, string>>
+     */
+    private array $resultadosEnMemoria = [];
+
+    /**
+     * Lo que dice cada tarjeta debajo del nombre, por ítem.
+     *
+     * @var array<int, array{tipo: string, icono: string, detalle: string, falta: bool}>
+     */
+    private array $fichasDelBuscador = [];
+
+    /**
+     * Cuántos más encontró cada búsqueda además de los que se ven.
+     *
+     * @var array<string, int>
+     */
+    private array $restantesDelBuscador = [];
 
     public function table(Table $table): Table
     {
@@ -175,20 +215,29 @@ class RenglonesRelationManager extends RelationManager
 
     /**
      * ─────────────────────────────────────────────────────────────────
-     * AGREGAR DEL CATÁLOGO (12-oct-2026)
+     * AGREGAR COMO EN LA CUENTA (Mauricio, 3-dic-2026)
      * ─────────────────────────────────────────────────────────────────
      *
-     * Mauricio: «no puedo agregar medicamentos acá». El selector cargaba
-     * los primeros 200 ítems por código —CON-, HOS-, LAB-…— y buscaba
-     * solo entre esos: los medicamentos, que vienen después, no aparecían
-     * nunca. Ahora busca en la base, por código o por cualquier parte del
-     * nombre, en todo el catálogo.
+     * «Mejora para agregar que sea más rápido y eficiente, así como el
+     * agregar a cuenta». Antes eran tres campos —el escaneo, un selector
+     * con su propia búsqueda y la presentación en un desplegable— y un
+     * botón aparte para seguir agregando.
      *
-     * Y se ve lo que se va a agregar antes de agregarlo: el precio del
-     * tarifario de este pagador, el importe y —si sale del estante— cuánto
-     * hay. «Agregar y seguir» deja el modal abierto: un presupuesto son
-     * diez, veinte renglones, y cerrar y abrir en cada uno era la mitad
-     * del trabajo.
+     * Ahora es el buscador de la cuenta:
+     *
+     *   · UN campo. La pistola escribe un código y elige; una persona
+     *     escribe tres letras y los resultados aparecen debajo, en las
+     *     mismas tarjetas de la cuenta —el dibujo y el color del tipo, el
+     *     código, en qué se cobra, cuánto hay—. Con un solo resultado se
+     *     elige solo: «hemogr» + Enter agrega el hemograma.
+     *   · La forma —suelta o el envase— solo se pregunta si hay más de
+     *     una, y al lado de la cantidad se lee cuánto suma.
+     *   · «Agregar» asienta el renglón y deja el campo listo para el
+     *     siguiente; «Listo» cierra. Un presupuesto son diez, veinte
+     *     renglones.
+     *
+     * El aspecto de las tarjetas vive en `estilos-buscador-de-la-cuenta`,
+     * cargado también en esta página (`AdminPanelProvider`).
      */
     private function agregarDelCatalogo(): Action
     {
@@ -196,133 +245,125 @@ class RenglonesRelationManager extends RelationManager
             ->label('Agregar del catálogo')
             ->icon(Heroicon::OutlinedPlus)
             ->visible(fn (): bool => $this->esBorrador())
-            ->modalHeading('Agregar del catálogo')
-            ->modalDescription('Servicios, honorarios, laboratorio, medicamentos y materiales. El precio sale del tarifario del pagador de este presupuesto.')
-            ->modalWidth(Width::ThreeExtraLarge)
+            ->modalHeading('Agregar a la cotización')
+            ->modalDescription(fn (): string => 'Cada renglón entra con el precio de '.$this->presupuesto()->convenio->nombre.'.')
+            ->modalWidth(Width::FourExtraLarge)
+            ->stickyModalFooter()
             ->modalSubmitActionLabel('Agregar')
-            ->extraModalFooterActions(fn (Action $action): array => [
-                $action->makeModalSubmitAction('agregarYSeguir', arguments: ['seguir' => true])
-                    ->label('Agregar y seguir')
-                    ->color('gray'),
-            ])
+            ->modalSubmitAction(fn (Action $action): Action => $action->icon(Heroicon::OutlinedPlus))
+            /*
+             * «Listo» y no «Cancelar»: cada renglón se asienta al apretar
+             * Agregar, así que cerrar no deshace nada (igual que en la
+             * cuenta).
+             */
+            ->modalCancelActionLabel('Listo')
+            ->closeModalByClickingAway(false)
+            ->mountUsing(function (Schema $schema): void {
+                $this->limpiarElBuscador();
+                $schema->fill();
+            })
             ->schema([
+                Placeholder::make('lo_que_va')
+                    ->hiddenLabel()
+                    ->content(fn (): HtmlString => $this->loQueVa()),
+
                 /*
-                 * El mismo escaneo de la pantalla de cuentas: la pistola o
-                 * la cámara. El código del envase resuelve el producto y
-                 * lo deja elegido abajo. El escaneo dice QUÉ es; cuánto lo
-                 * dice la persona.
+                 * ⚠️ Con pausa de 400 ms: busca cuando se deja de teclear,
+                 * no en cada letra (§13.2). Y viaja con los datos: si el
+                 * Enter de la pistola llega antes de que el ítem quede
+                 * elegido, `itemDelEscaneo()` lo resuelve igual.
                  */
                 BarcodeInput::make('escaneo')
-                    ->label('Escaneá el código')
-                    ->live()
-                    ->afterStateUpdated(function (Set $set, mixed $state): void {
-                        $set('presentacion_id', null);
+                    ->label('Escaneá el código o escribí el nombre')
+                    ->live(debounce: 400)
+                    ->autofocus()
+                    ->placeholder('Pistola, cámara, o escribí tres letras del nombre')
+                    ->extraInputAttributes(['data-buscador-del-renglon' => 'si'])
+                    ->afterStateUpdated(fn (mixed $state, Set $set) => $this->resolverLoEscrito($state, $set)),
 
-                        /*
-                         * 🔴 EL CÓDIGO DE BARRAS ES DE LA PRESENTACIÓN, NO
-                         * DEL PRODUCTO: la caja de 100 y el blíster de 10
-                         * son envases distintos y de eso depende el precio.
-                         */
-                        $presentacion = $this->presentacionPorCodigo($state);
-
-                        if ($presentacion instanceof ItemPresentacion) {
-                            $set('item_id', $presentacion->item_id);
-                            $set('presentacion_id', $presentacion->id);
-                            $set('escaneo', null);
-
-                            return;
-                        }
-
-                        $item = $this->itemPorCodigo($state);
-
-                        if (! $item instanceof Item) {
-                            return;
-                        }
-
-                        $set('item_id', $item->id);
-                        $set('escaneo', null);
-                    })
-                    ->helperText('Con la pistola o con la cámara. También sirve teclear el código del ítem.'),
-
-                Select::make('item_id')
-                    ->label('Ítem')
-                    ->required()
-                    ->searchable()
-                    ->live()
-                    ->afterStateUpdated(fn (Set $set): mixed => $set('presentacion_id', null))
-                    ->getSearchResultsUsing(fn (string $search): array => $this->itemsQueCoinciden($search))
-                    ->getOptionLabelUsing(fn (mixed $value): ?string => $this->etiquetaDelItem($value))
-                    ->searchPrompt('Escribí el código o parte del nombre: «acetam», «MED-101», «hemograma».')
-                    ->searchingMessage('Buscando…')
-                    ->noSearchResultsMessage('No hay ningún ítem con eso. Probá con otra parte del nombre.'),
-
-                Grid::make(['default' => 1, 'sm' => 12])->schema([
-                    /*
-                     * 🔴 EN UN MEDICAMENTO, EL ENVASE ES EL PRECIO: el frasco
-                     * de 60 ML y el de 120 ML costaron distinto el mililitro.
-                     * Solo aparece si el ítem tiene presentaciones.
-                     */
-                    Select::make('presentacion_id')
-                        ->label('Presentación')
-                        ->columnSpan(['default' => 1, 'sm' => 8])
-                        ->live()
-                        ->placeholder('El producto entero')
-                        ->options(function (Get $get): array {
-                            $item = $get('item_id');
-
-                            if (! is_numeric($item)) {
-                                return [];
-                            }
-
-                            return ItemPresentacion::query()
-                                ->where('item_id', (int) $item)
-                                ->orderByDesc('es_predeterminada')
-                                ->orderBy('nombre')
-                                ->pluck('nombre', 'id')
-                                ->all();
-                        })
-                        ->visible(function (Get $get): bool {
-                            $item = $get('item_id');
-
-                            return is_numeric($item)
-                                && ItemPresentacion::query()->where('item_id', (int) $item)->exists();
-                        }),
-
-                    TextInput::make('cantidad')
-                        ->label('Cantidad')
-                        ->columnSpan(['default' => 1, 'sm' => 4])
-                        ->numeric()
-                        ->minValue(0.0001)
-                        ->default(1)
-                        ->required()
-                        ->live(debounce: 400)
-                        /*
-                         * 🔴 TOPADO EN LA EXISTENCIA (decisión de Mauricio,
-                         * 26-ago-2026): no se puede presupuestar más de lo
-                         * que hay hoy en el estante. El costo se discutió y
-                         * se aceptó: lo que no entre se cobrará después
-                         * como excedente.
-                         */
-                        ->maxValue(function (Get $get): float|int {
-                            $item = $this->itemDe($get('item_id'));
-
-                            if (! $item instanceof Item || ! $item->mueveInventario()) {
-                                return PHP_INT_MAX;
-                            }
-
-                            return (float) $this->cuantoHayDe($item)->redondeado(4);
-                        }),
-                ]),
-
-                Placeholder::make('resumen_del_renglon')
+                Placeholder::make('aviso_del_buscador')
                     ->hiddenLabel()
-                    ->content(fn (Get $get): HtmlString => $this->resumenDelRenglon($get)),
+                    ->visible(fn (): bool => $this->avisoDelBuscador !== null)
+                    ->content(fn (): HtmlString => new HtmlString(
+                        '<span style="font-size:.8125rem;color:rgb(248 113 113)">'
+                        .e((string) $this->avisoDelBuscador).'</span>'
+                    )),
 
-                Toggle::make('opcional')
-                    ->label('Es opcional')
-                    ->helperText('Igual suma al total: el presupuesto dice el techo, no el piso.'),
+                Actions::make($this->tarjetasDelBuscador())
+                    ->key('resultados_del_renglon')
+                    ->extraAttributes(['class' => 'sihla-resultados']),
+
+                Hidden::make('item_id'),
+
+                /*
+                 * Lo elegido en una línea, solo cuando no hay tarjetas a
+                 * la vista —se escaneó, o la búsqueda dio uno—: con la
+                 * lista, la tarjeta marcada ya lo dice.
+                 */
+                Placeholder::make('lo_elegido')
+                    ->hiddenLabel()
+                    ->visible(fn (Get $get): bool => $this->itemDe($get('item_id')) instanceof Item
+                        && $this->resultadosDelBuscador() === [])
+                    ->content(fn (Get $get): HtmlString => $this->loElegido($get)),
+
+                Grid::make(['default' => 1, 'sm' => 12])
+                    ->visible(fn (Get $get): bool => $this->itemDe($get('item_id')) instanceof Item)
+                    ->schema([
+                        /*
+                         * 🔴 EN UN MEDICAMENTO, EL ENVASE ES EL PRECIO: el
+                         * frasco de 60 ML y el de 120 ML costaron distinto
+                         * el mililitro. Sin nada marcado, igual que en la
+                         * cuenta: el envase o la unidad lo dice la persona.
+                         */
+                        ToggleButtons::make('forma')
+                            ->label('¿Cómo se cotiza?')
+                            ->grouped()
+                            ->live()
+                            ->columnSpanFull()
+                            ->options(fn (Get $get): array => $this->formasDe($this->itemDe($get('item_id'))))
+                            ->visible(fn (Get $get): bool => count($this->formasDe($this->itemDe($get('item_id')))) > 1)
+                            ->required(fn (Get $get): bool => count($this->formasDe($this->itemDe($get('item_id')))) > 1)
+                            ->validationMessages([
+                                'required' => 'Elegí cómo se cotiza: suelto o el envase.',
+                            ]),
+
+                        TextInput::make('cantidad')
+                            ->label('Cantidad')
+                            ->columnSpan(['default' => 1, 'sm' => 3])
+                            ->numeric()
+                            ->minValue(0.0001)
+                            ->default(1)
+                            ->required()
+                            ->live(debounce: 400)
+                            /*
+                             * 🔴 TOPADO EN LA EXISTENCIA (decisión de
+                             * Mauricio, 26-ago-2026): no se presupuesta
+                             * más de lo que hay en el estante. Salvo con
+                             * stock infinito, que no lleva existencia
+                             * (13-oct-2026): ahí no hay tope.
+                             */
+                            ->maxValue(function (Get $get): float|int {
+                                $item = $this->itemDe($get('item_id'));
+
+                                if (! $item instanceof Item || ! self::seTopaEnLaExistencia($item)) {
+                                    return PHP_INT_MAX;
+                                }
+
+                                return (float) $this->cuantoHayDe($item)->redondeado(4);
+                            }),
+
+                        Placeholder::make('cuanto_suma')
+                            ->label('Se cotiza')
+                            ->columnSpan(['default' => 1, 'sm' => 9])
+                            ->content(fn (Get $get): HtmlString => $this->resumenDelRenglon($get)),
+
+                        Toggle::make('opcional')
+                            ->label('Es opcional')
+                            ->columnSpanFull()
+                            ->helperText('Igual suma al total: el presupuesto dice el techo, no el piso.'),
+                    ]),
             ])
-            ->action(function (array $data, array $arguments, Schema $schema, Action $action): void {
+            ->action(function (array $data, Schema $schema, Action $action): void {
                 $presupuesto = $this->presupuesto();
 
                 abort_unless(Gate::allows('update', $presupuesto), 403);
@@ -333,17 +374,33 @@ class RenglonesRelationManager extends RelationManager
                     return;
                 }
 
-                $item = Item::query()->find($data['item_id']);
+                $item = $this->itemDe($data['item_id'] ?? null) ?? $this->itemDelEscaneo($data['escaneo'] ?? null);
 
                 if (! $item instanceof Item) {
+                    Notification::make()
+                        ->warning()
+                        ->title('Elegí qué se agrega')
+                        ->body('Escaneá el código, o escribí tres letras del nombre y tocá el resultado.')
+                        ->send();
+
+                    $action->halt();
+
                     return;
                 }
 
-                $cotizador = app(CotizadorDePresupuesto::class);
+                $formas = $this->formasDe($item);
 
-                $presentacion = isset($data['presentacion_id']) && is_numeric($data['presentacion_id'])
-                    ? ItemPresentacion::query()->find((int) $data['presentacion_id'])
-                    : null;
+                if (count($formas) > 1 && ! array_key_exists((string) ($data['forma'] ?? ''), $formas)) {
+                    Notification::make()
+                        ->warning()
+                        ->title('Elegí cómo se cotiza')
+                        ->body('Suelto o el envase: de eso depende el precio.')
+                        ->send();
+
+                    $action->halt();
+
+                    return;
+                }
 
                 $cantidad = $this->comoCantidad($data['cantidad'] ?? null);
 
@@ -353,8 +410,12 @@ class RenglonesRelationManager extends RelationManager
                  * esta verificación, no el campo.
                  */
                 if (! $this->hayParaCotizar($item, $cantidad)) {
+                    $action->halt();
+
                     return;
                 }
+
+                $cotizador = app(CotizadorDePresupuesto::class);
 
                 $cotizador->agregarDelCatalogo(
                     presupuesto: $presupuesto,
@@ -363,73 +424,473 @@ class RenglonesRelationManager extends RelationManager
                     fecha: now(),
                     orden: $this->siguienteOrden(),
                     opcional: (bool) ($data['opcional'] ?? false),
-                    presentacion: $presentacion instanceof ItemPresentacion ? $presentacion : null,
+                    presentacion: $this->presentacionDeLaForma($item, $data['forma'] ?? null),
                 );
 
                 $cotizador->recalcular($presupuesto);
                 $this->sincronizarConLaCuenta();
 
-                if ($arguments['seguir'] ?? false) {
-                    Notification::make()
-                        ->success()
-                        ->title('Agregado: '.$item->nombre)
-                        ->send();
+                Notification::make()
+                    ->success()
+                    ->title('Agregado: '.$item->nombre)
+                    ->send();
 
-                    $schema->fill();
-                    $schema->dispatchClientSideStateReset();
-                    $action->halt();
-                }
+                /*
+                 * El modal se queda abierto, vacío y con el cursor en el
+                 * buscador: el siguiente renglón se escanea o se escribe
+                 * sin tocar el mouse.
+                 */
+                $this->limpiarElBuscador();
+                $schema->fill();
+                $schema->dispatchClientSideStateReset();
+                $this->js("setTimeout(() => document.querySelector('[data-buscador-del-renglon]')?.focus(), 60)");
+                $action->halt();
             });
     }
 
+    // ── El buscador del modal ─────────────────────────────────────────
+
     /**
-     * Los ítems que coinciden con lo que se escribió, en TODO el catálogo:
-     * por código o por cualquier parte del nombre, sin importar mayúsculas.
-     * Nunca el ítem técnico del paquete, que no se cotiza.
+     * Las mismas tarjetas a la vista que en la cuenta.
+     */
+    private static function tarjetasALaVista(): int
+    {
+        return max(1, (int) config('sihla.facturacion.resultados_de_busqueda', 12));
+    }
+
+    private function limpiarElBuscador(): void
+    {
+        $this->busquedaEscrita = null;
+        $this->avisoDelBuscador = null;
+        $this->resultadosEnMemoria = [];
+        $this->fichasDelBuscador = [];
+        $this->restantesDelBuscador = [];
+    }
+
+    /**
+     * Lo escrito en el campo: un código elige, un nombre busca.
+     *
+     *   · Un código de envase o del producto → lo elige, con el envase
+     *     leído ya marcado.
+     *   · Tres letras o más → busca. Un resultado se elige solo; varios
+     *     aparecen en tarjetas; ninguno se dice debajo del campo.
+     *
+     * ⚠️ Corre en cada pausa del teclado: no manda notificaciones.
+     */
+    private function resolverLoEscrito(mixed $escrito, Set $set): void
+    {
+        $this->busquedaEscrita = null;
+        $this->avisoDelBuscador = null;
+
+        $texto = is_string($escrito) ? trim($escrito) : '';
+
+        if ($texto === '') {
+            $this->soltarLoElegido($set);
+
+            return;
+        }
+
+        $presentacion = $this->presentacionPorCodigo($texto);
+
+        if ($presentacion instanceof ItemPresentacion) {
+            $this->elegir($presentacion->item_id, $set, $presentacion->id);
+
+            return;
+        }
+
+        $porCodigo = $this->itemPorCodigo($texto);
+
+        if ($porCodigo instanceof Item) {
+            $this->elegir($porCodigo->id, $set);
+
+            return;
+        }
+
+        $this->soltarLoElegido($set);
+
+        if (mb_strlen($texto) < 3) {
+            return;
+        }
+
+        $encontrados = $this->buscarEnElCatalogo($texto);
+
+        if ($encontrados === []) {
+            $this->avisoDelBuscador = 'No hay nada con «'.$texto.'», ni como código ni como nombre.';
+
+            return;
+        }
+
+        if (count($encontrados) === 1) {
+            $this->elegir((int) array_key_first($encontrados), $set);
+
+            return;
+        }
+
+        $this->busquedaEscrita = $texto;
+    }
+
+    /**
+     * Deja el producto elegido con cantidad 1. Si se escaneó un envase,
+     * queda marcado como la forma: es lo que se tiene en la mano.
+     */
+    private function elegir(int $id, Set $set, ?int $presentacionId = null): void
+    {
+        $set('item_id', $id);
+        $set('cantidad', 1);
+        $set('forma', $presentacionId);
+    }
+
+    private function soltarLoElegido(Set $set): void
+    {
+        $set('item_id', null);
+        $set('forma', null);
+    }
+
+    /**
+     * Respaldo del Enter: lo escrito todavía no eligió nada —la pausa del
+     * teclado no había corrido— pero es un código, o una búsqueda que da
+     * un solo resultado.
+     */
+    private function itemDelEscaneo(mixed $escrito): ?Item
+    {
+        $texto = is_string($escrito) ? trim($escrito) : '';
+
+        if ($texto === '') {
+            return null;
+        }
+
+        $porCodigo = $this->itemPorCodigo($texto);
+
+        if ($porCodigo instanceof Item) {
+            return $porCodigo;
+        }
+
+        if (mb_strlen($texto) < 3) {
+            return null;
+        }
+
+        $encontrados = $this->buscarEnElCatalogo($texto);
+
+        return count($encontrados) === 1 ? $this->itemDe(array_key_first($encontrados)) : null;
+    }
+
+    /**
+     * Lo vigente que se puede cotizar, por nombre o código, en orden
+     * natural —«1, 3, 10» y no «1, 10, 3»—. Sin el gasto del servicio
+     * (el tanque, los kits) y sin paquetes.
      *
      * @return array<int, string>
      */
-    private function itemsQueCoinciden(string $buscado): array
+    private function buscarEnElCatalogo(string $texto): array
     {
-        $texto = trim($buscado);
+        $clave = mb_strtolower($texto);
 
-        if ($texto === '') {
+        if (array_key_exists($clave, $this->resultadosEnMemoria)) {
+            return $this->resultadosEnMemoria[$clave];
+        }
+
+        $items = Item::buscar(
+            $texto,
+            limite: self::tarjetasALaVista(),
+            soloVigentes: true,
+            soloLoQueSeCobra: true,
+            sinPaquetes: true,
+        );
+
+        $this->restantesDelBuscador[$clave] = $items->count() < self::tarjetasALaVista()
+            ? 0
+            : max(0, Item::contarBusqueda($texto, soloVigentes: true, soloLoQueSeCobra: true, sinPaquetes: true)
+                - $items->count());
+
+        $items->loadMissing('unidadDispensacion');
+
+        $encontrados = [];
+
+        foreach ($items as $item) {
+            $encontrados[(int) $item->id] = $item->nombre;
+            $this->fichasDelBuscador[(int) $item->id] = $this->fichaDe($item);
+        }
+
+        uasort($encontrados, strnatcasecmp(...));
+
+        return $this->resultadosEnMemoria[$clave] = $encontrados;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function resultadosDelBuscador(): array
+    {
+        return $this->busquedaEscrita === null ? [] : $this->buscarEnElCatalogo($this->busquedaEscrita);
+    }
+
+    /**
+     * El renglón chico de la tarjeta: «LAB-025 · por unidad», «MED-101 ·
+     * por tableta · stock infinito», con lo que no alcanza en rojo.
+     *
+     * @return array{tipo: string, icono: string, detalle: string, falta: bool}
+     */
+    private function fichaDe(Item $item): array
+    {
+        $partes = [];
+        $falta = false;
+
+        if ($item->codigo !== '') {
+            $partes[] = e($item->codigo);
+        }
+
+        if ($item->unidad_dispensacion_id !== null) {
+            $partes[] = 'por '.e(mb_strtolower($item->unidadDispensacion->nombre));
+        }
+
+        if ($item->tieneStockInfinito()) {
+            $partes[] = 'stock infinito';
+        } elseif ($item->mueveInventario()) {
+            $hay = $this->cuantoHayDe($item);
+
+            if ($hay->mayorQue('0')) {
+                $partes[] = 'hay '.e(self::cantidadLegible($hay->redondeado(4)));
+            } else {
+                $falta = true;
+                $partes[] = '<span class="sihla-resultado-falta">sin existencia</span>';
+            }
+        }
+
+        return [
+            'tipo'    => $item->tipo->value,
+            'icono'   => $item->tipo->icono(),
+            'detalle' => implode(' · ', $partes),
+            'falta'   => $falta,
+        ];
+    }
+
+    /**
+     * Una tarjeta por resultado, en casilleros FIJOS (§9.M7): Filament
+     * guarda los hijos de un componente durante la petición, y una lista
+     * armada con lo escrito se pintaba con la búsqueda de la tecla
+     * anterior. Lo que cambia —el rótulo, si se ve, si es la elegida— se
+     * pregunta al pintar.
+     *
+     * @return list<Action>
+     */
+    private function tarjetasDelBuscador(): array
+    {
+        $tarjetas = [];
+
+        for ($casillero = 0; $casillero < self::tarjetasALaVista(); $casillero++) {
+            $tarjetas[] = Action::make('elegir_renglon_'.$casillero)
+                ->label(fn (): HtmlString => $this->tarjetaDelCasillero($casillero))
+                ->visible(fn (): bool => $this->resultadoEn($casillero) !== null)
+                ->size(Size::Small)
+                ->color('gray')
+                ->extraAttributes(fn (Get $get): array => [
+                    'class'        => 'sihla-resultado',
+                    'data-tipo'    => $this->fichaDelCasillero($casillero)['tipo'] ?? 'otro',
+                    'data-falta'   => ($this->fichaDelCasillero($casillero)['falta'] ?? false) ? 'si' : 'no',
+                    'data-elegido' => $this->esElElegido($casillero, $get) ? 'si' : 'no',
+                ])
+                ->action(function (Set $set) use ($casillero): void {
+                    $resultado = $this->resultadoEn($casillero);
+
+                    if ($resultado !== null) {
+                        $this->elegir($resultado['id'], $set);
+                    }
+                });
+        }
+
+        $tarjetas[] = Action::make('renglones_de_mas')
+            ->label(fn (): HtmlString => self::tarjeta(
+                icono: 'heroicon-o-magnifying-glass',
+                nombre: 'Y '.$this->cuantosMasHay().' más',
+                detalle: 'Escribí más letras para verlos',
+            ))
+            ->visible(fn (): bool => $this->cuantosMasHay() > 0)
+            ->size(Size::Small)
+            ->color('gray')
+            ->disabled()
+            ->extraAttributes(['class' => 'sihla-resultado sihla-resultado-mas']);
+
+        return $tarjetas;
+    }
+
+    /**
+     * @return array{id: int, nombre: string}|null
+     */
+    private function resultadoEn(int $casillero): ?array
+    {
+        $resultados = $this->resultadosDelBuscador();
+        $id = array_keys($resultados)[$casillero] ?? null;
+
+        return $id === null ? null : ['id' => $id, 'nombre' => $resultados[$id]];
+    }
+
+    /**
+     * @return array{tipo: string, icono: string, detalle: string, falta: bool}|null
+     */
+    private function fichaDelCasillero(int $casillero): ?array
+    {
+        $resultado = $this->resultadoEn($casillero);
+
+        return $resultado === null ? null : ($this->fichasDelBuscador[$resultado['id']] ?? null);
+    }
+
+    private function tarjetaDelCasillero(int $casillero): HtmlString
+    {
+        $resultado = $this->resultadoEn($casillero);
+
+        if ($resultado === null) {
+            return new HtmlString('');
+        }
+
+        $ficha = $this->fichaDelCasillero($casillero);
+
+        return self::tarjeta(
+            icono: $ficha['icono'] ?? TipoItem::Otro->icono(),
+            nombre: $resultado['nombre'],
+            detalle: $ficha['detalle'] ?? '',
+        );
+    }
+
+    private function esElElegido(int $casillero, Get $get): bool
+    {
+        $resultado = $this->resultadoEn($casillero);
+        $elegido = $get('item_id');
+
+        return $resultado !== null && is_numeric($elegido) && $resultado['id'] === (int) $elegido;
+    }
+
+    private function cuantosMasHay(): int
+    {
+        if ($this->busquedaEscrita === null) {
+            return 0;
+        }
+
+        $this->buscarEnElCatalogo($this->busquedaEscrita);
+
+        return $this->restantesDelBuscador[mb_strtolower($this->busquedaEscrita)] ?? 0;
+    }
+
+    /**
+     * Lo de adentro de una tarjeta: el dibujo, el nombre, el renglón chico
+     * y la marca de elegida (la muestra el CSS). `$detalle` llega ya
+     * escapado; el nombre se escapa acá.
+     */
+    private static function tarjeta(string $icono, string $nombre, string $detalle): HtmlString
+    {
+        return new HtmlString(
+            '<span class="sihla-resultado-icono">'.svg($icono, 'sihla-resultado-svg')->toHtml().'</span>'
+            .'<span class="sihla-resultado-texto">'
+            .'<span class="sihla-resultado-nombre">'.e($nombre).'</span>'
+            .($detalle !== '' ? '<span class="sihla-resultado-detalle">'.$detalle.'</span>' : '')
+            .'</span>'
+            .'<span class="sihla-resultado-marca">'.svg('heroicon-s-check-circle', 'sihla-resultado-svg')->toHtml().'</span>'
+        );
+    }
+
+    /**
+     * Cómo se puede cotizar el producto: suelto, en su unidad, y cada
+     * envase cargado en la ficha. Con una sola forma no hay pregunta.
+     *
+     * ⚠️ Las claves de los envases son su id: PHP las guarda como
+     * enteros aunque se escriban como texto.
+     *
+     * @return array<int|string, string>
+     */
+    private function formasDe(?Item $item): array
+    {
+        if (! $item instanceof Item) {
             return [];
         }
 
-        $patron = '%'.addcslashes($texto, '%_\\').'%';
-
-        return Item::query()
-            ->where('tipo', '!=', TipoItem::Paquete->value)
-            ->where(fn (Builder $query): Builder => $query
-                ->where('codigo', 'ilike', $patron)
-                ->orWhere('nombre', 'ilike', $patron))
+        $envases = ItemPresentacion::query()
+            ->where('item_id', $item->id)
+            ->orderByDesc('es_predeterminada')
             ->orderBy('nombre')
-            ->limit(50)
-            ->get()
-            ->mapWithKeys(fn (Item $item): array => [$item->id => self::etiquetaDe($item)])
+            ->pluck('nombre', 'id')
             ->all();
-    }
 
-    private function etiquetaDelItem(mixed $id): ?string
-    {
-        $item = $this->itemDe($id);
+        if ($envases === []) {
+            return [];
+        }
 
-        return $item instanceof Item ? self::etiquetaDe($item) : null;
+        $formas = [
+            self::SUELTA => $item->unidad_dispensacion_id === null ? 'UNIDAD' : $item->unidadDispensacion->nombre,
+        ];
+
+        foreach ($envases as $id => $nombre) {
+            $formas[(string) $id] = (string) $nombre;
+        }
+
+        return $formas;
     }
 
     /**
-     * «MED-101 — ACETAMINOFEN 500 MG · Medicamento»: el tipo al final dice
-     * de un vistazo si es de farmacia o un servicio.
+     * El envase elegido, o nulo para la unidad suelta. Solo un envase de
+     * ESTE producto: el valor llega del cliente.
      */
-    private static function etiquetaDe(Item $item): string
+    private function presentacionDeLaForma(Item $item, mixed $forma): ?ItemPresentacion
     {
-        return $item->codigo.' — '.$item->nombre.' · '.$item->tipo->etiquetaCorta();
+        if (! is_numeric($forma)) {
+            return null;
+        }
+
+        $presentacion = ItemPresentacion::query()
+            ->where('item_id', $item->id)
+            ->find((int) $forma);
+
+        return $presentacion instanceof ItemPresentacion ? $presentacion : null;
     }
 
     /**
-     * Lo que se va a agregar, antes de agregarlo: el precio del tarifario
-     * de este pagador, el importe y —si sale del estante— cuánto hay.
+     * Arriba del buscador: cuántos renglones van y cuánto suman, para no
+     * tener que cerrar el modal a mirar la tabla.
+     */
+    private function loQueVa(): HtmlString
+    {
+        $presupuesto = $this->presupuesto();
+
+        $texto = $presupuesto->lineas === 0
+            ? 'Todavía no tiene renglones.'
+            : 'Van <strong>'.$presupuesto->lineas.'</strong> '.($presupuesto->lineas === 1 ? 'renglón' : 'renglones')
+                .' · <strong>'.e(self::lempiras($presupuesto->total)).'</strong>';
+
+        return new HtmlString('<span style="font-size:.8125rem;opacity:.75">'.$texto.'</span>');
+    }
+
+    /**
+     * Lo elegido cuando no hay tarjetas: «LAB-025 · GLUCOSA».
+     */
+    private function loElegido(Get $get): HtmlString
+    {
+        $item = $this->itemDe($get('item_id'));
+
+        if (! $item instanceof Item) {
+            return new HtmlString('');
+        }
+
+        return new HtmlString(
+            '<div style="display:flex;align-items:center;gap:.5rem;font-size:.9rem">'
+            .'<span style="font-family:ui-monospace,monospace;font-size:.78rem;opacity:.6">'.e($item->codigo).'</span>'
+            .'<strong>'.e($item->nombre).'</strong>'
+            .'<span style="font-size:.78rem;opacity:.6">'.e($item->tipo->etiquetaCorta()).'</span>'
+            .'</div>'
+        );
+    }
+
+    /**
+     * ¿Se topa en la existencia? Solo lo que sale del estante con
+     * existencia de verdad: con stock infinito no hay existencia que
+     * contar (13-oct-2026), y topar ahí no dejaba cotizar ningún
+     * medicamento.
+     */
+    private static function seTopaEnLaExistencia(Item $item): bool
+    {
+        return $item->mueveInventario() && ! $item->tieneStockInfinito();
+    }
+
+    /**
+     * Cuánto suma lo que se va a agregar, antes de agregarlo: el precio
+     * del pagador por la forma elegida, por la cantidad.
      *
      * ⚠️ Estilos en línea: el CSS del panel viene precompilado (§9.A7).
      */
@@ -438,42 +899,40 @@ class RenglonesRelationManager extends RelationManager
         $item = $this->itemDe($get('item_id'));
 
         if (! $item instanceof Item) {
-            return new HtmlString(
-                '<div style="padding:.6rem .85rem;border-radius:.6rem;font-size:.85rem;opacity:.7;'
-                .'background:rgb(127 127 127 / .08)">Elegí un ítem para ver su precio.</div>'
-            );
+            return new HtmlString('');
         }
 
         $presupuesto = $this->presupuesto();
-        $presentacionId = $get('presentacion_id');
-        $presentacion = is_numeric($presentacionId) ? ItemPresentacion::query()->find((int) $presentacionId) : null;
-        $presentacion = $presentacion instanceof ItemPresentacion ? $presentacion : null;
+        $presentacion = $this->presentacionDeLaForma($item, $get('forma'));
         $cantidad = Decimal::de($this->comoCantidad($get('cantidad')));
         $precios = app(ResolutorDePrecio::class);
         $partes = [];
 
-        if ($precios->hayPrecio($item, $presupuesto->convenio, now(), $presupuesto->sede, $presentacion)) {
+        if (count($this->formasDe($item)) > 1 && ! array_key_exists((string) $get('forma'), $this->formasDe($item))) {
+            $partes[] = '<span style="opacity:.7">Elegí cómo se cotiza para ver el precio</span>';
+        } elseif ($precios->hayPrecio($item, $presupuesto->convenio, now(), $presupuesto->sede, $presentacion)) {
             $unitario = $precios->para($item, $presupuesto->convenio, now(), $presupuesto->sede, $presentacion)
                 ->precio
                 ->cantidad();
 
-            $partes[] = 'Precio <strong>'.e(self::lempiras($unitario->redondeado(2))).'</strong> c/u';
-            $partes[] = 'Importe <strong>'.e(self::lempiras($unitario->por($cantidad)->redondeado(2))).'</strong>';
+            $partes[] = e(self::lempiras($unitario->redondeado(2))).' × '.e(self::cantidadLegible($cantidad->redondeado(4)))
+                .' = <strong>'.e(self::lempiras($unitario->por($cantidad)->redondeado(2))).'</strong>';
         } else {
-            $partes[] = '<span style="color:#d97706">Sin precio en el tarifario de este pagador: entra en L 0.00 y hay que ponérselo a mano.</span>';
+            $partes[] = '<span style="color:#d97706">Sin precio para '.e($presupuesto->convenio->nombre)
+                .': entra en L 0.00 y hay que ponérselo en la tabla.</span>';
         }
 
-        if ($item->mueveInventario()) {
+        if (self::seTopaEnLaExistencia($item)) {
             $hay = $this->cuantoHayDe($item);
 
             $partes[] = $hay->esCero()
                 ? '<span style="color:#dc2626">Sin existencia: no se puede presupuestar hasta que farmacia lo tenga</span>'
-                : 'En existencia <strong>'.e(rtrim(rtrim($hay->redondeado(2), '0'), '.')).'</strong>';
+                : 'Hay <strong>'.e(self::cantidadLegible($hay->redondeado(4))).'</strong>';
         }
 
         return new HtmlString(
-            '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:.35rem 1.1rem;padding:.6rem .85rem;'
-            .'border-radius:.6rem;font-size:.85rem;background:rgb(127 127 127 / .08)">'
+            '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:.35rem 1.1rem;min-height:2.5rem;padding:.55rem .85rem;'
+            .'border-radius:.6rem;font-size:.875rem;background:rgb(127 127 127 / .08)">'
             .implode('<span style="opacity:.3">|</span>', $partes)
             .'</div>'
         );
@@ -796,7 +1255,7 @@ class RenglonesRelationManager extends RelationManager
         return function (string $attribute, mixed $value, Closure $fail) use ($linea): void {
             $item = $linea->item;
 
-            if (! $item instanceof Item || ! $item->mueveInventario() || ! is_numeric($value)) {
+            if (! $item instanceof Item || ! self::seTopaEnLaExistencia($item) || ! is_numeric($value)) {
                 return;
             }
 
@@ -916,7 +1375,7 @@ class RenglonesRelationManager extends RelationManager
      */
     private function hayParaCotizar(Item $item, string $cantidad): bool
     {
-        if (! $item->mueveInventario()) {
+        if (! self::seTopaEnLaExistencia($item)) {
             return true;
         }
 

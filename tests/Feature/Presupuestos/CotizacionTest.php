@@ -3,17 +3,22 @@
 declare(strict_types=1);
 
 use App\Domain\Enums\EstadoPresupuesto;
+use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PresupuestoException;
 use App\Filament\Resources\Presupuestos\Pages\CreatePresupuesto;
 use App\Filament\Resources\Presupuestos\Pages\EditPresupuesto;
 use App\Filament\Resources\Presupuestos\PresupuestoResource;
+use App\Filament\Resources\Presupuestos\RelationManagers\RenglonesRelationManager;
 use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
 use App\Models\Convenio;
 use App\Models\Expediente;
+use App\Models\Item;
 use App\Models\PlantillaPresupuesto;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
 use App\Models\Sede;
+use App\Models\Tarifario;
+use App\Models\Unidad;
 use App\Models\User;
 use App\Services\AgregadorDePresupuestoALaCuenta;
 use App\Services\CotizadorDePresupuesto;
@@ -84,6 +89,32 @@ function renglonDeLaCotizacion(Presupuesto $cotizacion, string $texto, string $m
     app(CotizadorDePresupuesto::class)->recalcular($cotizacion);
 
     return $linea;
+}
+
+/**
+ * @param numeric-string $precio
+ * @param array<string, mixed> $atributos
+ */
+function itemCotizable(string $nombre, string $precio, array $atributos = []): Item
+{
+    $item = Item::factory()->create(['nombre' => $nombre, ...$atributos]);
+
+    Tarifario::factory()->delItem($item)->a($precio)->create();
+
+    return $item;
+}
+
+/**
+ * La cotización se vuelve a leer de la base, como la abre la página: el
+ * modelo que devuelve `create()` no trae los ceros que pone PostgreSQL
+ * (`total_descuento`, `total`, `lineas`) y el panel los lee (§9.C6).
+ */
+function elModalDeRenglones(Presupuesto $cotizacion): mixed
+{
+    return Livewire::test(RenglonesRelationManager::class, [
+        'ownerRecord' => $cotizacion->fresh(),
+        'pageClass'   => EditPresupuesto::class,
+    ])->mountTableAction('agregar_del_catalogo');
 }
 
 function quienCotiza(string $rol, Sede $sede): User
@@ -303,6 +334,52 @@ it('se crea desde la pantalla con solo el nombre, sin plantilla', function (): v
         ->and($cotizacion->titulo)->toBe(PresupuestoForm::TITULO_POR_DEFECTO)
         ->and($cotizacion->plantilla_id)->toBeNull();
 });
+
+/*
+|--------------------------------------------------------------------------
+| Agregar como en la cuenta
+|--------------------------------------------------------------------------
+*/
+
+it('se agrega con el buscador: tres letras, Agregar, y el modal se queda abierto para el siguiente', function (): void {
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizacionAUnNombre($sede);
+    itemCotizable('ELECTROCARDIOGRAMA EN REPOSO', '650.0000');
+    quienCotiza('laboratorio', $sede);
+
+    $modal = elModalDeRenglones($cotizacion)
+        ->setTableActionData(['escaneo' => 'electrocardiograma'])
+        ->callMountedTableAction();
+
+    $cotizacion->refresh();
+
+    expect($cotizacion->lineas)->toBe(1)
+        ->and($cotizacion->total)->toBe('650.00')
+        ->and($cotizacion->detalle()->first()?->texto)->toBe('ELECTROCARDIOGRAMA EN REPOSO')
+        ->and($modal->get('mountedActions'))->not->toBeEmpty();
+})->note('Mauricio, 3-dic-2026: «que sea más rápido y eficiente, así como el agregar a cuenta». Con un solo resultado se elige solo, y «Agregar» deja el modal abierto.');
+
+it('🔴 un medicamento con stock infinito se cotiza aunque no tenga existencia', function (): void {
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizacionAUnNombre($sede);
+    $medicamento = itemCotizable('AMOXICILINA 500MG CAPSULA', '15.0000', [
+        'tipo'                   => TipoItem::Medicamento,
+        'se_almacena'            => true,
+        'stock_infinito'         => true,
+        'unidad_dispensacion_id' => Unidad::factory(),
+    ]);
+    quienCotiza('caja', $sede);
+
+    elModalDeRenglones($cotizacion)
+        ->setTableActionData(['escaneo' => $medicamento->codigo])
+        ->setTableActionData(['cantidad' => 3])
+        ->callMountedTableAction();
+
+    $cotizacion->refresh();
+
+    expect($cotizacion->lineas)->toBe(1)
+        ->and($cotizacion->total)->toBe('45.00');
+})->note('El tope en la existencia (26-ago-2026) es para lo que lleva existencia de verdad. Con stock infinito no hay existencia que contar, y el tope no dejaba cotizar ningún medicamento en producción.');
 
 /*
 |--------------------------------------------------------------------------

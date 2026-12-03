@@ -679,12 +679,13 @@ class Item extends Model
         bool $soloVigentes = false,
         bool $soloDelRol = false,
         bool $soloLoQueSeCobra = false,
+        bool $sinPaquetes = false,
     ): EloquentCollection {
         $clave = NormalizadorDeTexto::clave($termino);
 
         $consulta = static::query()->buscar($termino);
 
-        self::acotarLaBusqueda($consulta, $soloVigentes, $soloDelRol, $soloLoQueSeCobra);
+        self::acotarLaBusqueda($consulta, $soloVigentes, $soloDelRol, $soloLoQueSeCobra, $sinPaquetes);
 
         if ($clave !== '') {
             $consulta->orderByRaw('similarity(nombre_busqueda, ?) desc', [$clave]);
@@ -708,10 +709,11 @@ class Item extends Model
         bool $soloVigentes = false,
         bool $soloDelRol = false,
         bool $soloLoQueSeCobra = false,
+        bool $sinPaquetes = false,
     ): int {
         $consulta = static::query()->buscar($termino);
 
-        self::acotarLaBusqueda($consulta, $soloVigentes, $soloDelRol, $soloLoQueSeCobra);
+        self::acotarLaBusqueda($consulta, $soloVigentes, $soloDelRol, $soloLoQueSeCobra, $sinPaquetes);
 
         return $consulta->count();
     }
@@ -729,6 +731,7 @@ class Item extends Model
         bool $soloVigentes,
         bool $soloDelRol,
         bool $soloLoQueSeCobra,
+        bool $sinPaquetes = false,
     ): void {
         /*
          * ─────────────────────────────────────────────────────────────
@@ -786,6 +789,15 @@ class Item extends Model
          */
         if ($soloLoQueSeCobra) {
             $consulta->where('politica_cargo', '!=', PoliticaCargo::GastoDelServicio->value);
+        }
+
+        /*
+         * El presupuesto no cotiza paquetes (3-dic-2026): el paquete ES el
+         * presupuesto, y su ítem de cobro lo pone el sistema al agregarlo
+         * a la cuenta.
+         */
+        if ($sinPaquetes) {
+            $consulta->where('tipo', '!=', TipoItem::Paquete->value);
         }
     }
 
