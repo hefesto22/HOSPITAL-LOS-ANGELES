@@ -174,6 +174,19 @@ abstract class CargaDeLaListaDeFarmacia extends Command
         return [];
     }
 
+    /**
+     * Renglones que no se cargan hasta que el hospital los corrija en la
+     * hoja: renglón => por qué. Se dicen aparte de los errores y no hacen
+     * fallar la carga: es una decisión, no un problema de la hoja que el
+     * comando no entendió.
+     *
+     * @return array<string, string>
+     */
+    protected function apartados(): array
+    {
+        return [];
+    }
+
     public function handle(
         AsignadorDeCodigoDeItem $codigos,
         RegistradorDeProducto $registrador,
@@ -210,6 +223,9 @@ abstract class CargaDeLaListaDeFarmacia extends Command
         /** @var list<string> $yaEstaban */
         $yaEstaban = [];
 
+        /** @var list<string> $apartados */
+        $apartados = [];
+
         /** @var list<string> $parecidos */
         $parecidos = [];
 
@@ -217,6 +233,14 @@ abstract class CargaDeLaListaDeFarmacia extends Command
         $vistos = [];
 
         foreach ($filas as $fila) {
+            $porQueNo = $this->apartados()[$fila['nombre']] ?? null;
+
+            if ($porQueNo !== null) {
+                $apartados[] = "{$fila['nombre']}: {$porQueNo}";
+
+                continue;
+            }
+
             $nombre = $this->nombres()[$fila['nombre']] ?? $fila['nombre'];
 
             if ($nombre !== $fila['nombre']) {
@@ -295,7 +319,7 @@ abstract class CargaDeLaListaDeFarmacia extends Command
             DB::commit();
         }
 
-        $this->informar($revisar, $infinito, $creados, $corregidos, $yaEstaban, $parecidos, $noSeCargan);
+        $this->informar($revisar, $infinito, $creados, $corregidos, $yaEstaban, $parecidos, $apartados, $noSeCargan);
 
         return $noSeCargan === [] ? self::SUCCESS : self::FAILURE;
     }
@@ -776,6 +800,7 @@ abstract class CargaDeLaListaDeFarmacia extends Command
      * @param list<string> $corregidos
      * @param list<string> $yaEstaban
      * @param list<string> $parecidos
+     * @param list<string> $apartados
      * @param list<string> $noSeCargan
      */
     private function informar(
@@ -785,6 +810,7 @@ abstract class CargaDeLaListaDeFarmacia extends Command
         array $corregidos,
         array $yaEstaban,
         array $parecidos,
+        array $apartados,
         array $noSeCargan,
     ): void {
         if ($creados !== []) {
@@ -802,6 +828,7 @@ abstract class CargaDeLaListaDeFarmacia extends Command
         $this->lista('line', count($corregidos).' nombre(s) corregidos de la hoja:', $corregidos);
         $this->lista('line', count($yaEstaban).' ya estaban vigentes en el catálogo con ese nombre y no se tocaron:', $yaEstaban);
         $this->lista('warn', count($parecidos).' se parecen a algo que ya está en el catálogo (se crean igual; revisá que no sea el mismo):', $parecidos);
+        $this->lista('warn', count($apartados).' se apartaron hasta que la hoja se corrija:', $apartados);
         $this->lista('error', count($noSeCargan).' no se cargaron:', $noSeCargan);
     }
 

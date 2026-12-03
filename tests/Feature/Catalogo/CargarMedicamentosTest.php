@@ -20,8 +20,8 @@ use Database\Seeders\UnidadesSeeder;
 | La pestaña «Productos» de la hoja del hospital (3-dic-2026)
 |--------------------------------------------------------------------------
 |
-| `catalogo:medicamentos` carga los 89 renglones por la misma puerta que los
-| insumos (`CargaDeLaListaDeFarmacia`). Con 0 % en «Márgenes y recargos» el
+| `catalogo:medicamentos` carga las pestañas «Productos» y «Productos 2» por
+| la misma puerta que los insumos (`CargaDeLaListaDeFarmacia`). Con 0 % en «Márgenes y recargos» el
 | precio de la hoja es el de todos, al centavo (Mauricio: «precio exacto»),
 | y el fentanilo de 0.05 MG/ML sale como dos productos: el frasco que se
 | cobra por mililitro y la ampolla que solo se vende completa.
@@ -90,14 +90,15 @@ function seDespachaElMedicamentoEn(string $nombre): ?string
     return $unidad instanceof Unidad ? $unidad->codigo : null;
 }
 
-it('🔴 carga la pestaña entera: 90 medicamentos exentos, con el precio exacto de la hoja', function (): void {
+it('🔴 carga las dos pestañas: 176 medicamentos exentos, con el precio exacto de la hoja', function (): void {
     test()->artisan('catalogo:medicamentos')
-        ->expectsOutputToContain('90 medicamento(s) creados')
+        ->expectsOutputToContain('176 medicamento(s) creados')
+        ->expectsOutputToContain('AMIKACINA: trae los mismos números que AERO OM 40MG')
         ->assertSuccessful();
 
     $medicamentos = Item::query()->where('tipo', TipoItem::Medicamento->value)->get();
 
-    expect($medicamentos)->toHaveCount(90)
+    expect($medicamentos)->toHaveCount(176)
         ->and($medicamentos->every(fn (Item $item): bool => $item->regimen_isv === RegimenIsv::Exento))->toBeTrue()
         ->and($medicamentos->every(fn (Item $item): bool => $item->tieneStockInfinito()))->toBeTrue()
         ->and($medicamentos->every(fn (Item $item): bool => str_starts_with($item->codigo, 'MED-')))->toBeTrue();
@@ -114,12 +115,23 @@ it('🔴 carga la pestaña entera: 90 medicamentos exentos, con el precio exacto
         ->and(seDespachaElMedicamentoEn('FENTANILO 0.05MG/ML AMPOLLA 10ML'))->toBe('AMP')
         ->and(listasDelMedicamento('FENTANILO 0.05MG/ML AMPOLLA 10ML'))->toEqual(['1' => '1980.00']);
 
+    // «Productos 2»: la jeringa de enoxaparina y su caja de 2, al centavo.
+    expect(listasDelMedicamento('ENOXAPARINA 40MG'))->toEqual(['1' => '806.61', '2' => '1613.22'])
+        ->and(listasDelMedicamento('BADYKET 3500 U.I'))->toEqual(['1' => '1606.28', '2' => '3212.55'])
+        ->and(listasDelMedicamento('YODO POVIDONE'))->toEqual(['1' => '1.50', '240' => '242.00']);
+
+    // La AMIKACINA con los números del AERO OM 40MG se aparta; la de 500 MG entra.
+    expect(Item::query()->where('nombre', 'AMIKACINA')->exists())->toBeFalse()
+        ->and(listasDelMedicamento('AMIKACINA 500MG'))->toEqual(['1' => '99.00']);
+
     // Nombres corregidos.
     expect(Item::query()->where('nombre', 'ATORVASTATINA 40MG')->exists())->toBeTrue()
+        ->and(Item::query()->where('nombre', 'PULMICORT 2ML')->exists())->toBeTrue()
+        ->and(Item::query()->where('nombre', 'CLORHIDRATO DE LABETALOL 5MG/ML')->exists())->toBeTrue()
         ->and(Item::query()->where('nombre', 'ATORVASTAINA 40MG')->exists())->toBeFalse()
         ->and(Item::query()->where('nombre', 'ONDANSETRON 8MG')->exists())->toBeTrue()
         ->and(Item::query()->where('nombre', 'ENGERIX-B 10 PEDIATRICA')->exists())->toBeTrue();
-})->note('Los 89 renglones son 90 productos: el fentanilo de 0.05 MG/ML se separa en frasco y ampolla.');
+})->note('89 + 87 renglones son 176 productos: el fentanilo de 0.05 MG/ML se separa en frasco y ampolla, y la AMIKACINA se aparta.');
 
 it('🔴 si el renglón del fentanilo ya no trae la ampolla, no entra a medias', function (): void {
     $ruta = listaChicaDeMedicamentos(

@@ -7,9 +7,13 @@ namespace App\Console\Commands;
 use App\Domain\Enums\TipoItem;
 
 /**
- * Los medicamentos de la lista del hospital (pestaña «Productos» de la
- * hoja «Farmacia HLA Medicamentos», copiada el 3-dic-2026 en
- * `database/data/lista-de-medicamentos-2026-12-03.txt`).
+ * Los medicamentos de la lista del hospital (pestañas «Productos» y
+ * «Productos 2» de la hoja «Farmacia HLA Medicamentos», copiadas el
+ * 3-dic-2026 en `database/data/lista-de-medicamentos-2026-12-03.txt`).
+ *
+ * Las dos pestañas van en el mismo archivo: lo que ya está cargado con
+ * ese nombre no se toca, así que correrlo después de llenar la segunda
+ * pestaña crea solo lo nuevo.
  *
  * Cómo se carga —por la misma puerta que el alta en pantalla, con
  * `--revisar`, sin duplicar lo que ya está— vive en
@@ -52,6 +56,24 @@ class CargarMedicamentos extends CargaDeLaListaDeFarmacia
         'ONDASETRON 4MG'                 => 'ONDANSETRON 4MG',
         'ENGERIX-B 1O PEDIATRICA'        => 'ENGERIX-B 10 PEDIATRICA', // una «O» donde va un cero
         'SENOSIAN PEDIATRICO'            => 'SENOSIAIN PEDIATRICO', // como el de adulto
+        // «Productos 2»
+        'HIOSCINA 20ML/ML'                => 'HIOSCINA 20MG/ML',
+        'CLOHIDRATO DE LABETALOL 5MG/ML'  => 'CLORHIDRATO DE LABETALOL 5MG/ML',
+        'AMIODARONA CLOHIDRATO 150MG/3ML' => 'AMIODARONA CLORHIDRATO 150MG/3ML',
+        'PIULMICORT 2ML'                  => 'PULMICORT 2ML',
+    ];
+
+    /**
+     * La AMIKACINA de «Productos 2» trae exactamente los números del AERO
+     * OM 40MG de la otra pestaña —L 13.93 el mililitro y una CAJA X 250 a
+     * L 3,482.42—: se copió el renglón de al lado. Cargarla así sería
+     * cobrarla a un precio que nadie le puso. Mauricio (3-dic-2026): «la
+     * AMIKACINA no la registramos». La AMIKACINA 500MG en ampolla sí entra.
+     *
+     * @var array<string, string>
+     */
+    private const APARTADOS = [
+        'AMIKACINA' => 'trae los mismos números que AERO OM 40MG (L 13.93 y CAJA X 250 a L 3,482.42); no se registra (Mauricio, 3-dic-2026).',
     ];
 
     /**
@@ -105,5 +127,10 @@ class CargarMedicamentos extends CargaDeLaListaDeFarmacia
     protected function separados(): array
     {
         return self::SEPARADOS;
+    }
+
+    protected function apartados(): array
+    {
+        return self::APARTADOS;
     }
 }

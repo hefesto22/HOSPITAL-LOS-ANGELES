@@ -430,7 +430,10 @@ La pestaña «Productos» de la hoja se carga igual que la de insumos: los dos c
 - **Ningún controlado todavía** (Mauricio: «normales por ahora»). Fentanilo, midazolam, clonazepam y tramadol lo son ante ARSA; marcados, no podrían ir en stock infinito y no se cobrarían hasta recibir su existencia. Se marcan cuando exista el libro de controlados.
 - **Nombres corregidos:** ATORVASTATINA, ASPIRINA 100MG, ACIDO TRANEXAMICO 100MG/ML AMP, ONDANSETRON (8 y 4 MG), ENGERIX-B 10 PEDIATRICA, SENOSIAIN PEDIATRICO.
 
-Los 89 renglones son 90 productos.
+- **«Productos 2» va en el mismo archivo** (3-dic-2026, después de cargar la primera): lo que ya está con ese nombre no se toca, así que el mismo comando crea solo lo nuevo. Se corrigen HIOSCINA 20MG/ML, CLORHIDRATO (labetalol y amiodarona) y PULMICORT.
+- **La AMIKACINA se aparta** (`apartados()`): trae exactamente los números del AERO OM 40MG —L 13.93 el ML y CAJA X 250 a L 3,482.42—, un renglón copiado. Mauricio: «la AMIKACINA no la registramos». La AMIKACINA 500MG en ampolla sí entra.
+
+Los 89 + 87 renglones son 176 productos.
 
 ## 5. Convenios y seguros
 
