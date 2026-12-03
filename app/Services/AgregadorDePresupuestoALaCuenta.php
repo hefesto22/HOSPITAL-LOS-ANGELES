@@ -11,14 +11,17 @@ use App\Domain\Enums\EstadoPresupuesto;
 use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\RubroDeDescuento;
+use App\Domain\Enums\TipoEncuentro;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PresupuestoException;
+use App\Domain\ValueObjects\DatosDePaciente;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\Monto;
 use App\Models\Cargo;
 use App\Models\Cuenta;
 use App\Models\Item;
+use App\Models\Persona;
 use App\Models\Presupuesto;
 use Illuminate\Support\Facades\DB;
 use Ramsey\Uuid\Uuid;
@@ -61,6 +64,8 @@ final class AgregadorDePresupuestoALaCuenta
         private readonly AnuladorDeCargo $anulador,
         private readonly PoliticaDeDescuentoComercial $politicaDelHospital,
         private readonly AplicadorDeDescuentoDeLaCuenta $descuentos,
+        private readonly RegistradorDePacientes $registrador,
+        private readonly AbridorDeEncuentro $abridor,
     ) {}
 
     /**
@@ -115,6 +120,52 @@ final class AgregadorDePresupuestoALaCuenta
             ]);
 
             return $this->sincronizar($presupuesto->refresh());
+        });
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * SIN CUENTA ABIERTA: SE LA ABRE AHÍ MISMO (Mauricio, 3-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * «Si no está registrado debería poder registrarse de forma rápida
+     * ahí». Dos casos, los dos en UNA transacción con el cargo: si algo
+     * falla, no queda ni el paciente a medias, ni una cuenta vacía, ni la
+     * cotización amarrada.
+     *
+     *   · `abrirCuentaYAgregar()`: el paciente ya está registrado y no
+     *     tiene cuenta abierta. Se le abre el expediente en la sede si no
+     *     lo tenía, y la cuenta con el pagador de la cotización —los
+     *     precios se cotizaron con ese—; se cambia después en «Cuentas
+     *     abiertas» sin perder lo cargado.
+     *   · `registrarYAgregar()`: no está registrado. Pasa por el mismo
+     *     `RegistradorDePacientes` que «Pacientes», con su detector de
+     *     duplicados: si se parece a alguien, no se crea
+     *     (`PosibleDuplicadoException`) y se elige el que ya existe.
+     */
+    public function abrirCuentaYAgregar(Presupuesto $presupuesto, Persona $persona, TipoEncuentro $tipo): ?Cargo
+    {
+        return DB::transaction(function () use ($presupuesto, $persona, $tipo): ?Cargo {
+            $expediente = $this->registrador->abrirExpedienteEn($persona, $presupuesto->sede);
+
+            $cuenta = $this->abridor->abrir(
+                persona: $persona,
+                expediente: $expediente,
+                tipo: $tipo,
+                convenio: $presupuesto->convenio,
+                sede: $presupuesto->sede,
+            );
+
+            return $this->agregarEn($presupuesto, $cuenta);
+        });
+    }
+
+    public function registrarYAgregar(Presupuesto $presupuesto, DatosDePaciente $datos, TipoEncuentro $tipo): ?Cargo
+    {
+        return DB::transaction(function () use ($presupuesto, $datos, $tipo): ?Cargo {
+            $expediente = $this->registrador->registrar($datos, $presupuesto->sede);
+
+            return $this->abrirCuentaYAgregar($presupuesto, $expediente->persona, $tipo);
         });
     }
 

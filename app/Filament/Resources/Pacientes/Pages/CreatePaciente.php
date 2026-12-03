@@ -17,6 +17,7 @@ use App\Filament\Resources\Pacientes\PacienteResource;
 use App\Models\Sede;
 use App\Services\RegistradorDePacientes;
 use App\Support\ContextoSede;
+use App\Support\NombreEscrito;
 use Carbon\CarbonInterface;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
@@ -108,19 +109,7 @@ class CreatePaciente extends CreateRecord
             return ['documento_valor' => preg_replace('/\D+/', '', $buscado) ?? ''];
         }
 
-        $palabras = explode(' ', mb_strtoupper($buscado));
-
-        return match (count($palabras)) {
-            1       => ['primer_nombre' => $palabras[0]],
-            2       => ['primer_nombre' => $palabras[0], 'primer_apellido' => $palabras[1]],
-            3       => ['primer_nombre' => $palabras[0], 'primer_apellido' => $palabras[1], 'segundo_apellido' => $palabras[2]],
-            default => [
-                'primer_nombre'    => $palabras[0],
-                'segundo_nombre'   => $palabras[1],
-                'primer_apellido'  => $palabras[2],
-                'segundo_apellido' => implode(' ', array_slice($palabras, 3)),
-            ],
-        };
+        return NombreEscrito::enPartes($buscado);
     }
 
     /**

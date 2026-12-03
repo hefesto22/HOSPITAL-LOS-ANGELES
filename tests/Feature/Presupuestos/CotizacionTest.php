@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use App\Domain\Enums\EstadoPresupuesto;
+use App\Domain\Enums\TipoIdentificador;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PresupuestoException;
+use App\Domain\ValueObjects\DatosDePaciente;
+use App\Domain\ValueObjects\DocumentoDeIdentidad;
 use App\Filament\Resources\Presupuestos\Pages\CreatePresupuesto;
 use App\Filament\Resources\Presupuestos\Pages\EditPresupuesto;
 use App\Filament\Resources\Presupuestos\Pages\ListPresupuestos;
@@ -12,9 +15,11 @@ use App\Filament\Resources\Presupuestos\PresupuestoResource;
 use App\Filament\Resources\Presupuestos\RelationManagers\RenglonesRelationManager;
 use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
 use App\Models\Convenio;
+use App\Models\Cuenta;
 use App\Models\Encuentro;
 use App\Models\Expediente;
 use App\Models\Item;
+use App\Models\Persona;
 use App\Models\PlantillaPresupuesto;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
@@ -24,6 +29,7 @@ use App\Models\Unidad;
 use App\Models\User;
 use App\Services\AgregadorDePresupuestoALaCuenta;
 use App\Services\CotizadorDePresupuesto;
+use App\Services\RegistradorDePacientes;
 use Database\Seeders\MatrizDePermisosSeeder;
 use Database\Seeders\RoleSeeder;
 use Filament\Facades\Filament;
@@ -435,6 +441,91 @@ it('🔴 la cotizacion de un paciente no se pasa a la cuenta de otro', function 
     expect($cotizacion->encuentro_id)->toBeNull()
         ->and($cotizacion->estado)->toBe(EstadoPresupuesto::Borrador);
 });
+
+it('si no esta registrado, se registra ahi mismo con el nombre de la cotizacion y se le abre la cuenta', function (): void {
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizacionAUnNombre($sede, 'juan perez');
+    renglonDeLaCotizacion($cotizacion, 'HEMOGRAMA', '380.00');
+    quienCotiza('caja', $sede);
+
+    /*
+     * Los nombres no se escriben: vienen repartidos del nombre de la
+     * cotización. Solo se completa lo que falta.
+     */
+    Livewire::test(EditPresupuesto::class, ['record' => $cotizacion->getRouteKey()])
+        ->callAction('agregar_a_la_cuenta', data: [
+            'como'             => 'nuevo',
+            'fecha_nacimiento' => '1990-05-10',
+            'sexo_biologico'   => 'masculino',
+            'tipo'             => 'ambulatorio',
+        ])
+        ->assertHasNoActionErrors();
+
+    $cotizacion->refresh();
+    $persona = Persona::query()->findOrFail($cotizacion->persona_id);
+    $cuenta = Cuenta::query()->where('encuentro_id', $cotizacion->encuentro_id)->firstOrFail();
+
+    expect($cotizacion->estado)->toBe(EstadoPresupuesto::Agregado)
+        ->and($persona->nombreCompleto())->toBe('JUAN PEREZ')
+        ->and($persona->fecha_nacimiento?->toDateString())->toBe('1990-05-10')
+        ->and($cuenta->sede_id)->toBe($sede->id)
+        ->and($cuenta->convenio_id)->toBe($cotizacion->convenio_id)
+        ->and(app(AgregadorDePresupuestoALaCuenta::class)->cargoVigente($cotizacion)?->cuenta_id)->toBe($cuenta->id);
+})->note('Mauricio, 3-dic-2026: «si no está registrado debería poder registrarse de forma rápida ahí».');
+
+it('si ya esta registrado y no tiene cuenta, se le abre ahi mismo', function (): void {
+    $sede = Sede::factory()->create();
+    $persona = Persona::factory()->create();
+    $cotizacion = cotizacionAUnNombre($sede);
+    renglonDeLaCotizacion($cotizacion, 'HEMOGRAMA', '380.00');
+    quienCotiza('caja', $sede);
+
+    Livewire::test(EditPresupuesto::class, ['record' => $cotizacion->getRouteKey()])
+        ->callAction('agregar_a_la_cuenta', data: [
+            'como'       => 'registrado',
+            'persona_id' => $persona->id,
+            'tipo'       => 'ambulatorio',
+        ])
+        ->assertHasNoActionErrors();
+
+    $cotizacion->refresh();
+
+    expect($cotizacion->estado)->toBe(EstadoPresupuesto::Agregado)
+        ->and($cotizacion->persona_id)->toBe($persona->id)
+        ->and($cotizacion->expediente_id)->not->toBeNull()
+        ->and($cotizacion->a_nombre_de)->toBeNull();
+});
+
+it('🔴 registrarlo no crea un duplicado: si el DNI ya existe, avisa y no toca nada', function (): void {
+    $sede = Sede::factory()->create();
+    app(RegistradorDePacientes::class)->registrar(new DatosDePaciente(
+        primerNombre: 'Juan',
+        primerApellido: 'Perez',
+        fechaNacimiento: now()->setDate(1990, 5, 10),
+        documentos: [new DocumentoDeIdentidad(TipoIdentificador::Dni, '0801199012345', esPrincipal: true)],
+    ), $sede);
+    $cotizacion = cotizacionAUnNombre($sede);
+    renglonDeLaCotizacion($cotizacion, 'HEMOGRAMA', '380.00');
+    quienCotiza('caja', $sede);
+    $antes = Persona::query()->count();
+
+    Livewire::test(EditPresupuesto::class, ['record' => $cotizacion->getRouteKey()])
+        ->callAction('agregar_a_la_cuenta', data: [
+            'como'             => 'nuevo',
+            'fecha_nacimiento' => '1990-05-10',
+            'sexo_biologico'   => 'masculino',
+            'dni'              => '0801-1990-12345',
+            'tipo'             => 'ambulatorio',
+        ])
+        ->assertActionMounted('agregar_a_la_cuenta');
+
+    $cotizacion->refresh();
+
+    expect(Persona::query()->count())->toBe($antes)
+        ->and($cotizacion->estado)->toBe(EstadoPresupuesto::Borrador)
+        ->and($cotizacion->persona_id)->toBeNull()
+        ->and(Cuenta::query()->count())->toBe(0);
+})->note('Pasa por el mismo detector de duplicados que «Pacientes» (§8.2-5): el modal se queda abierto para elegirlo en «Está registrado».');
 
 it('🔴 ni a una cuenta que ya se cerro', function (): void {
     $cuenta = unaCuentaCon(contadoDeLaCotizacion());
