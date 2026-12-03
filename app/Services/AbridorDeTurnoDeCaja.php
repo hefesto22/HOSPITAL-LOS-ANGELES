@@ -210,8 +210,13 @@ final class AbridorDeTurnoDeCaja
              * 🔴 Sobrante o faltante SIN explicación no se guarda. Es la
              * razón de ser del arqueo: si los billetes no cuadran,
              * alguien escribe por qué esa misma noche.
+             *
+             * Salvo los centavos (Mauricio, 3-dic-2026): en efectivo no se
+             * cobran, y una diferencia menor a
+             * `sihla.caja.diferencia_sin_explicacion` cierra sin nota. Se
+             * guarda igual, al centavo.
              */
-            if (! $diferencia->esCero() && ($notas === null || mb_strlen(trim($notas)) < 10)) {
+            if (self::pideExplicacion($diferencia) && ($notas === null || mb_strlen(trim($notas)) < 10)) {
                 throw CajaException::laDiferenciaExigeExplicacion($diferencia->redondeado(2));
             }
 
@@ -227,6 +232,25 @@ final class AbridorDeTurnoDeCaja
 
             return $bloqueado->refresh();
         });
+    }
+
+    /**
+     * ¿Esta diferencia del arqueo tiene que llevar explicación? Toda la
+     * que no es de centavos: desde `sihla.caja.diferencia_sin_explicacion`
+     * para arriba, sobre o falte. La usa también la ventana de cierre,
+     * para no pedir la nota que el cierre no va a exigir.
+     */
+    public static function pideExplicacion(Decimal $diferencia): bool
+    {
+        if ($diferencia->esCero()) {
+            return false;
+        }
+
+        $tope = config('sihla.caja.diferencia_sin_explicacion', '1.00');
+        $tope = is_numeric($tope) ? Decimal::de((string) $tope) : Decimal::de('1.00');
+        $monto = $diferencia->esNegativo() ? Decimal::cero()->restar($diferencia) : $diferencia;
+
+        return ! $monto->menorQue($tope);
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\FormaDePago;
+use App\Domain\Exceptions\CajaException;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\MedioDePago;
 use App\Filament\Pages\Caja;
@@ -264,3 +265,38 @@ it('🔴 el cierre impreso lo abre solo quien puede ver el turno', function (): 
         ->get(route('turnos.imprimir', ['turno' => $turno]))
         ->assertForbidden();
 })->note('Lleva los nombres de los pacientes de cada recibo.');
+
+/*
+|--------------------------------------------------------------------------
+| Los centavos (Mauricio, 3-dic-2026)
+|--------------------------------------------------------------------------
+|
+| «Cuando es una diferencia de centavos se puede cerrar, ya que en efectivo
+| no se cobran los centavos.» La gaveta de la prueba tiene que tener 600.
+*/
+
+it('una diferencia de centavos cierra sin explicacion y queda anotada en el arqueo', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno] = unaGavetaConTresRecibos();
+
+    $cerrado = app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('599.50'),
+        cerradoPor: $cajera->id,
+    );
+
+    expect($cerrado->estaAbierto())->toBeFalse()
+        ->and($cerrado->diferencia)->toBe('-0.50')
+        ->and($cerrado->notas_cierre)->toBeNull();
+});
+
+it('🔴 desde un lempira la diferencia sigue pidiendo explicacion', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno] = unaGavetaConTresRecibos();
+
+    expect(fn () => app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('601.00'),
+        cerradoPor: $cajera->id,
+    ))->toThrow(CajaException::class, 'Escribí qué pasó');
+
+    expect($turno->refresh()->estaAbierto())->toBeTrue();
+})->note('El tope vive en config/sihla.php (caja.diferencia_sin_explicacion): en 0 vuelve a pedir explicación por cualquier diferencia.');

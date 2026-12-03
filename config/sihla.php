@@ -839,6 +839,22 @@ return [
         'horas_para_avisar_turno_largo' => 14,
 
         /*
+         * ─────────────────────────────────────────────────────────────
+         * LOS CENTAVOS NO PIDEN EXPLICACIÓN (Mauricio, 3-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * «Cuando es una diferencia de centavos se puede cerrar, ya que
+         * en efectivo no se cobran los centavos.» Una diferencia MENOR a
+         * este monto cierra sin escribir qué pasó; igual queda guardada
+         * en el arqueo, al centavo, y sale en el papel del cierre. Desde
+         * este monto, sobrante o faltante sigue pidiendo la explicación.
+         *
+         * En lempiras, como texto (bcmath). '0' vuelve a pedir explicación
+         * por cualquier diferencia.
+         */
+        'diferencia_sin_explicacion' => '1.00',
+
+        /*
          * Quién factura SIN tener un turno de caja abierto.
          *
          * Mauricio, 12-oct-2026: facturar es de las cajeras que estén en

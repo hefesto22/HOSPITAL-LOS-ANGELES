@@ -243,7 +243,7 @@ trait OperaElTurnoDeCaja
                     ->label('¿Pasó algo con el efectivo?')
                     ->rows(2)
                     ->maxLength(300)
-                    ->helperText('Obligatorio si sobra o falta: diez caracteres mínimo.'),
+                    ->helperText(fn (): string => 'Obligatorio si sobra o falta L '.self::topeSinExplicacion().' o más: diez caracteres mínimo. Los centavos no piden explicación.'),
             ])
             ->action(function (array $data): void {
                 $turno = $this->turno();
@@ -320,6 +320,18 @@ trait OperaElTurnoDeCaja
             ]))
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('Listo');
+    }
+
+    /**
+     * Desde cuánto una diferencia del arqueo pide explicación
+     * (`sihla.caja.diferencia_sin_explicacion`), para decirlo en la
+     * ventana. La regla de verdad la aplica `AbridorDeTurnoDeCaja`.
+     */
+    private static function topeSinExplicacion(): string
+    {
+        $tope = config('sihla.caja.diferencia_sin_explicacion', '1.00');
+
+        return is_numeric($tope) ? Decimal::de((string) $tope)->redondeado(2) : '1.00';
     }
 
     /**
@@ -421,6 +433,7 @@ trait OperaElTurnoDeCaja
      *     cobrado: string,
      *     facturas: int,
      *     facturado: string,
+     *     sinExplicacion: string,
      *     recibos: int,
      * }|array{}
      */
@@ -481,21 +494,22 @@ trait OperaElTurnoDeCaja
         $quien = $this->usuarioDeCaja();
 
         return [
-            'nombre'      => $turno->etiquetaCorta(),
-            'numero'      => $turno->numero,
-            'abrio'       => $turno->usuario->name ?? 'otra persona',
-            'desde'       => self::cuando($turno->abierto_en),
-            'hace'        => haceCuanto($turno->abierto_en),
-            'loAbrioOtro' => $quien instanceof User && $turno->usuario_id !== $quien->id,
-            'quienCierra' => $quien->name ?? 'vos',
-            'fondo'       => Decimal::de($turno->fondo_inicial)->redondeado(2),
-            'efectivo'    => $efectivo->redondeado(2),
-            'esperado'    => $turno->efectivoEsperado()->redondeado(2),
-            'resumen'     => $resumen,
-            'cobrado'     => $cobrado->redondeado(2),
-            'facturas'    => $facturado['facturas'],
-            'facturado'   => $facturado['total']->redondeado(2),
-            'recibos'     => $turno->abonos()->where('estado', EstadoAbono::Aplicado->value)->count(),
+            'nombre'         => $turno->etiquetaCorta(),
+            'numero'         => $turno->numero,
+            'abrio'          => $turno->usuario->name ?? 'otra persona',
+            'desde'          => self::cuando($turno->abierto_en),
+            'hace'           => haceCuanto($turno->abierto_en),
+            'loAbrioOtro'    => $quien instanceof User && $turno->usuario_id !== $quien->id,
+            'quienCierra'    => $quien->name ?? 'vos',
+            'fondo'          => Decimal::de($turno->fondo_inicial)->redondeado(2),
+            'efectivo'       => $efectivo->redondeado(2),
+            'esperado'       => $turno->efectivoEsperado()->redondeado(2),
+            'resumen'        => $resumen,
+            'cobrado'        => $cobrado->redondeado(2),
+            'facturas'       => $facturado['facturas'],
+            'facturado'      => $facturado['total']->redondeado(2),
+            'sinExplicacion' => self::topeSinExplicacion(),
+            'recibos'        => $turno->abonos()->where('estado', EstadoAbono::Aplicado->value)->count(),
         ];
     }
 

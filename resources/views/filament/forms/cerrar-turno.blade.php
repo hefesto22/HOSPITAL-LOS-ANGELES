@@ -43,6 +43,7 @@
                 fondo: @js($fondo),
                 efectivo: @js($efectivo),
                 esperado: @js($esperado),
+                sinExplicacion: @js($sinExplicacion),
                 texto() {
                     return this.estado === null || this.estado === undefined ? '' : String(this.estado).trim()
                 },
@@ -76,6 +77,11 @@
                     const contado = this.contado()
 
                     return contado === null ? null : contado - this.centavos(this.esperado)
+                },
+                sonCentavos() {
+                    const diferencia = this.diferencia()
+
+                    return diferencia !== null && diferencia !== 0 && Math.abs(diferencia) < this.centavos(this.sinExplicacion)
                 },
                 lempiras(centavos) {
                     const valor = Math.abs(centavos) / 100
@@ -186,8 +192,11 @@
                                 <span class="tc-numero" x-show="diferencia() !== 0" x-text="lempiras(diferencia())"></span>
                             </div>
 
-                            <span class="tc-chico tc-tenue" x-show="diferencia() !== 0">
+                            <span class="tc-chico tc-tenue" x-show="diferencia() !== 0 && ! sonCentavos()">
                                 Escribí abajo qué pasó con el efectivo: sin eso no se cierra.
+                            </span>
+                            <span class="tc-chico tc-tenue" x-show="sonCentavos()" x-cloak>
+                                Son centavos: se puede cerrar sin explicación. Queda anotado en el arqueo.
                             </span>
                         </div>
                     </template>
