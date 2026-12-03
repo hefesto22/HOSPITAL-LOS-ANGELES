@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Domain\Enums\EstadoCuenta;
 use App\Domain\Enums\EstadoEncuentro;
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Domain\Enums\TipoConvenio;
 use App\Domain\Enums\TipoCorrelativo;
 use App\Domain\Enums\TipoEncuentro;
@@ -82,6 +83,7 @@ final class AbridorDeEncuentro
         ?string $numeroAutorizacion = null,
         ?int $responsablePersonaId = null,
         ?CarbonInterface $abiertoEn = null,
+        NumeroDelSeguro $tipoDeNumero = NumeroDelSeguro::Poliza,
     ): Cuenta {
         $sede = $sede ?? $this->sedeDelContexto();
 
@@ -109,6 +111,7 @@ final class AbridorDeEncuentro
             $numeroAutorizacion,
             $responsablePersonaId,
             $momento,
+            $tipoDeNumero,
         ): Cuenta {
             $encuentro = Encuentro::query()->create([
                 'sede_id'               => $sede->id,
@@ -130,6 +133,7 @@ final class AbridorDeEncuentro
                 'numero'                 => $this->correlativos->siguiente($sede, TipoCorrelativo::Cuenta),
                 'convenio_id'            => $convenio->id,
                 'numero_poliza'          => $numeroPoliza,
+                'numero_poliza_tipo'     => $numeroPoliza === null ? NumeroDelSeguro::Poliza : $tipoDeNumero,
                 'numero_autorizacion'    => $numeroAutorizacion,
                 'responsable_persona_id' => $responsablePersonaId,
                 'estado'                 => EstadoCuenta::Abierta,

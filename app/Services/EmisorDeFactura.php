@@ -8,6 +8,7 @@ use App\Domain\Enums\EstadoAbono;
 use App\Domain\Enums\EstadoCargo;
 use App\Domain\Enums\EstadoCuenta;
 use App\Domain\Enums\EstadoFactura;
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\TipoConvenio;
@@ -80,8 +81,9 @@ final class EmisorDeFactura
         ?string $nota = null,
         ?bool $desglosar = null,
         ?string $poliza = null,
+        ?NumeroDelSeguro $tipoDePoliza = null,
     ): Factura {
-        return DB::transaction(function () use ($cuenta, $cliente, $quien, $nota, $desglosar, $poliza): Factura {
+        return DB::transaction(function () use ($cuenta, $cliente, $quien, $nota, $desglosar, $poliza, $tipoDePoliza): Factura {
             /** @var Cuenta $bloqueada */
             $bloqueada = Cuenta::query()->whereKey($cuenta->id)->lockForUpdate()->firstOrFail();
 
@@ -202,6 +204,7 @@ final class EmisorDeFactura
                 'paciente_documento'      => $paciente['documento'],
                 'paciente_documento_tipo' => $paciente['tipo'],
                 'paciente_poliza'         => $this->polizaDe($bloqueada, $poliza),
+                'paciente_poliza_tipo'    => $this->tipoDePolizaDe($bloqueada, $poliza, $tipoDePoliza),
 
                 'emitida_en' => $ahora,
 
@@ -1127,6 +1130,25 @@ final class EmisorDeFactura
         $poliza = TextoCanonico::mayusculas($escrita ?? $cuenta->numero_poliza);
 
         return $poliza === null ? null : mb_substr($poliza, 0, 40);
+    }
+
+    /**
+     * Si el número es una póliza o un «No. de serie» (Mauricio,
+     * 3-dic-2026: el carné del Hospital Militar trae serie, no póliza).
+     * El que se eligió al facturar; si no se eligió, el de la cuenta,
+     * siempre que el número sea el de la cuenta. Un número distinto
+     * escrito sin decir qué es se toma como póliza, que es lo de siempre.
+     */
+    private function tipoDePolizaDe(Cuenta $cuenta, ?string $escrita, ?NumeroDelSeguro $elegido): NumeroDelSeguro
+    {
+        if ($elegido instanceof NumeroDelSeguro) {
+            return $elegido;
+        }
+
+        $esLaDeLaCuenta = $escrita === null
+            || TextoCanonico::mayusculas($escrita) === TextoCanonico::mayusculas($cuenta->numero_poliza);
+
+        return $esLaDeLaCuenta ? $cuenta->tipoDeNumeroDelSeguro() : NumeroDelSeguro::Poliza;
     }
 
     /**

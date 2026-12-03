@@ -212,7 +212,7 @@ final class FichaDeLaCuenta
             ['rotulo' => 'Alta', 'valor' => self::fecha($cuenta->congelada_en), 'mono' => false],
             ['rotulo' => 'Facturada', 'valor' => self::fecha($cuenta->cerrada_en), 'mono' => false],
             ['rotulo' => 'Anulada', 'valor' => self::fecha($cuenta->anulada_en), 'mono' => false],
-            ['rotulo' => 'Póliza', 'valor' => (string) $cuenta->numero_poliza, 'mono' => true],
+            ['rotulo' => $cuenta->tipoDeNumeroDelSeguro()->etiqueta(), 'valor' => (string) $cuenta->numero_poliza, 'mono' => true],
             ['rotulo' => 'Autorización', 'valor' => (string) $cuenta->numero_autorizacion, 'mono' => true],
             [
                 'rotulo' => 'Responsable económico',

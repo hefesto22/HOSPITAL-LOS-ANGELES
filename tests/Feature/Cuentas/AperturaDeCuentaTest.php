@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Domain\Enums\EstadoCuenta;
 use App\Domain\Enums\EstadoEncuentro;
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Domain\Enums\TipoEncuentro;
 use App\Domain\Exceptions\CuentaException;
 use App\Domain\Exceptions\EncuentroException;
@@ -98,6 +99,43 @@ it('se abre una cuenta de laboratorio para quien solo viene por examenes', funct
         ->and($cuenta->encuentro->tipo->etiqueta())->toBe('Laboratorio')
         ->and($cuenta->encuentro->tipo->ocupaCama())->toBeFalse();
 })->note('Mauricio, 3-dic-2026: «hay personas que solo van por exámenes de laboratorio». La base lo acepta (CHECK encuentros_tipo_conocido).');
+
+it('la cuenta guarda si el numero del seguro es poliza o numero de serie', function (): void {
+    [$persona, $expediente, $sede] = unPacienteConExpediente();
+    $militar = Convenio::factory()->create();
+
+    $cuenta = elAbridorDeEncuentros()->abrir(
+        persona: $persona,
+        expediente: $expediente,
+        tipo: TipoEncuentro::Ambulatorio,
+        convenio: $militar,
+        sede: $sede,
+        numeroPoliza: 'FAHO-5551-A',
+        tipoDeNumero: NumeroDelSeguro::Serie,
+    );
+
+    expect($cuenta->refresh()->numero_poliza)->toBe('FAHO-5551-A')
+        ->and($cuenta->tipoDeNumeroDelSeguro())->toBe(NumeroDelSeguro::Serie)
+        ->and($cuenta->tipoDeNumeroDelSeguro()->etiqueta())->toBe('No. de serie');
+})->note('Mauricio, 3-dic-2026: el carné del Hospital Militar no trae póliza, trae «No. Serie».');
+
+it('sin numero del seguro la cuenta queda como poliza y la base no acepta otro tipo', function (): void {
+    [$persona, $expediente, $sede] = unPacienteConExpediente();
+    $contado = Convenio::factory()->contado()->create();
+
+    $cuenta = elAbridorDeEncuentros()->abrir(
+        persona: $persona,
+        expediente: $expediente,
+        tipo: TipoEncuentro::Ambulatorio,
+        convenio: $contado,
+        sede: $sede,
+        tipoDeNumero: NumeroDelSeguro::Serie,
+    );
+
+    expect($cuenta->refresh()->tipoDeNumeroDelSeguro())->toBe(NumeroDelSeguro::Poliza)
+        ->and(fn () => DB::table('cuentas')->where('id', $cuenta->id)->update(['numero_poliza_tipo' => 'carne']))
+        ->toThrow(QueryException::class);
+});
 
 it('el numero de encuentro y el de cuenta son correlativos distintos', function (): void {
     /*

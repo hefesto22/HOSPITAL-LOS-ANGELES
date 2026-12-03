@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Domain\Enums\TipoIdentificador;
 use App\Domain\Exceptions\FacturaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
@@ -164,6 +165,53 @@ it('la poliza sale con el paciente: la escrita al facturar o la de la cuenta', f
         ->and($factura->cliente_codigo)->toBe(elExpedienteDeLaCuenta($cuenta));
 });
 
+it('con el carne del militar la factura dice no. de serie y no poliza', function (): void {
+    $cuenta = unaCuentaCon(unSeguroQueCubre('1.0000'));
+    RangoCai::factory()->create(['sede_id' => $cuenta->sede_id]);
+    conUnServicioDe($cuenta, '1000.0000');
+
+    $factura = app(EmisorDeFactura::class)->emitir(
+        cuenta: $cuenta->refresh(),
+        cliente: new ClienteDeFactura('HOSPITAL MILITAR'),
+        poliza: 'faho-5551-a',
+        tipoDePoliza: NumeroDelSeguro::Serie,
+    );
+
+    expect($factura->paciente_poliza)->toBe('FAHO-5551-A')
+        ->and($factura->refresh()->paciente_poliza_tipo)->toBe(NumeroDelSeguro::Serie)
+        ->and($factura->rotuloDelNumeroDelSeguro())->toBe('No. de serie');
+})->note('Mauricio, 3-dic-2026: «donde dice número de póliza, que esté también número de serie». El carné del Hospital Militar trae «No. Serie FAHO-5551-A».');
+
+it('sin decir que numero es, sale como lo dice la cuenta si es el de la cuenta', function (): void {
+    $cuenta = unaCuentaCon(unSeguroQueCubre('1.0000'));
+    $cuenta->forceFill(['numero_poliza' => 'FAHO-5551-A', 'numero_poliza_tipo' => NumeroDelSeguro::Serie])->save();
+    RangoCai::factory()->create(['sede_id' => $cuenta->sede_id]);
+    conUnServicioDe($cuenta, '1000.0000');
+
+    $factura = app(EmisorDeFactura::class)->emitir(
+        cuenta: $cuenta->refresh(),
+        cliente: new ClienteDeFactura('HOSPITAL MILITAR'),
+    );
+
+    expect($factura->paciente_poliza)->toBe('FAHO-5551-A')
+        ->and($factura->refresh()->rotuloDelNumeroDelSeguro())->toBe('No. de serie');
+});
+
+it('un numero distinto al de la cuenta, escrito sin decir que es, sale como poliza', function (): void {
+    $cuenta = unaCuentaCon(unSeguroQueCubre('1.0000'));
+    $cuenta->forceFill(['numero_poliza' => 'FAHO-5551-A', 'numero_poliza_tipo' => NumeroDelSeguro::Serie])->save();
+    RangoCai::factory()->create(['sede_id' => $cuenta->sede_id]);
+    conUnServicioDe($cuenta, '1000.0000');
+
+    $factura = app(EmisorDeFactura::class)->emitir(
+        cuenta: $cuenta->refresh(),
+        cliente: new ClienteDeFactura('ASEGURADORA DE PRUEBA'),
+        poliza: 'POL-123',
+    );
+
+    expect($factura->refresh()->rotuloDelNumeroDelSeguro())->toBe('Póliza');
+});
+
 it('arriba del umbral del sar se propone al paciente y no consumidor final', function (): void {
     $cuenta = unaCuentaCon(Convenio::factory()->contado()->create());
     conUnServicioDe($cuenta, '12000.0000');
@@ -224,9 +272,10 @@ it('🔴 el paciente de una factura emitida no se edita', function (string $colu
         ->update([$columna => $valor]))
         ->toThrow(QueryException::class, 'ya está emitida');
 })->with([
-    'el nombre'    => ['paciente_nombre', 'OTRA PERSONA'],
-    'la identidad' => ['paciente_documento', '0801199099999'],
-    'la póliza'    => ['paciente_poliza', 'OTRA-POLIZA'],
+    'el nombre'     => ['paciente_nombre', 'OTRA PERSONA'],
+    'la identidad'  => ['paciente_documento', '0801199099999'],
+    'la póliza'     => ['paciente_poliza', 'OTRA-POLIZA'],
+    'qué número es' => ['paciente_poliza_tipo', 'serie'],
 ])->note('Se corrige en el expediente; la factura del año pasado sigue diciendo lo que decía.');
 
 /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Domain\Enums\EstadoFactura;
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Models\Cuenta;
 use App\Models\Factura;
@@ -53,7 +54,8 @@ class FacturaFactory extends Factory
             },
             'fecha_limite_emision' => now()->addYear()->toDateString(),
 
-            'cliente_nombre' => 'CONSUMIDOR FINAL',
+            'cliente_nombre'       => 'CONSUMIDOR FINAL',
+            'paciente_poliza_tipo' => NumeroDelSeguro::Poliza->value,
 
             'emitida_en'      => now(),
             'fecha_operacion' => now()->toDateString(),

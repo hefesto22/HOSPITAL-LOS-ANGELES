@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Domain\Enums\EstadoCuenta;
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Models\Convenio;
 use App\Models\Cuenta;
 use App\Models\Encuentro;
@@ -33,8 +34,14 @@ class CuentaFactory extends Factory
             'numero'       => 'CTA-'.$this->faker->unique()->numerify('######'),
             'convenio_id'  => Convenio::factory()->contado(),
             'estado'       => EstadoCuenta::Abierta,
-            'abierta_en'   => now(),
-            'created_by'   => User::factory(),
+
+            /*
+             * Explícito: el default de PostgreSQL no llega al modelo en
+             * memoria después de `create()` (§9.C6).
+             */
+            'numero_poliza_tipo' => NumeroDelSeguro::Poliza,
+            'abierta_en'         => now(),
+            'created_by'         => User::factory(),
         ];
     }
 

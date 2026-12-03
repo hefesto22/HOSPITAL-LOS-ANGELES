@@ -464,7 +464,7 @@
                         <span>{{ $factura->rotuloDelDocumentoDelPaciente() }} <b>{{ $factura->documentoDelPacienteImpreso() }}</b></span>
                     @endif
                     @if (filled($factura->paciente_poliza))
-                        <span>Póliza <b>{{ $factura->paciente_poliza }}</b></span>
+                        <span>{{ $factura->rotuloDelNumeroDelSeguro() }} <b>{{ $factura->paciente_poliza }}</b></span>
                     @endif
                     <span>Código de cliente <b>{{ filled($factura->cliente_codigo) ? $factura->cliente_codigo : '—' }}</b></span>
                 </div>

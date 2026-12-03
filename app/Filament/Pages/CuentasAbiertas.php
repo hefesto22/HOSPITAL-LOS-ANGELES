@@ -12,6 +12,7 @@ use App\Domain\Enums\FormaDePago;
 use App\Domain\Enums\FormaDeSaldo;
 use App\Domain\Enums\MomentoDiagnostico;
 use App\Domain\Enums\MotivoDeAnulacionDeCuenta;
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Domain\Enums\OrigenDelPrecio;
 use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\QuienPresta;
@@ -111,6 +112,7 @@ use Filament\Forms\Components\ViewField;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Actions;
+use Filament\Schemas\Components\FusedGroup;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
@@ -1136,9 +1138,30 @@ class CuentasAbiertas extends Page
                          * después se pasó a contado, esa póliza no es de
                          * esta cuenta y no se guarda.
                          */
-                        CampoMayusculas::make('numero_poliza')
-                            ->label('Número de póliza')
-                            ->maxLength(60)
+                        /*
+                         * Póliza o «No. de serie» (Mauricio, 3-dic-2026):
+                         * el carné del Hospital Militar no trae póliza,
+                         * trae la serie del beneficiario (FAHO-5551-A).
+                         * Mismo lugar y una sola caja —qué es a la
+                         * izquierda, el número a la derecha—; cambia
+                         * cómo lo dice la factura.
+                         */
+                        FusedGroup::make([
+                            Select::make('numero_poliza_tipo')
+                                ->hiddenLabel()
+                                ->options(NumeroDelSeguro::opciones())
+                                ->default(NumeroDelSeguro::Poliza->value)
+                                ->selectablePlaceholder(false)
+                                ->columnSpan(['default' => 2]),
+
+                            CampoMayusculas::make('numero_poliza')
+                                ->hiddenLabel()
+                                ->placeholder('EJ.: FAHO-5551-A')
+                                ->maxLength(60)
+                                ->columnSpan(['default' => 3]),
+                        ])
+                            ->label('Póliza o No. de serie')
+                            ->columns(['default' => 5])
                             ->visibleJs(fn (): string => $this->siElPagadorPide(
                                 fn (int $convenioId): bool => $this->pideLaPoliza($convenioId),
                             )),
@@ -1179,6 +1202,8 @@ class CuentasAbiertas extends Page
                         numeroPoliza: $this->pideLaPoliza($convenio->id)
                             && is_string($data['numero_poliza'] ?? null) && $data['numero_poliza'] !== ''
                             ? $data['numero_poliza'] : null,
+                        tipoDeNumero: NumeroDelSeguro::tryFrom(is_string($data['numero_poliza_tipo'] ?? null) ? $data['numero_poliza_tipo'] : '')
+                            ?? NumeroDelSeguro::Poliza,
                         numeroAutorizacion: $this->pideLaAutorizacion($convenio->id)
                             && is_string($data['numero_autorizacion'] ?? null) && $data['numero_autorizacion'] !== ''
                             ? $data['numero_autorizacion'] : null,
@@ -5530,17 +5555,33 @@ class CuentasAbiertas extends Page
                                      * quien es. El «Código de Cliente» del papel es
                                      * el expediente y lo pone el sistema.
                                      */
-                                    CampoMayusculas::make('poliza')
-                                        ->label('Póliza')
-                                        ->maxLength(40)
-                                        ->default(fn (): ?string => $this->cuentaFacturando()?->numero_poliza)
-                                        ->hint(fn (): ?string => $this->cuentaFacturando()?->numero_poliza === null
-                                            ? 'Sin póliza en la cuenta'
-                                            : null)
-                                        ->hintIcon(
-                                            'heroicon-o-information-circle',
-                                            'Sale junto al paciente: por ahí busca la aseguradora al asegurado cuando reembolsa.',
-                                        )
+                                    /*
+                                     * Póliza o «No. de serie» (Mauricio,
+                                     * 3-dic-2026): el carné del Hospital
+                                     * Militar trae serie, no póliza. Una
+                                     * sola caja, del alto de la nota de al
+                                     * lado: el modal no gana scroll. La
+                                     * factura lo rotula con lo que se elija.
+                                     */
+                                    FusedGroup::make([
+                                        Select::make('poliza_tipo')
+                                            ->hiddenLabel()
+                                            ->options(NumeroDelSeguro::opciones())
+                                            ->default(fn (): string => ($this->cuentaFacturando()?->tipoDeNumeroDelSeguro() ?? NumeroDelSeguro::Poliza)->value)
+                                            ->selectablePlaceholder(false)
+                                            ->columnSpan(['default' => 2]),
+
+                                        CampoMayusculas::make('poliza')
+                                            ->hiddenLabel()
+                                            ->placeholder(fn (): string => $this->cuentaFacturando()?->numero_poliza === null
+                                                ? 'LA CUENTA NO LO TRAE'
+                                                : 'EJ.: FAHO-5551-A')
+                                            ->maxLength(40)
+                                            ->default(fn (): ?string => $this->cuentaFacturando()?->numero_poliza)
+                                            ->columnSpan(['default' => 3]),
+                                    ])
+                                        ->label('Póliza o No. de serie')
+                                        ->columns(['default' => 5])
                                         ->visible(fn (): bool => $this->cuentaFacturando()?->convenio?->tipo !== TipoConvenio::Contado),
 
                                     CampoMayusculas::make('nota')
@@ -6028,6 +6069,7 @@ class CuentasAbiertas extends Page
                             ? (bool) $data['desglosar_paquetes']
                             : null,
                         poliza: is_string($data['poliza'] ?? null) ? $data['poliza'] : null,
+                        tipoDePoliza: NumeroDelSeguro::tryFrom(is_string($data['poliza_tipo'] ?? null) ? $data['poliza_tipo'] : ''),
                     );
                 } catch (SihlaException $e) {
                     Notification::make()

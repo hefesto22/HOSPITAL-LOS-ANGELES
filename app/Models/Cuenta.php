@@ -8,6 +8,7 @@ use App\Domain\Enums\EstadoAbono;
 use App\Domain\Enums\EstadoCargo;
 use App\Domain\Enums\EstadoCuenta;
 use App\Domain\Enums\MotivoDeAnulacionDeCuenta;
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\TipoDeMovimiento;
 use App\Domain\ValueObjects\Decimal;
@@ -39,6 +40,7 @@ use Illuminate\Support\Collection;
  * @property string $numero
  * @property int $convenio_id
  * @property string|null $numero_poliza
+ * @property NumeroDelSeguro $numero_poliza_tipo
  * @property string|null $numero_autorizacion
  * @property numeric-string|null $cobertura_autorizada
  * @property numeric-string|null $monto_autorizado
@@ -96,6 +98,7 @@ class Cuenta extends Model
         'numero',
         'convenio_id',
         'numero_poliza',
+        'numero_poliza_tipo',
         'numero_autorizacion',
         'cobertura_autorizada',
         'monto_autorizado',
@@ -114,16 +117,17 @@ class Cuenta extends Model
     protected function casts(): array
     {
         return [
-            'estado'          => EstadoCuenta::class,
-            'abierta_en'      => 'datetime',
-            'autorizacion_en' => 'datetime',
-            'congelada_en'    => 'datetime',
-            'cerrada_en'      => 'datetime',
-            'anulada_en'      => 'datetime',
-            'anulada_por'     => 'integer',
-            'tipo_anulacion'  => MotivoDeAnulacionDeCuenta::class,
-            'cerrada_por'     => 'integer',
-            'lineas'          => 'integer',
+            'estado'             => EstadoCuenta::class,
+            'numero_poliza_tipo' => NumeroDelSeguro::class,
+            'abierta_en'         => 'datetime',
+            'autorizacion_en'    => 'datetime',
+            'congelada_en'       => 'datetime',
+            'cerrada_en'         => 'datetime',
+            'anulada_en'         => 'datetime',
+            'anulada_por'        => 'integer',
+            'tipo_anulacion'     => MotivoDeAnulacionDeCuenta::class,
+            'cerrada_por'        => 'integer',
+            'lineas'             => 'integer',
 
             'descuento_hospital_en'  => 'datetime',
             'descuento_hospital_por' => 'integer',
@@ -456,6 +460,19 @@ class Cuenta extends Model
             ])
             ->distinct()
             ->count('created_by') > 1;
+    }
+
+    /**
+     * Si el número del seguro de la cuenta es una póliza o un «No. de
+     * serie» (el carné del Hospital Militar). Se lee con `getAttribute`:
+     * una consulta con columnas nombradas que no la trae la deja en
+     * `null` sin error (§9.M6), y ahí vale lo que dice casi siempre.
+     */
+    public function tipoDeNumeroDelSeguro(): NumeroDelSeguro
+    {
+        $tipo = $this->getAttribute('numero_poliza_tipo');
+
+        return $tipo instanceof NumeroDelSeguro ? $tipo : NumeroDelSeguro::Poliza;
     }
 
     /**

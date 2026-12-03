@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Domain\Enums\EstadoFactura;
+use App\Domain\Enums\NumeroDelSeguro;
 use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Domain\Enums\TipoIdentificador;
 use App\Domain\ValueObjects\Monto;
@@ -51,6 +52,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $paciente_documento
  * @property TipoIdentificador|null $paciente_documento_tipo
  * @property string|null $paciente_poliza
+ * @property NumeroDelSeguro $paciente_poliza_tipo
  * @property CarbonInterface $emitida_en
  * @property CarbonInterface $fecha_operacion
  * @property CarbonInterface|null $vence_el
@@ -93,7 +95,7 @@ class Factura extends Model
         'cai', 'fecha_limite_emision', 'cuenta_id', 'encuentro_id', 'persona_id', 'convenio_id',
         'cliente_nombre', 'cliente_documento', 'cliente_documento_tipo', 'cliente_direccion', 'cliente_telefono',
         'cliente_codigo', 'cliente_orden_exenta', 'cliente_constancia_exonerado', 'cliente_registro_sag',
-        'paciente_nombre', 'paciente_documento', 'paciente_documento_tipo', 'paciente_poliza',
+        'paciente_nombre', 'paciente_documento', 'paciente_documento_tipo', 'paciente_poliza', 'paciente_poliza_tipo',
         'emitida_en', 'fecha_operacion', 'vence_el', 'terminos', 'facturador',
         'bruto', 'descuento_legal', 'descuento_comercial',
         'exonerado', 'exento', 'gravado', 'gravado_15', 'gravado_18', 'isv', 'isv_15', 'isv_18', 'total', 'a_cargo_del_seguro',
@@ -109,6 +111,7 @@ class Factura extends Model
             'tipo'                    => TipoDocumentoDeVenta::class,
             'cliente_documento_tipo'  => TipoIdentificador::class,
             'paciente_documento_tipo' => TipoIdentificador::class,
+            'paciente_poliza_tipo'    => NumeroDelSeguro::class,
             'estado'                  => EstadoFactura::class,
             'fecha_limite_emision'    => 'date',
             'emitida_en'              => 'datetime',
@@ -277,6 +280,18 @@ class Factura extends Model
         }
 
         return $tipo instanceof TipoIdentificador ? $tipo->etiqueta() : 'Documento';
+    }
+
+    /**
+     * Cómo se rotula el número del seguro junto al paciente: «Póliza» o
+     * «No. de serie» (Mauricio, 3-dic-2026: el carné del Hospital Militar
+     * trae serie, no póliza). Lo que se eligió al emitir, congelado.
+     */
+    public function rotuloDelNumeroDelSeguro(): string
+    {
+        $tipo = $this->getAttribute('paciente_poliza_tipo');
+
+        return ($tipo instanceof NumeroDelSeguro ? $tipo : NumeroDelSeguro::Poliza)->etiqueta();
     }
 
     /**
