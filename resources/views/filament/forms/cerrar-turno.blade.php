@@ -12,8 +12,12 @@
          número —contar primero, comparar después; si el esperado se ve
          antes, se teclea el esperado—. Dice «Cuadra», «Faltan L 10.00»
          o «Sobran L 5.00», y cuando no cuadra pide la explicación.
-      3. Lo cobrado con tarjeta y transferencia, aparte: no está en la
-         gaveta y no se cuenta.
+      3. El resumen del turno, arriba del conteo (Mauricio, 3-dic-2026:
+         «con cuánto abrió, cuánto en transferencia, depósitos, para
+         seguros y en efectivo»): el fondo, cada forma de pago con dónde
+         se cuadra, y lo que quedó a cargo de los seguros. Lo que va a la
+         gaveta se marca; lo demás no se cuenta. Debajo, lo cobrado y lo
+         facturado en el turno.
 
     La cuenta de acá es solo para mostrar. El arqueo de verdad lo hace el
     servidor con bcmath al cerrar (`AbridorDeTurnoDeCaja::cerrar`); por
@@ -85,6 +89,21 @@
                         <br>El arqueo queda a nombre de quien lo cierra: <strong>{{ $quienCierra }}</strong>.
                     @endif
                 </div>
+            </div>
+
+            <div class="tc-resumen">
+                @foreach ($resumen as $linea)
+                    <div @class(['tc-resumen-dato', 'tc-resumen-gaveta' => $linea['gaveta']]) title="{{ $linea['nota'] }}">
+                        <span class="tc-resumen-etiqueta">{{ $linea['etiqueta'] }}</span>
+                        <span class="tc-resumen-monto tc-numero">L {{ number_format((float) $linea['monto'], 2) }}</span>
+                        <span class="tc-resumen-nota">{{ $linea['nota'] }}</span>
+                    </div>
+                @endforeach
+            </div>
+
+            <div class="tc-resumen-pie">
+                <span>Cobrado en el turno <strong class="tc-numero">L {{ number_format((float) $cobrado, 2) }}</strong></span>
+                <span>{{ $facturas }} {{ $facturas === 1 ? 'factura' : 'facturas' }} por <strong class="tc-numero">L {{ number_format((float) $facturado, 2) }}</strong></span>
             </div>
 
             <div class="tc-cuadre">
@@ -160,16 +179,6 @@
                 </div>
             </div>
 
-            @if ($fuera !== [])
-                <div class="tc-fuera">
-                    <span>Fuera de la gaveta, no se cuenta:</span>
-                    @foreach ($fuera as $linea)
-                        <span title="{{ $linea['nota'] }}">
-                            {{ $linea['etiqueta'] }} <strong>L {{ number_format((float) $linea['monto'], 2) }}</strong>
-                        </span>
-                    @endforeach
-                </div>
-            @endif
         </div>
     @endif
 

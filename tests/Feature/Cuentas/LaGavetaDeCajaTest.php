@@ -2,15 +2,19 @@
 
 declare(strict_types=1);
 
+use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\FormaDePago;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\MedioDePago;
 use App\Filament\Pages\Caja;
 use App\Models\Abono;
 use App\Models\Convenio;
+use App\Models\Factura;
+use App\Models\RangoCai;
 use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\ReceptorDeAbono;
+use Carbon\CarbonInterface;
 
 /*
  * ─────────────────────────────────────────────────────────────────────
@@ -147,3 +151,63 @@ it('sin turno abierto no hay resumen', function (): void {
 
     expect(app(Caja::class)->resumen())->toBeNull();
 });
+
+/*
+|--------------------------------------------------------------------------
+| El resumen del cierre (Mauricio, 3-dic-2026)
+|--------------------------------------------------------------------------
+|
+| «Que diga con cuánto abrió, cuánto en transferencia, depósitos, para
+| seguros y en efectivo.» Lo de los seguros sale de las facturas emitidas
+| mientras el turno estuvo abierto.
+*/
+
+/**
+ * Con la cuenta del turno: la de la fábrica abriría su propio CONTADO y
+ * chocaría con el que ya existe (`convenios_codigo_unico`).
+ *
+ * @param numeric-string $total
+ * @param numeric-string $seguro
+ * @param array<string, mixed> $extra
+ */
+function facturaDeLaGaveta(RangoCai $rango, int $cuentaId, int $correlativo, string $total, string $seguro, ?CarbonInterface $emitida = null, array $extra = []): Factura
+{
+    return Factura::factory()->create(array_merge([
+        'rango_cai_id'       => $rango->id,
+        'cuenta_id'          => $cuentaId,
+        'correlativo'        => $correlativo,
+        'numero'             => sprintf('000-001-01-%08d', $correlativo),
+        'emitida_en'         => $emitida ?? now(),
+        'fecha_operacion'    => ($emitida ?? now())->toDateString(),
+        'bruto'              => $total,
+        'exento'             => $total,
+        'total'              => $total,
+        'a_cargo_del_seguro' => $seguro,
+    ], $extra));
+}
+
+it('el cierre dice lo facturado en el turno y cuanto queda a cargo de los seguros', function (): void {
+    ['turno' => $turno, 'mixto' => $mixto] = unaGavetaConTresRecibos();
+    $rango = RangoCai::factory()->create(['sede_id' => $turno->sede_id]);
+    $cuenta = $mixto->cuenta_id;
+
+    facturaDeLaGaveta($rango, $cuenta, 1, '1000.00', '800.00');
+    facturaDeLaGaveta($rango, $cuenta, 2, '500.00', '0.00');
+
+    /*
+     * Ni la de ayer —es de otro turno— ni la anulada suman.
+     */
+    facturaDeLaGaveta($rango, $cuenta, 3, '700.00', '700.00', now()->subDay());
+    facturaDeLaGaveta($rango, $cuenta, 4, '300.00', '300.00', extra: [
+        'estado'           => EstadoFactura::Anulada->value,
+        'anulada_en'       => now(),
+        'anulada_por'      => User::factory()->create()->id,
+        'motivo_anulacion' => 'FACTURA DE PRUEBA ANULADA',
+    ]);
+
+    $facturado = $turno->refresh()->loFacturado();
+
+    expect($facturado['facturas'])->toBe(2)
+        ->and($facturado['total']->redondeado(2))->toBe('1500.00')
+        ->and($facturado['aCargoDelSeguro']->redondeado(2))->toBe('800.00');
+})->note('Lo de los seguros es a crédito: no entra a la gaveta ni cambia el arqueo, solo se dice.');

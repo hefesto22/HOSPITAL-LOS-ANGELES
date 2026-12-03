@@ -156,8 +156,19 @@
     }
     .tc-espera svg { width: 1.75rem; height: 1.75rem; opacity: .6; }
 
-    .tc-fuera { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; font-size: .75rem; color: var(--tc-tenue); }
-    .tc-fuera strong { color: var(--tc-texto); font-weight: 600; font-variant-numeric: tabular-nums; }
+    /* ── El resumen del turno, al cerrar (3-dic-2026) ── */
+    .tc-resumen { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
+    .tc-resumen-dato {
+        display: flex; flex-direction: column; gap: .125rem; min-width: 0;
+        padding: .5rem .625rem; border-radius: .625rem;
+        background: var(--tc-fondo-suave); box-shadow: 0 0 0 1px var(--tc-anillo);
+    }
+    .tc-resumen-gaveta { background: var(--tc-acento-fondo); box-shadow: 0 0 0 1px var(--tc-acento-anillo); }
+    .tc-resumen-etiqueta { font-size: .6875rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--tc-tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tc-resumen-monto { font-size: .9375rem; font-weight: 600; }
+    .tc-resumen-nota { font-size: .6875rem; line-height: .95rem; color: var(--tc-tenue); }
+    .tc-resumen-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; font-size: .75rem; color: var(--tc-tenue); }
+    .tc-resumen-pie strong { color: var(--tc-texto); font-weight: 600; }
 
     .tc-monto-grande { font-size: 1.125rem !important; font-weight: 600 !important; font-variant-numeric: tabular-nums; }
 

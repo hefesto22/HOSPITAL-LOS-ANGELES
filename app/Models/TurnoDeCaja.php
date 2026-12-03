@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Domain\Enums\EstadoAbono;
+use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\EstadoTurnoDeCaja;
 use App\Domain\Enums\FormaDePago;
+use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Domain\ValueObjects\Decimal;
 use App\Models\Concerns\BelongsToSede;
 use App\Models\Concerns\GuardaEnMayusculas;
@@ -212,6 +214,47 @@ class TurnoDeCaja extends Model
         }
 
         return $total;
+    }
+
+    /**
+     * Lo facturado mientras el turno estuvo abierto: cuántas facturas,
+     * cuánto suman y cuánto de eso queda a cargo de los seguros.
+     *
+     * Para el resumen del cierre (Mauricio, 3-dic-2026: «que diga cuánto
+     * en transferencia, depósitos, para seguros y en efectivo»). Lo de
+     * los seguros es a crédito: no entra a la gaveta ni a ningún recibo,
+     * lo paga la aseguradora después. Se muestra para que el cierre diga
+     * todo lo que pasó en el turno, no solo lo que se cobró.
+     *
+     * La factura no lleva el turno: se cuenta por sede y por cuándo se
+     * emitió, que es lo mismo porque una sede tiene una sola gaveta
+     * abierta a la vez. Solo facturas vivas; las notas de crédito y las
+     * anuladas no suman. Una sola consulta agrupada.
+     *
+     * @return array{facturas: int, total: Decimal, aCargoDelSeguro: Decimal}
+     */
+    public function loFacturado(): array
+    {
+        $hasta = $this->cerrado_en ?? now();
+
+        $fila = DB::table('facturas')
+            ->where('sede_id', $this->sede_id)
+            ->where('tipo', TipoDocumentoDeVenta::Factura->value)
+            ->where('estado', EstadoFactura::Emitida->value)
+            ->where('emitida_en', '>=', $this->abierto_en)
+            ->where('emitida_en', '<=', $hasta)
+            ->selectRaw('count(*) AS facturas, COALESCE(SUM(total), 0) AS total, COALESCE(SUM(a_cargo_del_seguro), 0) AS seguros')
+            ->first();
+
+        $facturas = is_object($fila) && is_numeric($fila->facturas ?? null) ? (int) $fila->facturas : 0;
+        $total = is_object($fila) && is_numeric($fila->total ?? null) ? (string) $fila->total : '0';
+        $seguros = is_object($fila) && is_numeric($fila->seguros ?? null) ? (string) $fila->seguros : '0';
+
+        return [
+            'facturas'        => $facturas,
+            'total'           => Decimal::de($total),
+            'aCargoDelSeguro' => Decimal::de($seguros),
+        ];
     }
 
     /**

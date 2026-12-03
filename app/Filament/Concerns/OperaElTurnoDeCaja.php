@@ -224,7 +224,7 @@ trait OperaElTurnoDeCaja
             ->modalIconColor('warning')
             ->modalHeading(fn (): string => 'Cerrar el '.($this->turno()?->etiquetaCorta() ?? 'turno'))
             ->modalDescription('Contá los billetes de la gaveta y escribí el total. El sistema te dice si cuadra.')
-            ->modalWidth(Width::TwoExtraLarge)
+            ->modalWidth(Width::ThreeExtraLarge)
             ->modalSubmitActionLabel('Contar y cerrar')
             ->visible(function (): bool {
                 $turno = $this->turno();
@@ -370,7 +370,10 @@ trait OperaElTurnoDeCaja
      *     fondo: string,
      *     efectivo: string,
      *     esperado: string,
-     *     fuera: list<array{etiqueta: string, monto: string, nota: string}>,
+     *     resumen: list<array{etiqueta: string, monto: string, nota: string, gaveta: bool}>,
+     *     cobrado: string,
+     *     facturas: int,
+     *     facturado: string,
      *     recibos: int,
      * }|array{}
      */
@@ -382,21 +385,51 @@ trait OperaElTurnoDeCaja
             return [];
         }
 
+        /*
+         * ─────────────────────────────────────────────────────────────
+         * EL RESUMEN DEL TURNO (Mauricio, 3-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * «Que diga con cuánto abrió, cuánto en transferencia, depósitos,
+         * para seguros y en efectivo: un resumen corto pero detallado.»
+         * Una fila de datos arriba del conteo: el fondo, cada forma de
+         * pago con dónde se cuadra, y lo que quedó a cargo de los seguros,
+         * que es a crédito y no entra a caja.
+         */
         $porForma = $turno->porFormaDePago();
         $efectivo = Decimal::cero();
-        $fuera = [];
+        $cobrado = Decimal::cero();
+        $resumen = [[
+            'etiqueta' => 'Abrió con',
+            'monto'    => Decimal::de($turno->fondo_inicial)->redondeado(2),
+            'nota'     => 'Fondo de la gaveta',
+            'gaveta'   => true,
+        ]];
 
         foreach (FormaDePago::cases() as $forma) {
             $monto = $porForma[$forma->value] ?? Decimal::cero();
+            $cobrado = $cobrado->sumar($monto);
 
             if ($forma->seCuentaEnElArqueo()) {
                 $efectivo = $efectivo->sumar($monto);
-
-                continue;
             }
 
-            $fuera[] = ['etiqueta' => $forma->etiqueta(), 'monto' => $monto->redondeado(2), 'nota' => $forma->dondeSeCuadra()];
+            $resumen[] = [
+                'etiqueta' => $forma->etiqueta(),
+                'monto'    => $monto->redondeado(2),
+                'nota'     => $forma->dondeSeCuadra(),
+                'gaveta'   => $forma->seCuentaEnElArqueo(),
+            ];
         }
+
+        $facturado = $turno->loFacturado();
+
+        $resumen[] = [
+            'etiqueta' => 'Seguros',
+            'monto'    => $facturado['aCargoDelSeguro']->redondeado(2),
+            'nota'     => 'A crédito: lo paga la aseguradora. No entra a caja.',
+            'gaveta'   => false,
+        ];
 
         $quien = $this->usuarioDeCaja();
 
@@ -411,7 +444,10 @@ trait OperaElTurnoDeCaja
             'fondo'       => Decimal::de($turno->fondo_inicial)->redondeado(2),
             'efectivo'    => $efectivo->redondeado(2),
             'esperado'    => $turno->efectivoEsperado()->redondeado(2),
-            'fuera'       => $fuera,
+            'resumen'     => $resumen,
+            'cobrado'     => $cobrado->redondeado(2),
+            'facturas'    => $facturado['facturas'],
+            'facturado'   => $facturado['total']->redondeado(2),
             'recibos'     => $turno->abonos()->where('estado', EstadoAbono::Aplicado->value)->count(),
         ];
     }
