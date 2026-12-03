@@ -159,26 +159,6 @@ final readonly class LineaDeCargo
          * abiertas: ahí ese descuento tiene motivo y autor en la cuenta.
          */
         public ?RubroDeDescuento $descuentoDeLaCuenta = null,
-
-        /*
-         * ─────────────────────────────────────────────────────────────
-         * EL OXÍGENO: FLUJO × HORAS (2-dic-2026)
-         * ─────────────────────────────────────────────────────────────
-         *
-         * Lo que se despacha en LITRO se cobra por los litros por hora
-         * del flujómetro y el tiempo que estuvo puesto. `cantidad` ya trae
-         * el producto de los dos —es lo que se cobra y lo que suma el
-         * reporte de consumo—; esto es el porqué de ese número, para que
-         * la cuenta y la factura digan «2 L/h × 8 h» y no un 16 que nadie
-         * reconoce.
-         *
-         * ⚠️ Acá NO se exige cantidad = flujo × horas. Una línea rehecha
-         * de una fila partida por lote lleva su parte de las horas, y con
-         * cuatro decimales la igualdad no siempre sale exacta (10 litros a
-         * 3 L/h son 3.3333 h). Quien arma la línea desde el flujo usa
-         * `FlujoPorHoras::cantidad()`, que es la cuenta en un solo lugar.
-         */
-        public ?FlujoPorHoras $porFlujo = null,
     ) {
         /*
          * Se valida contra la cantidad REDONDEADA a los cuatro decimales
@@ -198,14 +178,6 @@ final readonly class LineaDeCargo
 
         if (trim($claveIdempotencia) === '') {
             throw CargoException::sinClaveDeIdempotencia();
-        }
-
-        /*
-         * Las horas negativas son de la reversa, que no pasa por acá: una
-         * línea que se pide son horas que pasaron.
-         */
-        if ($porFlujo instanceof FlujoPorHoras && $porFlujo->horas->esNegativo()) {
-            throw CargoException::flujoInvalido();
         }
 
         /*

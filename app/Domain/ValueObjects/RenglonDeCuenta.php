@@ -75,14 +75,6 @@ final readonly class RenglonDeCuenta
          * porcentaje que se lee al lado del descuento en la lista.
          */
         public ?Decimal $bruto = null,
-
-        /*
-         * «2 L/h × 16 h» cuando se cobró por litro (2-dic-2026); nulo en
-         * todo lo demás. La llave del renglón lleva el flujo, así que
-         * todas las entregas de un renglón tienen el mismo y las horas se
-         * suman.
-         */
-        public ?string $comoSeMidio = null,
     ) {}
 
     /**
@@ -98,7 +90,6 @@ final readonly class RenglonDeCuenta
         $descuento = Decimal::cero();
         $bruto = Decimal::cero();
         $total = Decimal::cero();
-        $horas = Decimal::cero();
 
         foreach ($cargos as $cargo) {
             $cantidad = $cantidad->sumar($cargo->cantidad);
@@ -108,10 +99,7 @@ final readonly class RenglonDeCuenta
                 ->sumar($cargo->descuento_comercial);
             $bruto = $bruto->sumar($cargo->bruto);
             $total = $total->sumar($cargo->total);
-            $horas = $horas->sumar($cargo->horas ?? '0');
         }
-
-        $medido = $primero->comoSeMidio();
 
         /*
          * ─────────────────────────────────────────────────────────────
@@ -159,9 +147,6 @@ final readonly class RenglonDeCuenta
              */
             unidad: $porEnvase ? $comoSeCobro['presentacion']->unidad->codigo : null,
             bruto: $bruto,
-            comoSeMidio: $medido instanceof FlujoPorHoras && ! Decimal::de($horas->redondeado(4))->esCero()
-                ? (new FlujoPorHoras($medido->flujo, $horas))->comoSeLee()
-                : null,
         );
     }
 

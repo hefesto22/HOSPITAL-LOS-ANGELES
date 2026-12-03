@@ -16,7 +16,6 @@ use App\Domain\Enums\TipoIdentificador;
 use App\Domain\Exceptions\FacturaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
-use App\Domain\ValueObjects\FlujoPorHoras;
 use App\Models\Abono;
 use App\Models\Cargo;
 use App\Models\Convenio;
@@ -656,21 +655,6 @@ final class EmisorDeFactura
     }
 
     /**
-     * El texto del renglón, con el flujo y las horas si se cobró por litro
-     * (2-dic-2026): «OXIGENO MEDICINAL · 1 L/h × 24 h». Al lado van 24 en
-     * la cantidad y el precio del litro, y la multiplicación del papel se
-     * puede rehacer a mano. Recortado a los 200 de `factura_lineas`.
-     */
-    private static function descripcionDelCargo(Cargo $cargo): string
-    {
-        $medido = $cargo->comoSeMidio();
-
-        return $medido instanceof FlujoPorHoras
-            ? mb_substr($cargo->texto.' · '.$medido->comoSeLee(), 0, 200)
-            : $cargo->texto;
-    }
-
-    /**
      * La cantidad tal como se vendió: envases si se cobró por envase, y
      * la de dispensación si no.
      *
@@ -840,10 +824,9 @@ final class EmisorDeFactura
 
             /*
              * El texto congelado del cargo, no el nombre actual del
-             * ítem: el papel dice lo que decía ese día. Lo que se cobró
-             * por litro lleva cómo se midió (`descripcionDelCargo()`).
+             * ítem: el papel dice lo que decía ese día.
              */
-            'descripcion' => self::descripcionDelCargo($cargo),
+            'descripcion' => $cargo->texto,
 
             /*
              * ─────────────────────────────────────────────────────────

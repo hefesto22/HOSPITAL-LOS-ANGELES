@@ -785,9 +785,6 @@ final class AplicadorDeDescuentoDeLaCuenta
              */
             mismoPrecioQue: $cargo,
             descuentoDeLaCuenta: $conRebaja ? $rubro : null,
-
-            /* Y con su flujo y sus horas, si se cobró por litro (§9.M12). */
-            porFlujo: $cargo->comoSeMidio(),
         ));
     }
 

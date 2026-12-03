@@ -1363,28 +1363,35 @@ final class ItemForm
      * (`GastosDelServicio`), y si no quedan, el examen de adentro no se
      * carga. El de laboratorio externo no lleva nada.
      *
-     * Solo en los exámenes de laboratorio: el estante del que sale es el
-     * del laboratorio.
+     * ─────────────────────────────────────────────────────────────────
+     * Y QUÉ GASTA UN SERVICIO (2-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * La hora de oxígeno de cada flujo «se resta del mismo tanque»
+     * (Mauricio): A 3 LITROS gasta 180 litros de OXIGENO MEDICO por cada
+     * hora que se cobra. Sale de donde está el insumo, no del laboratorio.
      */
     private static function queGasta(): Tab
     {
         return Tab::make('Qué gasta')
             ->icon('heroicon-o-beaker')
-            ->visible(fn (Get $get): bool => self::tipoElegido($get) === TipoItem::EstudioLaboratorio)
+            ->visible(fn (Get $get): bool => in_array(self::tipoElegido($get), [TipoItem::EstudioLaboratorio, TipoItem::Servicio], true))
             ->schema([
                 Repeater::make('gasta')
-                    ->label('Cada vez que se carga, saca del laboratorio')
+                    ->label(fn (Get $get): string => self::esExamen($get)
+                        ? 'Cada vez que se carga, saca del laboratorio'
+                        : 'Por cada uno que se cobra, gasta')
                     ->relationship()
                     ->defaultItems(0)
-                    ->addActionLabel('Agregar un kit')
+                    ->addActionLabel(fn (Get $get): string => self::esExamen($get) ? 'Agregar un kit' : 'Agregar lo que gasta')
                     ->table([
-                        TableColumn::make('Kit')->width('75%')->markAsRequired(),
-                        TableColumn::make('Pruebas')->width('25%')->markAsRequired(),
+                        TableColumn::make('Qué gasta')->width('75%')->markAsRequired(),
+                        TableColumn::make('Cuánto')->width('25%')->markAsRequired(),
                     ])
                     ->schema([
                         Select::make('insumo_id')
                             ->hiddenLabel()
-                            ->placeholder('Buscá el kit: GLUCOSA, PCR, DENGUE…')
+                            ->placeholder('Buscá el kit o el insumo: GLUCOSA, OXIGENO…')
                             ->searchable()
                             ->required()
                             ->distinct()
@@ -1400,11 +1407,26 @@ final class ItemForm
                             ->minValue(0.0001)
                             ->default('1'),
                     ])
-                    ->helperText('Normalmente una prueba por examen. Sin nada acá, el examen no gasta reactivo: '
-                        .'así quedan los que se mandan a un laboratorio externo. Con el kit en stock infinito '
-                        .'solo se anota cuánto se usó; con existencia real, si no quedan pruebas el examen no '
-                        .'se carga.'),
+                    ->helperText(fn (Get $get): string => self::esExamen($get)
+                        ? 'Normalmente una prueba por examen. Sin nada acá, el examen no gasta reactivo: '
+                            .'así quedan los que se mandan a un laboratorio externo. Con el kit en stock infinito '
+                            .'solo se anota cuánto se usó; con existencia real, si no quedan pruebas el examen no '
+                            .'se carga.'
+                        : 'En la unidad del insumo, por cada uno que se cobra: la hora de oxígeno A 3 LITROS '
+                            .'gasta 180 litros (3 por minuto × 60). Sale del almacén donde está el insumo. En '
+                            .'stock infinito solo se anota cuánto se usó; con existencia real, si no alcanza no se '
+                            .'carga.'),
             ]);
+    }
+
+    /**
+     * ¿El ítem que se está editando es un examen de laboratorio? Cambia
+     * solo los textos de «Qué gasta»: el kit y las pruebas son del
+     * laboratorio; lo demás gasta insumos.
+     */
+    private static function esExamen(Get $get): bool
+    {
+        return self::tipoElegido($get) === TipoItem::EstudioLaboratorio;
     }
 
     /**

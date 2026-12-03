@@ -50,8 +50,8 @@ El costo del control es por transacción y lo paga la persona que está atendien
 - **`Insumo` sale del formulario de Servicios** (`AmbitoCatalogo::tiposPermitidos()`). Un insumo es físico; si se almacena va en Productos, y si no se almacena su costo va en el precio del procedimiento — no necesita fila que alguien pueda cargar a una cuenta.
 - **El costo de estos procedimientos es estimado, y hay que decirlo.** El precio de un BENDAJE no sale de un costo calculado: sale del criterio de dirección. No se puede reportar margen real por procedimiento.
 - **El conteo físico de material de curación no cuadra contra el kardex** — porque no hay kardex. Se controla contra compras del período.
-- El oxígeno queda fuera por otra razón: un tanque sirve a varios pacientes durante días. ~~Se cobra como servicio por hora o por día~~ y el tanque se controla por recargas.
-  **Corregido el 2-dic-2026:** el oxígeno es un producto (Insumo) que se despacha en LITRO, en stock infinito, y se cobra por **flujo × horas** — el precio depende del flujo de cada paciente, que un servicio por hora no distingue. Ver `docs/dominio-inventario-y-precios.md` §3.3.
+- El oxígeno queda fuera por otra razón: un tanque sirve a varios pacientes durante días. Se cobra como servicio por hora y el tanque se controla por recargas.
+  **Precisado el 2-dic-2026:** es un servicio por flujo (OXIGENO A N LITROS POR HORA, con la tarifa del hospital), y cada hora cobrada **se resta del tanque** por «Qué gasta» (flujo × 60 litros). Ver `docs/dominio-inventario-y-precios.md` §3.3.
 
 **Cierra:** el descuento automático de material al cobrar un procedimiento.
 

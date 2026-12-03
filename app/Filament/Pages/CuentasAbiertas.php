@@ -33,7 +33,6 @@ use App\Domain\Exceptions\PrestamoException;
 use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
-use App\Domain\ValueObjects\FlujoPorHoras;
 use App\Domain\ValueObjects\HonorarioPropuesto;
 use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\MedioDePago;
@@ -1588,12 +1587,7 @@ class CuentasAbiertas extends Page
                                 'lg'      => $this->laLineaVaEnUnaFila($get) || $this->esHonorario($this->itemDe($get('item_id'))) ? 2 : 4,
                             ])
                             ->live(onBlur: true)
-                            /*
-                             * Con el oxígeno no se escribe: la sacan el
-                             * flujo y las horas, que van en su lugar.
-                             */
-                            ->visible(fn (Get $get): bool => $this->itemDe($get('item_id')) instanceof Item
-                                && ! $this->seCobraPorFlujo($get))
+                            ->visible(fn (Get $get): bool => $this->itemDe($get('item_id')) instanceof Item)
                             /*
                              * Escondida también viaja: el Enter de la
                              * pistola puede llegar antes de que el campo
@@ -1613,55 +1607,6 @@ class CuentasAbiertas extends Page
                              * apretar Agregar.
                              */
                             ->suffix(fn (Get $get): ?string => $this->enQueSeCuenta($get)),
-
-                        /*
-                         * ─────────────────────────────────────────────
-                         * 🔴 EL OXÍGENO SE COBRA POR FLUJO × HORAS
-                         * ─────────────────────────────────────────────
-                         *
-                         * Mauricio, 2-dic-2026: «a uno se le ingresa 1
-                         * litro por hora y a otro 10 litros por hora, así
-                         * que se cobra en base a la cantidad de litros».
-                         * Lo que enfermería sabe es el flujo del dial y
-                         * cuánto tiempo estuvo puesto; pedirle «24» es
-                         * pedirle la multiplicación con el paciente
-                         * enfrente. Los litros los saca el sistema y el
-                         * recuadro de abajo los dice antes de Agregar.
-                         *
-                         * Aparecen con todo lo que se despacha en LITRO
-                         * (`Item::seCobraPorFlujo()`): la regla sale de la
-                         * ficha, no de una lista de productos. Si el flujo
-                         * cambia, es otra línea.
-                         */
-                        TextInput::make('flujo')
-                            ->label('Flujo')
-                            ->numeric()
-                            ->minValue(0.0001)
-                            ->step('0.0001')
-                            ->suffix('L/h')
-                            ->placeholder('2')
-                            ->columnSpan(fn (Get $get): array => [
-                                'default' => 1,
-                                'lg'      => $this->laLineaVaEnUnaFila($get) ? 3 : 2,
-                            ])
-                            ->live(onBlur: true)
-                            ->visible(fn (Get $get): bool => $this->seCobraPorFlujo($get))
-                            ->required(fn (Get $get): bool => $this->seCobraPorFlujo($get)),
-
-                        TextInput::make('horas')
-                            ->label('Horas')
-                            ->numeric()
-                            ->minValue(0.0001)
-                            ->step('0.0001')
-                            ->suffix('h')
-                            ->placeholder('8')
-                            ->columnSpan(fn (Get $get): array => [
-                                'default' => 1,
-                                'lg'      => $this->laLineaVaEnUnaFila($get) ? 3 : 2,
-                            ])
-                            ->live(onBlur: true)
-                            ->visible(fn (Get $get): bool => $this->seCobraPorFlujo($get))
-                            ->required(fn (Get $get): bool => $this->seCobraPorFlujo($get)),
 
                         /*
                          * ─────────────────────────────────────────────
@@ -2085,35 +2030,6 @@ class CuentasAbiertas extends Page
         }
 
         /*
-         * ─────────────────────────────────────────────────────────────
-         * 🔴 LO QUE SE DESPACHA EN LITRO: FLUJO × HORAS (2-dic-2026)
-         * ─────────────────────────────────────────────────────────────
-         *
-         * La cuenta la hace el servidor: los dos números llegan del
-         * navegador y la cantidad escondida trae el 1 de siempre. Sin
-         * flujo o sin horas no se carga nada; suponer uno sería cobrarle
-         * al paciente un tiempo que nadie dijo.
-         */
-        $porFlujo = null;
-
-        if ($forma === self::POR_UNIDAD && $item->seCobraPorFlujo()) {
-            $porFlujo = self::flujoDe($data['flujo'] ?? null, $data['horas'] ?? null);
-
-            if (! $porFlujo instanceof FlujoPorHoras) {
-                Notification::make()
-                    ->danger()
-                    ->title('Falta el flujo o las horas')
-                    ->body('Escribí cuántos litros por hora y cuántas horas estuvo puesto. Ejemplo: 2 L/h y 8 h.')
-                    ->persistent()
-                    ->send();
-
-                return false;
-            }
-
-            $tecleada = $porFlujo->cantidad();
-        }
-
-        /*
          * 🔴 Acá se convierte a unidad de dispensación, y en un solo
          * lugar. Todo lo que sale de esta línea hacia el motor ya está en
          * la unidad del kardex: si la conversión viviera repartida, una
@@ -2300,12 +2216,6 @@ class CuentasAbiertas extends Page
                      * la de un descuento suelto (12-oct-2026).
                      */
                     descuentoDeLaCuenta: $deLaCuenta,
-
-                    /*
-                     * El flujo y las horas: la cantidad ya es su producto,
-                     * esto es para que el renglón se lea como se midió.
-                     */
-                    porFlujo: $porFlujo,
                 ),
             );
         } catch (CargoException|CuentaException|EncuentroException $e) {
@@ -7268,9 +7178,6 @@ class CuentasAbiertas extends Page
                             ? Decimal::de($cargo->cantidad_presentacion)
                             : null,
 
-                        /* Y el flujo y las horas, si se cobró por litro. */
-                        porFlujo: $cargo->comoSeMidio(),
-
                         /*
                          * Y con el precio que ya tenía: cambiarle el
                          * descuento no es volver a venderlo al precio
@@ -8293,69 +8200,6 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * ¿La línea que se está tecleando se cobra por flujo × horas?
-     *
-     * Lo que se despacha en LITRO, cobrado suelto (2-dic-2026). Si un día
-     * el producto tiene un envase cargado y se elige ese, se cobra el
-     * envase con la cantidad de siempre.
-     */
-    private function seCobraPorFlujo(Get $get): bool
-    {
-        $item = $this->itemDe($get('item_id'));
-
-        return $item instanceof Item
-            && $item->seCobraPorFlujo()
-            && $this->formaEnUso($get) === self::POR_UNIDAD;
-    }
-
-    /**
-     * El flujo y las horas escritos en la línea, o nulo mientras falte
-     * alguno o no se cobre por flujo.
-     */
-    private function flujoDeLaLinea(Get $get): ?FlujoPorHoras
-    {
-        return $this->seCobraPorFlujo($get)
-            ? self::flujoDe($get('flujo'), $get('horas'))
-            : null;
-    }
-
-    /**
-     * La cantidad de la línea como se va a asentar: la escrita, o flujo ×
-     * horas cuando se cobra por flujo. Es lo que leen el recuadro y «de
-     * qué lote sale»; la escondida trae un 1 que no es de nadie.
-     */
-    private function cantidadTecleada(Get $get): mixed
-    {
-        if (! $this->seCobraPorFlujo($get)) {
-            return $get('cantidad');
-        }
-
-        return $this->flujoDeLaLinea($get)?->cantidad()->redondeado(4);
-    }
-
-    /**
-     * Lo escrito en Flujo y Horas, si los dos se entienden y son mayores
-     * que cero a los cuatro decimales de la columna. Si no, nulo: se avisa,
-     * no se adivina (`NumeroDeFormulario`).
-     */
-    private static function flujoDe(mixed $flujo, mixed $horas): ?FlujoPorHoras
-    {
-        $litrosPorHora = NumeroDeFormulario::aDecimal($flujo);
-        $cuantasHoras = NumeroDeFormulario::aDecimal($horas);
-
-        if (! $litrosPorHora instanceof Decimal || ! $cuantasHoras instanceof Decimal) {
-            return null;
-        }
-
-        if (! Decimal::de($litrosPorHora->redondeado(4))->mayorQue('0')
-            || ! Decimal::de($cuantasHoras->redondeado(4))->mayorQue('0')) {
-            return null;
-        }
-
-        return new FlujoPorHoras($litrosPorHora, $cuantasHoras);
-    }
-
-    /**
      * Lo que va pegado al número de la cantidad: TAB, CAJA, ML.
      */
     private function enQueSeCuenta(Get $get): ?string
@@ -8854,8 +8698,6 @@ class CuentasAbiertas extends Page
          * persona.
          */
         $set('cantidad', 1);
-        $set('flujo', null);
-        $set('horas', null);
 
         $this->prepararLaLinea($id, $set);
     }
@@ -9000,24 +8842,30 @@ class CuentasAbiertas extends Page
             return $this->resultadosDelBuscador[$clave];
         }
 
-        $encontrados = Item::buscar(
+        $items = Item::buscar(
             $texto,
             limite: self::resultadosALaVista(),
             soloVigentes: true,
             soloDelRol: true,
-        )
+        );
+
+        $encontrados = $items
             ->mapWithKeys(fn (Item $item): array => [(int) $item->id => $item->nombre])
             ->all();
 
         /*
          * El examen de adentro sin pruebas en el laboratorio se marca: no
-         * se va a poder cargar, y el de afuera sí (16-nov-2026).
+         * se va a poder cargar, y el de afuera sí (16-nov-2026). Lo mismo
+         * un servicio cuyo insumo no alcanza —la hora de oxígeno sin
+         * oxígeno, con existencia real (2-dic-2026)—.
          */
         $sede = ContextoSede::actualId();
 
         if ($sede !== null) {
             foreach (array_keys(app(GastosDelServicio::class)->sinPruebasEntre(array_keys($encontrados), $sede)) as $id) {
-                $encontrados[$id] .= ' · SIN PRUEBAS';
+                $esExamen = $items->firstWhere('id', $id)?->tipo === TipoItem::EstudioLaboratorio;
+
+                $encontrados[$id] .= $esExamen ? ' · SIN PRUEBAS' : ' · SIN EXISTENCIA';
             }
         }
 
@@ -9436,7 +9284,7 @@ class CuentasAbiertas extends Page
             return null;
         }
 
-        $pedida = $this->loPedidoEnDispensacion($item, $forma, $this->cantidadTecleada($get));
+        $pedida = $this->loPedidoEnDispensacion($item, $forma, $get('cantidad'));
 
         if (! $pedida instanceof Decimal) {
             return null;
@@ -9565,21 +9413,10 @@ class CuentasAbiertas extends Page
 
         $partes = [];
 
-        $equivalencia = $this->equivalencia($item, $forma, $this->cantidadTecleada($get));
+        $equivalencia = $this->equivalencia($item, $forma, $get('cantidad'));
 
         if (is_string($equivalencia) && trim($equivalencia) !== '') {
             $partes[] = '<strong>'.e(rtrim($equivalencia, '.')).'</strong>';
-        }
-
-        /*
-         * El oxígeno: «2 L/h × 8 h = 16 L», la cuenta que se va a cobrar
-         * leída antes de apretar Agregar.
-         */
-        $medido = $this->flujoDeLaLinea($get);
-
-        if ($medido instanceof FlujoPorHoras) {
-            $partes[] = '<strong>'.e($medido->comoSeLee().' = '
-                .ItemPresentacion::sinCerosDeMas($medido->cantidad()->redondeado(4)).' L').'</strong>';
         }
 
         /*
@@ -9594,7 +9431,7 @@ class CuentasAbiertas extends Page
          * Sobra cuando lo que se vende ES el envase sin abrir: «1 CAJA X
          * 100 = 100 TAB · 1 CAJA X 100» dice dos veces lo mismo.
          */
-        $pedida = $this->loPedidoEnDispensacion($item, $forma, $this->cantidadTecleada($get));
+        $pedida = $this->loPedidoEnDispensacion($item, $forma, $get('cantidad'));
 
         if ($pedida instanceof Decimal
             && ! app(FormasDeCobro::class)->esEnvaseEntero($forma, $this->presentacionesDe($item))

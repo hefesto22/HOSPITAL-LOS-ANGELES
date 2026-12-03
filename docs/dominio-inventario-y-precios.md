@@ -143,20 +143,24 @@ La regla vive en `App\Services\FormasDeCobro` y la prueba `tests/Feature/Cuentas
 
 Código de barras propio e **impresión de etiquetas** para producto (ZPL — ver pendiente #7 de `dominio.md`), tipo de medicamento, presentación, principio activo (ATC), registro sanitario ARSA, si es controlado, y lote + vencimiento obligatorios.
 
-### 3.3 El oxígeno se cobra por flujo × horas — DECIDIDO Y CONSTRUIDO (2-dic-2026)
+### 3.3 El oxígeno: una hora por flujo que se resta del tanque — DECIDIDO Y CONSTRUIDO (2-dic-2026)
 
-> **Mauricio:** «a un paciente se le ingresa 1 litro por hora y a otro 10 litros por hora, así que se cobra en base a la cantidad de litros que usa». Es por **hora**, no por minuto, y los tanques se compran en esa misma medida.
+> **Mauricio**, con la lista del sistema viejo: el oxígeno se cobra por **hora** según el flujo («OXIGENO A 3 LITROS POR HORA», L 90), y «cada flujo se resta del mismo producto, los tanques, sin importar si es 10, 20 o 30 litros». Al llegar la factura se registran los tanques: 10 de 5.9 m³ son 59,000 litros.
 
-| Pregunta | Respuesta |
+| Qué | Cómo |
 |---|---|
-| Qué es en el catálogo | Un **producto**, tipo **Insumo o material**: le aplica el descuento de ley del Art. 30 num. 6 como al medicamento. «Otro» lo dejaría sin descuento de ley (`SinDescuentoLegal`), y «Medicamento» pediría lote y vencimiento en cada recarga |
-| En qué se despacha | **LITRO**. El precio es por litro-hora. **Sin presentación TANQUE**: cada envase cargado se ofrece «sin abrir» al cobrar (§3.1, regla del 10-oct-2026) y nadie le vende un tanque entero a un paciente |
-| Inventario | **Stock infinito siempre**. Un tanque lo comparten varios pacientes durante días y un tanque a medias no se cuenta en el conteo físico. Se controla comparando los litros cobrados del mes (Consumo de productos) contra los litros comprados en recargas |
-| Cómo se carga | Todo lo que se despacha en LITRO pide **Flujo (L/h)** y **Horas** en vez de la cantidad (`Item::seCobraPorFlujo()`); el servidor hace flujo × horas (`FlujoPorHoras::cantidad()`). Un cambio de flujo es otra línea |
-| Qué guarda el cargo | `cantidad` = los litros (lo que se cobra y suma el consumo) y `cargos.flujo` + `cargos.horas`, los dos o ninguno, dentro de la tupla inmutable del trigger. La reversa niega las horas y deja el flujo |
-| Cómo se lee | En la cuenta, un renglón por flujo con las horas sumadas: «2 L/h × 16 h», cantidad 32. En la factura: «OXIGENO MEDICINAL · 2 L/h × 16 h», 32 × el precio del litro |
+| **OXIGENO MEDICO** (lo que se compra) | Producto, Insumo, se despacha en **LITRO**, con **TANQUE X 5900**. Sin precio y como gasto del servicio: no se cobra directo, como un kit. **Stock infinito por ahora**: solo se anota lo que se usó; con existencia real, las recargas entran por Recibir mercadería en TANQUE |
+| **OXIGENO A N LITROS POR HORA** (lo que se cobra) | Nueve **servicios** (1, 3, 5, 10, 20, 30, 40, 50, 60) que se cobran por **HORA** con el precio de la lista del hospital (L 30 … L 270). La tarifa **no es proporcional** (1 L → L 30, 10 L → L 220): por eso es un ítem por flujo y no un precio por litro |
+| Qué gasta cada flujo | En su pestaña **«Qué gasta»**: OXIGENO MEDICO, **flujo × 60 litros por hora** (el dial del flujómetro marca litros por minuto). Cobrar 2 horas de A 3 LITROS anota 360 L |
+| De qué almacén | El examen de laboratorio sigue saliendo del LABORATORIO. Lo demás, de donde está el insumo: en stock infinito, el primero de su «Dónde hay»; con existencia real, el que más tiene (`GastosDelServicio::estanteDelGasto()`) |
+| USO DE OXIGENOTERAPIA DE ALTO FLUJO | Procedimiento, L 1,200 por uso (el equipo). No gasta del tanque: eso lo hace la hora del flujo |
+| Descuento de ley | Los flujos con el de **medicamento y material**; el alto flujo, **servicio hospitalario** |
 
-Si un día lleva existencia y sale de dos lotes, las horas se reparten como los envases: en proporción, con el residuo en la última fila. Golden y CHECK en `tests/Feature/Cuentas/OxigenoPorFlujoTest.php`. Reemplaza la línea del oxígeno del ADR-0006.
+Se carga con `OxigenoSeeder` (idempotente: no pisa precios ni recetas). Lo probado está en `tests/Feature/Cuentas/OxigenoPorHoraTest.php`.
+
+**Primero se probó** cobrar un solo OXIGENO en LITRO con campos de flujo × horas en el cargo (`2026_12_02_120000`); se retiró el mismo día (`2026_12_02_130000`) al ver que la tarifa es por hora y por flujo.
+
+⚠️ **Pendiente:** «Consumo de productos» lee los cargos de productos, no lo que gastan los servicios (`consumos_de_cargo`). Los litros quedan anotados pero todavía no se ven en ese reporte — lo mismo pasa con los kits del laboratorio.
 
 ---
 

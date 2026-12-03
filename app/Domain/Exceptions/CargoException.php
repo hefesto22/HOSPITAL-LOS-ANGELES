@@ -249,6 +249,30 @@ final class CargoException extends SihlaException
     }
 
     /**
+     * Un servicio que gasta un insumo —la hora de oxígeno, que se resta
+     * del tanque (2-dic-2026)— y no alcanza en el almacén donde está.
+     */
+    public static function noAlcanzaElInsumo(string $servicio, string $insumo, string $almacen, string $hacen, string $hay): self
+    {
+        return new self(
+            "No alcanza «{$insumo}» en {$almacen} para «{$servicio}»: hacen falta {$hacen} y hay {$hay}. "
+            .'No se cargó. Si llegó una recarga, recibila primero en Recibir mercadería.'
+        );
+    }
+
+    /**
+     * El servicio gasta un insumo y la sede no tiene ningún almacén donde
+     * anotarlo.
+     */
+    public static function insumoSinAlmacen(string $servicio, string $insumo): self
+    {
+        return new self(
+            "«{$servicio}» gasta «{$insumo}», pero esta sede no tiene almacenes. Se crean en Hospital → "
+            .'Almacenes, o se le quita lo que gasta en su ficha.'
+        );
+    }
+
+    /**
      * Quien carga tiene permiso para cargar, pero no para cargar ESTO.
      *
      * El caso es el del laboratorio: registra al paciente ambulatorio y
@@ -310,18 +334,6 @@ final class CargoException extends SihlaException
         return new self(
             "«{$item}» no estaba vigente al {$fecha}. "
             .'Si el servicio se prestó igual, reabrí su vigencia: el catálogo tiene historia, no un interruptor.'
-        );
-    }
-
-    /**
-     * Lo que se cobra por flujo × horas sin flujo o sin horas (2-dic-2026).
-     * Cero litros por hora o cero horas no es un cargo: es una fila que
-     * nadie sabe leer.
-     */
-    public static function flujoInvalido(): self
-    {
-        return new self(
-            'El flujo y las horas tienen que ser mayores que cero. Ejemplo: 2 L/h durante 8 h.'
         );
     }
 }

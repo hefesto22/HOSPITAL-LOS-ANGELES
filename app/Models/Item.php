@@ -823,24 +823,6 @@ class Item extends Model
     }
 
     /**
-     * ¿Se cobra por flujo × horas? (2-dic-2026)
-     *
-     * Lo que se despacha en LITRO —el oxígeno— se cobra por los litros
-     * por hora del flujómetro y el tiempo que estuvo puesto (Mauricio: «a
-     * uno se le ingresa 1 litro por hora y a otro 10 litros por hora»).
-     * La regla sale de la ficha y no de una lista de productos: la clínica
-     * que cobre otro gas por litro no necesita código nuevo (§1.1).
-     */
-    public function seCobraPorFlujo(): bool
-    {
-        $unidad = $this->unidadDispensacion;
-
-        return $this->mueveInventario()
-            && $unidad instanceof Unidad
-            && $unidad->codigo === Unidad::LITRO;
-    }
-
-    /**
      * ¿Ya tiene algo escrito en inventario?
      *
      * Es lo que impide apagar «se almacena» en un ítem que ya se movió.

@@ -37,12 +37,6 @@ class Unidad extends Model
 
     protected $table = 'unidades';
 
-    /**
-     * El litro. Lo que se despacha en litros —el oxígeno— se cobra por
-     * flujo × horas (`Item::seCobraPorFlujo()`, 2-dic-2026).
-     */
-    public const LITRO = 'L';
-
     /** @var list<string> */
     protected $fillable = [
         'codigo',

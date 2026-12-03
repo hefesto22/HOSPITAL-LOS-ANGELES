@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Domain\Enums\TipoItem;
 use App\Domain\Enums\TipoMovimiento;
 use App\Domain\Exceptions\CargoException;
 use App\Domain\ValueObjects\Decimal;
@@ -16,6 +17,7 @@ use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Lote;
 use App\Models\MovimientoKardex;
+use App\Models\UbicacionDeProducto;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -41,6 +43,15 @@ use Illuminate\Support\Collection;
  *     afuera sí, porque no gasta nada.
  *   · Lote vencido: no se usa. Un resultado hecho con reactivo vencido
  *     no sirve, y el sistema no lo va a ofrecer como si sirviera.
+ *
+ * ─────────────────────────────────────────────────────────────────────
+ * Y LO QUE GASTA CUALQUIER SERVICIO (2-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * El oxígeno: cada flujo es un servicio que se cobra por hora y «se resta
+ * del mismo tanque» (Mauricio). Su receta dice cuántos litros gasta cada
+ * hora; sale de donde está el oxígeno, no del laboratorio
+ * (`estanteDelGasto()`). Lo demás es igual que con los kits.
  *
  * 🔴 Corre DENTRO de la transacción del cargo, después del candado de la
  * cuenta, y toma los candados en el orden de siempre: cuenta → costo →
@@ -81,19 +92,22 @@ final class GastosDelServicio
             return;
         }
 
-        $almacen = $this->almacenDelLaboratorio($cargo->sede_id);
-
-        if (! $almacen instanceof Almacen) {
-            throw CargoException::sinAlmacenDelLaboratorio($examen->nombre);
-        }
-
         /*
-         * Dos glucosas en la misma línea gastan dos pruebas.
+         * Dos glucosas en la misma línea gastan dos pruebas; tres horas de
+         * oxígeno, tres veces los litros de una.
          */
         $veces = Decimal::de($cargo->cantidad);
 
         foreach ($recetas as $receta) {
             $insumo = $receta->insumo;
+            $almacen = $this->estanteDelGasto($examen, $insumo, $cargo->sede_id);
+
+            if (! $almacen instanceof Almacen) {
+                throw self::esDelLaboratorio($examen)
+                    ? CargoException::sinAlmacenDelLaboratorio($examen->nombre)
+                    : CargoException::insumoSinAlmacen($examen->nombre, $insumo->nombre);
+            }
+
             $cantidad = $receta->cantidadDecimal()->por($veces);
 
             if (self::seAnotaSinContar($insumo)) {
@@ -186,7 +200,7 @@ final class GastosDelServicio
         /** @var Collection<int, ConsumoDeServicio> $recetas */
         $recetas = ConsumoDeServicio::query()
             ->whereHas('insumo')
-            ->with('insumo')
+            ->with(['insumo', 'item'])
             ->whereIn('item_id', $itemIds)
             ->get();
 
@@ -194,42 +208,105 @@ final class GastosDelServicio
             return [];
         }
 
-        $almacen = $this->almacenDelLaboratorio($sedeId);
-
-        if (! $almacen instanceof Almacen) {
-            $sinAlmacen = [];
-
-            foreach ($recetas as $receta) {
-                $sinAlmacen[(int) $receta->item_id] = 'Esta sede no tiene almacén de laboratorio.';
-            }
-
-            return $sinAlmacen;
-        }
-
-        $contados = array_values($recetas
-            ->filter(fn (ConsumoDeServicio $receta): bool => ! self::seAnotaSinContar($receta->insumo))
-            ->pluck('insumo_id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->unique()
-            ->all());
-
-        $hay = $this->usablesEn($contados, $almacen);
-
         $faltan = [];
 
+        /*
+         * El estante de cada receta se pregunta una vez —el del laboratorio
+         * para todos los exámenes; el de cada insumo, una vez por insumo— y
+         * lo que hay se pregunta una vez por estante, con todos sus insumos
+         * juntos: el buscador sigue en un puñado de consultas aunque marque
+         * veinte exámenes.
+         */
+        $estantes = [];
+        $porEstante = [];
+        $pendientes = [];
+
         foreach ($recetas as $receta) {
+            $examen = $receta->item;
+
+            if (! $examen instanceof Item) {
+                continue;
+            }
+
+            $clave = self::esDelLaboratorio($examen) ? 'laboratorio' : 'insumo-'.$receta->insumo_id;
+
+            if (! array_key_exists($clave, $estantes)) {
+                $estantes[$clave] = $this->estanteDelGasto($examen, $receta->insumo, $sedeId);
+            }
+
+            $almacen = $estantes[$clave];
+
+            if (! $almacen instanceof Almacen) {
+                $faltan[(int) $receta->item_id] = self::esDelLaboratorio($examen)
+                    ? 'Esta sede no tiene almacén de laboratorio.'
+                    : '«'.$receta->insumo->nombre.'» no está en ningún almacén de esta sede.';
+
+                continue;
+            }
+
             if (self::seAnotaSinContar($receta->insumo)) {
                 continue;
             }
 
-            $disponible = Decimal::de($hay[(int) $receta->insumo_id] ?? '0');
+            $porEstante[(int) $almacen->id]['almacen'] = $almacen;
+            $porEstante[(int) $almacen->id]['insumos'][] = (int) $receta->insumo_id;
+            $pendientes[] = ['receta' => $receta, 'examen' => $examen, 'almacen' => $almacen];
+        }
+
+        $hay = [];
+
+        foreach ($porEstante as $almacenId => $grupo) {
+            $hay[$almacenId] = $this->usablesEn(array_values(array_unique($grupo['insumos'])), $grupo['almacen']);
+        }
+
+        foreach ($pendientes as ['receta' => $receta, 'examen' => $examen, 'almacen' => $almacen]) {
+            $disponible = Decimal::de($hay[(int) $almacen->id][(int) $receta->insumo_id] ?? '0');
 
             if ($disponible->menorQue($receta->cantidadDecimal())) {
-                $faltan[(int) $receta->item_id] = 'No quedan pruebas de «'.$receta->insumo->nombre.'» en '.$almacen->nombre.'.';
+                $faltan[(int) $receta->item_id] = self::esDelLaboratorio($examen)
+                    ? 'No quedan pruebas de «'.$receta->insumo->nombre.'» en '.$almacen->nombre.'.'
+                    : 'No queda «'.$receta->insumo->nombre.'» en '.$almacen->nombre.'.';
             }
         }
 
         return $faltan;
+    }
+
+    /**
+     * De qué estante sale lo que gasta este ítem (2-dic-2026).
+     *
+     * El examen de laboratorio, del estante del laboratorio, como siempre
+     * (16-nov-2026). Cualquier otro servicio —la hora de oxígeno, que «se
+     * resta del mismo tanque»— de donde está lo que gasta:
+     *
+     *   · en stock infinito, del primer almacén de su «Dónde hay»;
+     *   · con existencia real, del que más tiene en la sede.
+     *
+     * Si no está en ningún lado, del primer almacén vigente de la sede:
+     * `consumos_de_cargo.almacen_id` no admite nulo, y un gasto que solo se
+     * anota no puede trabar el cobro. Con existencia real, de ahí no va a
+     * alcanzar y el cargo se cae con el motivo. Nulo solo si la sede no
+     * tiene almacenes.
+     */
+    public function estanteDelGasto(Item $examen, Item $insumo, int $sedeId): ?Almacen
+    {
+        if (self::esDelLaboratorio($examen)) {
+            return $this->almacenDelLaboratorio($sedeId);
+        }
+
+        $id = self::seAnotaSinContar($insumo)
+            ? $this->dondeEstaEn($insumo, $sedeId)
+            : $this->dondeHayMasEn($insumo, $sedeId);
+
+        $consulta = Almacen::query()
+            ->deTodasLasSedes()
+            ->where('sede_id', $sedeId)
+            ->vigentes();
+
+        $almacen = $id === null ? null : (clone $consulta)->whereKey($id)->first();
+        $almacen ??= $consulta->orderBy('id')->first();
+
+        return $almacen instanceof Almacen ? $almacen : null;
     }
 
     /**
@@ -249,6 +326,51 @@ final class GastosDelServicio
     }
 
     // ── Por dentro ────────────────────────────────────────────────────
+
+    /**
+     * El examen de laboratorio gasta del estante del laboratorio; todo lo
+     * demás, de donde está lo que gasta.
+     */
+    private static function esDelLaboratorio(Item $examen): bool
+    {
+        return $examen->tipo === TipoItem::EstudioLaboratorio;
+    }
+
+    /**
+     * El primer almacén del «Dónde hay» del insumo en la sede, o nulo.
+     */
+    private function dondeEstaEn(Item $insumo, int $sedeId): ?int
+    {
+        $id = UbicacionDeProducto::query()
+            ->deTodasLasSedes()
+            ->abiertas()
+            ->where('item_id', $insumo->id)
+            ->where('sede_id', $sedeId)
+            ->orderBy('almacen_id')
+            ->value('almacen_id');
+
+        return is_numeric($id) ? (int) $id : null;
+    }
+
+    /**
+     * El almacén de la sede donde más hay del insumo, o nulo si no hay en
+     * ninguno.
+     */
+    private function dondeHayMasEn(Item $insumo, int $sedeId): ?int
+    {
+        $fila = Existencia::query()
+            ->join('almacenes', 'existencias.almacen_id', '=', 'almacenes.id')
+            ->where('existencias.item_id', $insumo->id)
+            ->where('almacenes.sede_id', $sedeId)
+            ->selectRaw('existencias.almacen_id, sum(existencias.cantidad) as cantidad')
+            ->groupBy('existencias.almacen_id')
+            ->orderByDesc('cantidad')
+            ->orderBy('existencias.almacen_id')
+            ->toBase()
+            ->first();
+
+        return $fila !== null && is_numeric($fila->almacen_id) ? (int) $fila->almacen_id : null;
+    }
 
     /**
      * Lo que se anota sin mirar el estante: el kit en stock infinito, y lo
@@ -302,13 +424,24 @@ final class GastosDelServicio
         }
 
         if (! $pendiente->esCero() && ! $pendiente->esNegativo()) {
-            throw CargoException::sinPruebas(
-                examen: $examen->nombre,
-                insumo: $insumo->nombre,
-                almacen: $almacen->nombre,
-                hacen: ItemPresentacion::sinCerosDeMas($cantidad->redondeado(4)),
-                hay: ItemPresentacion::sinCerosDeMas($cantidad->restar($pendiente)->redondeado(4)),
-            );
+            $hacen = ItemPresentacion::sinCerosDeMas($cantidad->redondeado(4));
+            $hay = ItemPresentacion::sinCerosDeMas($cantidad->restar($pendiente)->redondeado(4));
+
+            throw self::esDelLaboratorio($examen)
+                ? CargoException::sinPruebas(
+                    examen: $examen->nombre,
+                    insumo: $insumo->nombre,
+                    almacen: $almacen->nombre,
+                    hacen: $hacen,
+                    hay: $hay,
+                )
+                : CargoException::noAlcanzaElInsumo(
+                    servicio: $examen->nombre,
+                    insumo: $insumo->nombre,
+                    almacen: $almacen->nombre,
+                    hacen: $hacen,
+                    hay: $hay,
+                );
         }
 
         foreach ($tomas as $toma) {
@@ -318,7 +451,7 @@ final class GastosDelServicio
                 almacen: $almacen,
                 tipo: TipoMovimiento::SalidaPorConsumoDeServicio,
                 cantidad: $toma['cantidad'],
-                motivo: 'Examen '.$examen->nombre,
+                motivo: (self::esDelLaboratorio($examen) ? 'Examen ' : 'Cargo de ').$examen->nombre,
                 referencia: (string) $cargo->id,
                 ocurridoEn: $cargo->ocurrido_en,
                 costoUnitario: $costo,
