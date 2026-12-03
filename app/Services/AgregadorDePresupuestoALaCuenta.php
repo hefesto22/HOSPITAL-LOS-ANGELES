@@ -64,6 +64,78 @@ final class AgregadorDePresupuestoALaCuenta
     ) {}
 
     /**
+     * ─────────────────────────────────────────────────────────────────
+     * LA COTIZACIÓN VA A LA CUENTA QUE SE ELIGE (Mauricio, 3-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * «Agregar a la cuenta» de una cotización que no tiene ingreso —la
+     * que se hizo a nombre de alguien sin registrar, o la de un paciente
+     * que todavía no estaba internado— pide la cuenta abierta del
+     * paciente. El paciente se registra bien y la cuenta se abre donde
+     * siempre (Pacientes, Cuentas abiertas: ahí está el buscador de
+     * duplicados); acá solo se elige.
+     *
+     * Amarrar y asentar van en UNA transacción: si el cargo no entra, la
+     * cotización no queda a nombre de un paciente sin estar en su cuenta.
+     * Al amarrarla, el nombre escrito a mano se va: la cotización pasa a
+     * ser del paciente (CHECK `presupuestos_paciente_o_nombre`).
+     */
+    public function agregarEn(Presupuesto $presupuesto, Cuenta $cuenta): ?Cargo
+    {
+        return DB::transaction(function () use ($presupuesto, $cuenta): ?Cargo {
+            $cuenta = Cuenta::query()->whereKey($cuenta->id)->lockForUpdate()->firstOrFail();
+            $presupuesto->refresh();
+
+            if (! $presupuesto->estado->esEditable()) {
+                throw PresupuestoException::yaNoSeToca($presupuesto->etiquetaDelEstado());
+            }
+
+            if ($cuenta->estado !== EstadoCuenta::Abierta) {
+                throw PresupuestoException::laCuentaYaNoEstaAbierta($cuenta->numero);
+            }
+
+            if ($cuenta->sede_id !== $presupuesto->sede_id) {
+                throw PresupuestoException::laCuentaEsDeOtraSede($cuenta->numero);
+            }
+
+            $ingreso = $cuenta->encuentro;
+
+            if ($presupuesto->persona_id !== null && $presupuesto->persona_id !== $ingreso->persona_id) {
+                throw PresupuestoException::laCuentaEsDeOtroPaciente(
+                    $presupuesto->nombreDelCliente(),
+                    $ingreso->persona->nombreCompleto(),
+                );
+            }
+
+            $presupuesto->update([
+                'expediente_id' => $ingreso->expediente_id,
+                'persona_id'    => $ingreso->persona_id,
+                'encuentro_id'  => $ingreso->id,
+                'a_nombre_de'   => null,
+            ]);
+
+            return $this->sincronizar($presupuesto->refresh());
+        });
+    }
+
+    /**
+     * La cuenta abierta del ingreso al que ya está amarrado el
+     * presupuesto, o nulo: sin ella, «Agregar a la cuenta» pide elegir
+     * una (`agregarEn()`).
+     */
+    public function cuentaAbiertaDelIngreso(Presupuesto $presupuesto): ?Cuenta
+    {
+        if ($presupuesto->encuentro_id === null) {
+            return null;
+        }
+
+        return Cuenta::query()
+            ->where('encuentro_id', $presupuesto->encuentro_id)
+            ->where('estado', EstadoCuenta::Abierta->value)
+            ->first();
+    }
+
+    /**
      * Agrega el paquete, o lo pone al día si el presupuesto cambió.
      *
      * Devuelve el cargo vigente del paquete, o `null` si el presupuesto

@@ -7,10 +7,12 @@ use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PresupuestoException;
 use App\Filament\Resources\Presupuestos\Pages\CreatePresupuesto;
 use App\Filament\Resources\Presupuestos\Pages\EditPresupuesto;
+use App\Filament\Resources\Presupuestos\Pages\ListPresupuestos;
 use App\Filament\Resources\Presupuestos\PresupuestoResource;
 use App\Filament\Resources\Presupuestos\RelationManagers\RenglonesRelationManager;
 use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
 use App\Models\Convenio;
+use App\Models\Encuentro;
 use App\Models\Expediente;
 use App\Models\Item;
 use App\Models\PlantillaPresupuesto;
@@ -239,7 +241,7 @@ it('🔴 lo que no es de un paciente no llega a una cuenta', function (): void {
 
     expect(fn () => app(AgregadorDePresupuestoALaCuenta::class)->sincronizar($cotizacion))
         ->toThrow(PresupuestoException::class, 'no es un paciente registrado');
-})->note('El botón «Agregar a la cuenta» dice qué hacer: registrarlo, abrirle la cuenta y elegirlo en «Datos del presupuesto».');
+})->note('El servicio dice qué hacer: registrarlo, abrirle la cuenta y elegirla en «Agregar a la cuenta».');
 
 /*
 |--------------------------------------------------------------------------
@@ -383,6 +385,72 @@ it('🔴 un medicamento con stock infinito se cotiza aunque no tenga existencia'
 
 /*
 |--------------------------------------------------------------------------
+| Pasarla a la cuenta (Mauricio, 3-dic-2026)
+|--------------------------------------------------------------------------
+|
+| «El botón de guardar datos es solo cuando la cotización se pasa a
+| cuenta, y ahí sí pide que registre correctamente al paciente». El
+| paciente se registra y la cuenta se abre donde siempre; «Agregar a la
+| cuenta» pide su cuenta abierta y amarra la cotización en el mismo paso.
+*/
+
+it('al pasarla a la cuenta pide la cuenta abierta y la amarra al paciente en el mismo paso', function (): void {
+    $cuenta = unaCuentaCon(contadoDeLaCotizacion());
+    $sede = Sede::query()->findOrFail($cuenta->sede_id);
+    $cotizacion = cotizacionAUnNombre($sede, 'juan perez');
+    renglonDeLaCotizacion($cotizacion, 'HEMOGRAMA', '380.00');
+    quienCotiza('caja', $sede);
+
+    Livewire::test(EditPresupuesto::class, ['record' => $cotizacion->getRouteKey()])
+        ->callAction('agregar_a_la_cuenta', data: ['cuenta_id' => $cuenta->id])
+        ->assertHasNoActionErrors();
+
+    $cotizacion->refresh();
+    $ingreso = Encuentro::query()->findOrFail($cuenta->encuentro_id);
+
+    expect($cotizacion->estado)->toBe(EstadoPresupuesto::Agregado)
+        ->and($cotizacion->encuentro_id)->toBe($ingreso->id)
+        ->and($cotizacion->persona_id)->toBe($ingreso->persona_id)
+        ->and($cotizacion->expediente_id)->toBe($ingreso->expediente_id)
+        ->and($cotizacion->a_nombre_de)->toBeNull()
+        ->and(app(AgregadorDePresupuestoALaCuenta::class)->cargoVigente($cotizacion)?->cuenta_id)->toBe($cuenta->id);
+});
+
+it('🔴 la cotizacion de un paciente no se pasa a la cuenta de otro', function (): void {
+    $cuentaDeOtro = unaCuentaCon(contadoDeLaCotizacion());
+    $sede = Sede::query()->findOrFail($cuentaDeOtro->sede_id);
+    $cotizacion = app(CotizadorDePresupuesto::class)->abrirBorrador(
+        expediente: Expediente::factory()->create(['sede_id' => $sede->id]),
+        convenio: contadoDeLaCotizacion(),
+        sede: $sede,
+        titulo: 'cotización',
+    );
+    renglonDeLaCotizacion($cotizacion, 'HEMOGRAMA', '380.00');
+
+    expect(fn () => app(AgregadorDePresupuestoALaCuenta::class)->agregarEn($cotizacion, $cuentaDeOtro))
+        ->toThrow(PresupuestoException::class, 'Elegí una cuenta de ese paciente');
+
+    $cotizacion->refresh();
+
+    expect($cotizacion->encuentro_id)->toBeNull()
+        ->and($cotizacion->estado)->toBe(EstadoPresupuesto::Borrador);
+});
+
+it('🔴 ni a una cuenta que ya se cerro', function (): void {
+    $cuenta = unaCuentaCon(contadoDeLaCotizacion());
+    $sede = Sede::query()->findOrFail($cuenta->sede_id);
+    $cotizacion = cotizacionAUnNombre($sede);
+    renglonDeLaCotizacion($cotizacion, 'HEMOGRAMA', '380.00');
+    DB::table('cuentas')->where('id', $cuenta->id)->update(['estado' => 'cerrada', 'cerrada_en' => now()]);
+
+    expect(fn () => app(AgregadorDePresupuestoALaCuenta::class)->agregarEn($cotizacion, $cuenta))
+        ->toThrow(PresupuestoException::class, 'ya no está abierta');
+
+    expect($cotizacion->refresh()->a_nombre_de)->toBe('JUAN PEREZ');
+});
+
+/*
+|--------------------------------------------------------------------------
 | El papel
 |--------------------------------------------------------------------------
 */
@@ -409,6 +477,32 @@ it('🔴 el papel lo abre solo quien puede ver el presupuesto', function (): voi
     quienCotiza('bodega', $sede);
 
     $this->get(route('presupuestos.imprimir', $cotizacion))->assertForbidden();
+});
+
+it('imprimirla la marca como enviada', function (): void {
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizacionAUnNombre($sede);
+    $cajera = quienCotiza('caja', $sede);
+
+    /*
+     * El modal se queda abierto para que salga el diálogo de impresión
+     * (`halt()`). No tiene formulario: `assertHasNoActionErrors()`
+     * buscaría uno y revienta.
+     */
+    Livewire::test(EditPresupuesto::class, ['record' => $cotizacion->getRouteKey()])
+        ->callAction('imprimir')
+        ->assertActionMounted('imprimir');
+
+    $cotizacion->refresh();
+
+    expect($cotizacion->fueEnviado())->toBeTrue()
+        ->and($cotizacion->enviado_por)->toBe($cajera->id);
+})->note('Mauricio, 3-dic-2026: «una vez se imprima, cambia a estado enviada».');
+
+it('la lista abre en Vigentes', function (): void {
+    quienCotiza('caja', Sede::factory()->create());
+
+    Livewire::test(ListPresupuestos::class)->assertSet('activeTab', 'vigentes');
 });
 
 /*

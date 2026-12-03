@@ -14,10 +14,6 @@ use App\Filament\Resources\Presupuestos\Actions\ImprimirPresupuestoAction;
 use App\Filament\Resources\Presupuestos\PresupuestoResource;
 use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
 use App\Filament\Schemas\Components\CampoMayusculas;
-use App\Models\Convenio;
-use App\Models\Encuentro;
-use App\Models\Expediente;
-use App\Models\PlantillaPresupuesto;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
 use App\Services\AgregadorDePresupuestoALaCuenta;
@@ -28,11 +24,9 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Width;
-use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\On;
-use RuntimeException;
 use Throwable;
 
 class EditPresupuesto extends EditRecord
@@ -51,13 +45,12 @@ class EditPresupuesto extends EditRecord
      */
     protected function getHeaderActions(): array
     {
+        /*
+         * Sin «Guardar datos» (Mauricio, 3-dic-2026): los datos se ponen
+         * al crear la cotización, y el paciente se amarra al pasarla a la
+         * cuenta, eligiendo su cuenta abierta (`AgregarALaCuentaAction`).
+         */
         return [
-            $this->getSaveFormAction()
-                ->formId('form')
-                ->label('Guardar datos')
-                ->icon(Heroicon::OutlinedCheck)
-                ->color('gray')
-                ->visible(fn (): bool => $this->esBorrador()),
             ImprimirPresupuestoAction::make()->outlined(),
             AgregarALaCuentaAction::make(),
             GuardarComoPlantillaAction::make(),
@@ -73,24 +66,24 @@ class EditPresupuesto extends EditRecord
     }
 
     /**
-     * 🔴 UN EMITIDO SE VE, PERO NO SE TOCA.
+     * 🔴 LOS DATOS SE LEEN, NO SE EDITAN ACÁ (Mauricio, 3-dic-2026).
      *
-     * No se bloquea la PÁGINA —hay que poder abrir el papel que la
-     * familia tiene en la mano, y el botón de revisarlo vive acá—: lo que
-     * se bloquea es la EDICIÓN. El formulario entra deshabilitado y el
-     * botón de guardar del encabezado no se dibuja.
+     * A nombre de quién, el pagador y el título se ponen al crear la
+     * cotización. Después cambia solo lo que tiene su botón: los
+     * renglones, el estado (Vigente · Enviado · Anulado) y, al pasarla a
+     * la cuenta, el paciente. El formulario entra deshabilitado siempre;
+     * el resumen y la franja del estado son HTML y siguen funcionando.
      *
-     * Las líneas ya las defiende un trigger de la base. El encabezado no
-     * tiene trigger, y cambiarle el pagador a un presupuesto firmado
-     * dejaría un documento que dice una cosa y se calculó con otra.
+     * Cambiarle el pagador a una cotización ya cotizada dejaría renglones
+     * con precios de un convenio bajo el nombre de otro.
      */
     public function form(Schema $schema): Schema
     {
-        return PresupuestoForm::configure($schema)->disabled(fn (): bool => ! $this->esBorrador());
+        return PresupuestoForm::configure($schema)->disabled();
     }
 
     /**
-     * Sin botones al pie: guardar vive en el encabezado.
+     * Sin botones al pie: no hay nada que guardar.
      *
      * @return array<int, mixed>
      */
@@ -128,70 +121,13 @@ class EditPresupuesto extends EditRecord
     }
 
     /**
-     * ⚠️ El encabezado no se guarda con un `update($data)` a secas: la
-     * persona tiene que seguir al expediente, y el paciente y el nombre
-     * escrito a mano no pueden quedar los dos (3-dic-2026). Lo arma
-     * `CotizadorDePresupuesto::cambiarDatos()`.
-     *
-     * Lo que está escondido no llega en `$data` (§9.M15): con «Escribir
-     * el nombre» no viene el paciente, y con «Paciente registrado» no
-     * viene el nombre.
+     * Los datos no se editan acá (3-dic-2026): el `save()` que Livewire
+     * deja llamar desde el navegador no cambia nada, aunque no haya botón.
      *
      * @param array<string, mixed> $data
      */
     protected function handleRecordUpdate(Model $record, array $data): Model
     {
-        if (! $record instanceof Presupuesto) {
-            return $record;
-        }
-
-        abort_unless(Gate::allows('update', $record), 403);
-
-        $deUnPaciente = ($data['para_quien'] ?? null) === PresupuestoForm::A_UN_PACIENTE;
-
-        $expediente = $deUnPaciente && is_numeric($data['expediente_id'] ?? null)
-            ? Expediente::query()->find((int) $data['expediente_id'])
-            : null;
-
-        $encuentro = is_numeric($data['encuentro_id'] ?? null)
-            ? Encuentro::query()->find((int) $data['encuentro_id'])
-            : null;
-
-        $plantilla = is_numeric($data['plantilla_id'] ?? null)
-            ? PlantillaPresupuesto::query()->find((int) $data['plantilla_id'])
-            : null;
-
-        $convenio = is_numeric($data['convenio_id'] ?? null)
-            ? Convenio::query()->find((int) $data['convenio_id'])
-            : null;
-
-        try {
-            if (! $convenio instanceof Convenio) {
-                throw new RuntimeException('Elegí el pagador: de ahí salen los precios.');
-            }
-
-            return app(CotizadorDePresupuesto::class)->cambiarDatos(
-                presupuesto: $record,
-                expediente: $expediente instanceof Expediente ? $expediente : null,
-                convenio: $convenio,
-                titulo: is_string($data['titulo'] ?? null) ? $data['titulo'] : PresupuestoForm::TITULO_POR_DEFECTO,
-                encuentro: $encuentro instanceof Encuentro ? $encuentro : null,
-                plantilla: $plantilla instanceof PlantillaPresupuesto ? $plantilla : null,
-                notas: is_string($data['notas'] ?? null) ? $data['notas'] : null,
-                aNombreDe: is_string($data['a_nombre_de'] ?? null) ? $data['a_nombre_de'] : null,
-                telefono: is_string($data['telefono'] ?? null) ? $data['telefono'] : null,
-            );
-        } catch (RuntimeException $e) {
-            Notification::make()
-                ->danger()
-                ->title('No se guardó')
-                ->body($e->getMessage())
-                ->persistent()
-                ->send();
-
-            $this->halt();
-        }
-
         return $record;
     }
 
@@ -479,13 +415,5 @@ class EditPresupuesto extends EditRecord
         $id = auth()->id();
 
         return is_numeric($id) ? (int) $id : null;
-    }
-
-    private function esBorrador(): bool
-    {
-        $registro = $this->getRecord();
-
-        return $registro instanceof Presupuesto
-            && $registro->estado === EstadoPresupuesto::Borrador;
     }
 }

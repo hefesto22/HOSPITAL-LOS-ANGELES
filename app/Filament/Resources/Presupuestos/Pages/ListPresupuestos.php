@@ -36,13 +36,14 @@ class ListPresupuestos extends ListRecords
      * no es un estado de la base: es la vigente que ya tiene marca de
      * entregada (`enviado_en`).
      *
+     * Abre en «Vigentes», que es lo que se trabaja; «Todos» va al final
+     * (Mauricio, 3-dic-2026).
+     *
      * @return array<string, Tab>
      */
     public function getTabs(): array
     {
         return [
-            'todos' => Tab::make('Todos'),
-
             'vigentes' => Tab::make('Vigentes')
                 ->icon(Heroicon::OutlinedCheckCircle)
                 ->modifyQueryUsing(fn (Builder $query): Builder => $query
@@ -62,6 +63,13 @@ class ListPresupuestos extends ListRecords
             'anulados' => Tab::make('Anulados')
                 ->icon(Heroicon::OutlinedXCircle)
                 ->modifyQueryUsing(fn (Builder $query): Builder => $query->where('estado', EstadoPresupuesto::Anulado->value)),
+
+            'todos' => Tab::make('Todos'),
         ];
+    }
+
+    public function getDefaultActiveTab(): string|int|null
+    {
+        return 'vigentes';
     }
 }

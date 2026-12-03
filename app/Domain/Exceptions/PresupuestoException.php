@@ -75,8 +75,37 @@ final class PresupuestoException extends SihlaException
     {
         return new self(
             "Este presupuesto está a nombre de {$nombre}, que no es un paciente registrado. Registralo en "
-            .'«Pacientes», abrile la cuenta, y acá en «Datos del presupuesto» elegí «Un paciente registrado» '
-            .'y su ingreso.'
+            .'«Pacientes», abrile la cuenta en «Cuentas abiertas», y elegila en «Agregar a la cuenta».'
+        );
+    }
+
+    /**
+     * La cuenta elegida para la cotización se cerró o se anuló mientras
+     * el modal estaba abierto.
+     */
+    public static function laCuentaYaNoEstaAbierta(string $numero): self
+    {
+        return new self("La cuenta {$numero} ya no está abierta. Elegí otra, o abrila de nuevo en «Cuentas abiertas».");
+    }
+
+    /**
+     * La cotización y la cuenta son de sedes distintas: cada sede cobra
+     * con sus precios y sus correlativos (§8.1).
+     */
+    public static function laCuentaEsDeOtraSede(string $numero): self
+    {
+        return new self("La cuenta {$numero} es de otra sede. La cotización solo va a una cuenta de su misma sede.");
+    }
+
+    /**
+     * La cotización ya era de un paciente registrado y la cuenta es de
+     * otro: pasarla movería lo cotizado a la persona equivocada.
+     */
+    public static function laCuentaEsDeOtroPaciente(string $delPresupuesto, string $deLaCuenta): self
+    {
+        return new self(
+            "Esta cotización es de {$delPresupuesto} y la cuenta es de {$deLaCuenta}. Elegí una cuenta de "
+            .'ese paciente.'
         );
     }
 }

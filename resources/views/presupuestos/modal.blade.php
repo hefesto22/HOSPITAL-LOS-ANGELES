@@ -7,6 +7,10 @@
     encoge con `scale()` hasta lo que quepa, y se imprime con
     `contentWindow.print()` para no mandar el panel entero a la impresora.
 
+    El botón «Imprimir» es el del pie del modal y no uno de acá: antes de
+    imprimir marca la cotización como enviada (`ImprimirPresupuestoAction`),
+    y busca este iframe por `data-papel-de-la-cotizacion`.
+
     ⚠️ El CSS va acá adentro: el del panel viene precompilado y las clases
     de Tailwind que no usa no existen (§9.A7).
 --}}
@@ -42,23 +46,11 @@
             this.alto = marco.clientHeight / this.escala;
             this.desplazamiento = Math.max(0, (marco.clientWidth - this.ANCHO * this.escala) / 2);
         },
-
-        imprimir() {
-            const marco = this.$refs.papel;
-
-            if (! marco?.contentWindow) {
-                return;
-            }
-
-            marco.contentWindow.focus();
-            marco.contentWindow.print();
-        },
     }"
     class="sihla-vista-cotizacion"
 >
     <style>
         .sihla-vista-cotizacion { display: flex; flex-direction: column; gap: .75rem; }
-        .sihla-vista-cotizacion .sihla-acciones { display: flex; justify-content: flex-end; }
         .sihla-vista-cotizacion .sihla-marco {
             position: relative;
             overflow: hidden;
@@ -83,15 +75,10 @@
         }
     </style>
 
-    <div class="sihla-acciones">
-        <x-filament::button icon="heroicon-o-printer" x-on:click="imprimir()">
-            Imprimir
-        </x-filament::button>
-    </div>
-
     <div class="sihla-marco" x-ref="marco">
         <iframe
             x-ref="papel"
+            data-papel-de-la-cotizacion
             src="{{ route('presupuestos.imprimir', ['presupuesto' => $presupuesto, 'incrustada' => 1]) }}"
             title="Cotización {{ $presupuesto->numero }}"
             class="sihla-papel"
