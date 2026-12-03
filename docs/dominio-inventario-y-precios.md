@@ -414,6 +414,24 @@ Un envase tiene que decir cuántas unidades trae: es lo que deja llevar el karde
 
 Los 301 renglones de la hoja son 301 productos. `catalogo:insumos` lo hace con `SIN_PROPORCION`; si la hoja trae una forma de más o le falta una, ese renglón no entra.
 
+### 4.11 Con 0 % el precio es el escrito, al centavo — DECIDIDO Y CONSTRUIDO (3-dic-2026)
+
+> **Mauricio:** «precio exacto», al ver que la pestaña de medicamentos subía 70 de sus 88 precios (AERO OM 40MG L 13.93 → L 14.00, su caja L 3,482.42 → L 3,483).
+
+Los escalones de `RedondeoDePrecio` (L 0.05 / L 0.50 / L 1) son para una lista **calculada** —el mínimo dividido por lo que el precio cubre del descuento de ley— que sale con fracciones. Con **0 %** en «Márgenes y recargos» no hay nada que calcular: lo que escribió el hospital es el precio de todos, y subirlo era cobrar de más. `RedondeoDePrecio::listaDesde()` decide: con divisor 1, la lista es el mínimo llevado al centavo; con cualquier otro porcentaje, dividido y por escalones como antes.
+
+Los insumos ya cargados con centavos (aguja de anestesia L 269.50 → L 270) se corrigen con `precios:seguir-el-descuento --siempre --porque=…`: el reajuste recalcula desde el mínimo guardado y reescribe solo lo que cambia (§4.7).
+
+### 4.12 La pestaña de medicamentos — CARGADA CON `catalogo:medicamentos` (3-dic-2026)
+
+La pestaña «Productos» de la hoja se carga igual que la de insumos: los dos comandos comparten `CargaDeLaListaDeFarmacia` y cada uno dice su tipo, su copia de la hoja (`database/data/`) y lo que la hoja trae mal. Tipo MEDICAMENTO, ISV exento (Art. 15 b).
+
+- **FENTANILO 0.05MG/ML son dos productos.** Mauricio: «el frasco trae 10 ml y el ml se vende a 106.70, y la ampolla trae 10 ml y cuesta 1980, pero solo se vende completa». Dos envases del mismo tamaño con precios distintos no caben en un producto (el precio de cada envase sale del de la unidad). Queda `FENTANILO 0.05MG/ML` —se despacha el ML, con FRASCO X 10— y `FENTANILO 0.05MG/ML AMPOLLA 10ML`, que se despacha entera a L 1,980 (`separados()`).
+- **Ningún controlado todavía** (Mauricio: «normales por ahora»). Fentanilo, midazolam, clonazepam y tramadol lo son ante ARSA; marcados, no podrían ir en stock infinito y no se cobrarían hasta recibir su existencia. Se marcan cuando exista el libro de controlados.
+- **Nombres corregidos:** ATORVASTATINA, ASPIRINA 100MG, ACIDO TRANEXAMICO 100MG/ML AMP, ONDANSETRON (8 y 4 MG), ENGERIX-B 10 PEDIATRICA, SENOSIAIN PEDIATRICO.
+
+Los 89 renglones son 90 productos.
+
 ## 5. Convenios y seguros
 
 **Confirmado por Mauricio:** los seguros y el Hospital Militar tienen **precios propios e independientes** para habitación, camilla, servicios del hospital, laboratorio y radiografía. No son un porcentaje sobre el precio normal.

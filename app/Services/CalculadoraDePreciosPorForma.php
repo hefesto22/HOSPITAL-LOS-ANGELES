@@ -37,7 +37,8 @@ use Illuminate\Support\Collection;
  *   3. La lista: mínimo ÷ (1 − lo que el precio cubre del descuento de
  *      ley), redondeada HACIA ARRIBA (`RedondeoDePrecio`). Si cubre todo
  *      el de ley —40 % la cuarta edad—, L 120 → L 200 y la cuarta edad
- *      paga exactamente el mínimo.
+ *      paga exactamente el mínimo. Con 0 % no se redondea: la lista es el
+ *      mínimo, al centavo (3-dic-2026).
  *
  * ─────────────────────────────────────────────────────────────────────
  * 🔴 CUÁNTO DEL DESCUENTO VA EN EL PRECIO ES CONFIGURACIÓN (2-dic-2026)
@@ -266,7 +267,7 @@ final class CalculadoraDePreciosPorForma
          * exacto.
          */
         $minimo = Decimal::de($porUnidad->por($contenido)->por(Decimal::de('1')->sumar($recargo))->redondeado(2));
-        $lista = Monto::de($this->redondeo->haciaArriba($minimo->entre($divisor)));
+        $lista = Monto::de($this->redondeo->listaDesde($minimo, $divisor));
 
         $porEdad = self::loQuePagaCadaEdad($descuentosPorEdad, $lista);
 

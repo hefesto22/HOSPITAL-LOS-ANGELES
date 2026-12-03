@@ -31,10 +31,17 @@ use Illuminate\Console\Command;
  * Sin nada que empiece o termine hoy no hace nada; `--siempre` lo corre
  * igual, por ejemplo después de restaurar una base. Correrlo de más no
  * hace daño: lo que ya cuadra no se toca.
+ *
+ * `--porque` es para cuando lo que cambió no es un descuento sino la
+ * regla del precio —con 0 % dejó de redondearse, 3-dic-2026—: queda en el
+ * motivo de cada precio que se reescribe, en vez de un porqué averiguado
+ * que no dice nada.
  */
 class SeguirElDescuentoPorEdad extends Command
 {
-    protected $signature = 'precios:seguir-el-descuento {--siempre : Recalcular aunque hoy no cambie ningún descuento}';
+    protected $signature = 'precios:seguir-el-descuento
+        {--siempre : Recalcular aunque hoy no cambie ningún descuento}
+        {--porque= : Lo que cambió, para el motivo de cada precio que se reescribe}';
 
     protected $description = 'Recalcula los precios de farmacia cuando hoy empieza o termina un descuento por edad.';
 
@@ -60,7 +67,12 @@ class SeguirElDescuentoPorEdad extends Command
             return self::SUCCESS;
         }
 
-        $cambiaron = $reajustador->alDescuentoPorEdad($hoy);
+        $porQue = $this->option('porque');
+
+        $cambiaron = $reajustador->alDescuentoPorEdad(
+            $hoy,
+            porQue: is_string($porQue) && trim($porQue) !== '' ? mb_strtoupper(trim($porQue)) : null,
+        );
 
         $this->info("{$cambiaron} producto(s) cambiaron de precio.");
 

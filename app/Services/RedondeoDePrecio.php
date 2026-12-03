@@ -28,6 +28,18 @@ use App\Domain\ValueObjects\Decimal;
  * exactamente el mínimo. Redondear hacia abajo la deja pagando menos que
  * el mínimo, y Mauricio fue claro: menos de ahí es pérdida. Hacia arriba,
  * el redondeo solo puede dejar un poco más.
+ *
+ * ─────────────────────────────────────────────────────────────────────
+ * 🔴 CON 0 % NO SE REDONDEA: EL PRECIO ES EL ESCRITO (3-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * Los escalones son para una lista CALCULADA —el mínimo dividido por lo
+ * que el precio cubre del descuento de ley—, que sale con fracciones. Con
+ * 0 % en «Márgenes y recargos» no hay nada que calcular: el precio que
+ * escribió el hospital es el de todos, y subirlo era cobrar de más. La
+ * hoja de medicamentos traía 70 de 88 precios con centavos (AERO OM 40MG
+ * L 13.93 salía a L 14.00, su caja L 3,482.42 a L 3,483) y Mauricio pidió
+ * el precio exacto (`listaDesde()`).
  */
 final class RedondeoDePrecio
 {
@@ -36,6 +48,25 @@ final class RedondeoDePrecio
      * que quedar en dos decimales, y hacia arriba sigue siendo seguro.
      */
     private const CENTAVO = '0.01';
+
+    /**
+     * La lista de una forma desde su mínimo y lo que el precio cubre del
+     * descuento de ley (`$divisor` = 1 − lo que cubre).
+     *
+     * Con 0 % —divisor 1— la lista ES el mínimo, al centavo: es el precio
+     * que escribió el hospital. Con cualquier otro porcentaje, el mínimo
+     * dividido y hacia arriba por escalones, como siempre.
+     */
+    public function listaDesde(Decimal $minimo, Decimal $divisor): Decimal
+    {
+        if ($divisor->igualA('1')) {
+            return $minimo->mayorQue('0')
+                ? self::alSiguienteMultiplo($minimo, Decimal::de(self::CENTAVO))
+                : Decimal::cero();
+        }
+
+        return $this->haciaArriba($minimo->entre($divisor));
+    }
 
     public function haciaArriba(Decimal $monto): Decimal
     {

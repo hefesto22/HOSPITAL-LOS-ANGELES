@@ -18,6 +18,7 @@ use App\Models\Unidad;
 use App\Services\FijadorDeMargenObjetivo;
 use App\Services\PoliticaDeDescuentoComercial;
 use App\Services\ReajustadorDePrecios;
+use App\Services\RedondeoDePrecio;
 use App\Services\RegistradorDeProducto;
 use App\Services\ResumenDePrecios;
 use Carbon\CarbonInterface;
@@ -154,6 +155,24 @@ it('🔴 con 0 % lo escrito sale exacto, sin el centavo de más del recargo guar
     expect($precios['suelta']['lista'])->toBe('4.00')
         ->and($precios['caja']['lista'])->toBe('121.00');
 })->note('La hoja: L 4.00 la unidad y L 121.00 la caja de 100. El recargo de la suelta se guarda como 3.3058 y 1.21 × 3.3058 = 4.000018: hacia arriba eso era L 4.05. Se lleva al centavo antes de redondear.');
+
+it('🔴 con 0 % los centavos se respetan: no se redondea un precio que escribió el hospital', function (): void {
+    margenDelCubre('0.0000');
+
+    $precios = preciosDelCubre(jeringaDelCubre('AGUJA PARA ANESTESIA 18 SPINOCAN', '269.50', '3482.42'));
+
+    expect($precios['suelta']['lista'])->toBe('269.50')
+        ->and($precios['caja']['lista'])->toBe('3482.42');
+})->note('Mauricio (3-dic-2026): «precio exacto». Con los escalones, L 269.50 subía a L 270 y L 3,482.42 a L 3,483.');
+
+it('los escalones siguen para la lista calculada; con 0 % solo se lleva al centavo', function (): void {
+    $redondeo = app(RedondeoDePrecio::class);
+
+    expect($redondeo->listaDesde(Decimal::de('13.93'), Decimal::de('1'))->redondeado(2))->toBe('13.93')
+        ->and($redondeo->listaDesde(Decimal::de('3482.42'), Decimal::de('1'))->redondeado(2))->toBe('3482.42')
+        ->and($redondeo->listaDesde(Decimal::de('13.93'), Decimal::de('0.6'))->redondeado(2))->toBe('23.50')
+        ->and($redondeo->listaDesde(Decimal::de('297'), Decimal::de('0.8'))->redondeado(2))->toBe('372.00');
+})->note('13.93 ÷ 0.60 = 23.22, que debajo de L 100 sube al siguiente L 0.50. 297 ÷ 0.80 = 371.25, que sube al lempira.');
 
 // ── Cambiarlo recalcula ─────────────────────────────────────────────────
 
