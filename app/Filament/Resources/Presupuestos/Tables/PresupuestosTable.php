@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Presupuestos\Tables;
 
 use App\Domain\Enums\EstadoPresupuesto;
+use App\Filament\Resources\Presupuestos\Actions\ImprimirPresupuestoAction;
 use App\Models\Presupuesto;
 use Filament\Actions\EditAction;
+use Filament\Support\Enums\Size;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class PresupuestosTable
 {
@@ -25,12 +28,24 @@ class PresupuestosTable
                     ->searchable()
                     ->sortable(),
 
-                TextColumn::make('persona.primer_nombre')
-                    ->label('Paciente')
+                /*
+                 * A nombre de quién: el paciente registrado, o el nombre
+                 * escrito a mano de quien solo pidió la cotización
+                 * (3-dic-2026). Se busca por los dos.
+                 */
+                TextColumn::make('a_nombre_de')
+                    ->label('A nombre de')
                     ->weight('bold')
-                    ->searchable(['primer_nombre', 'primer_apellido'])
-                    ->state(fn (Presupuesto $record): string => $record->persona->nombreCompleto())
-                    ->description(fn (Presupuesto $record): string => $record->expediente->numero),
+                    ->state(fn (Presupuesto $record): string => $record->nombreDelCliente())
+                    ->description(fn (Presupuesto $record): string => self::debajoDelNombre($record))
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->where(
+                        fn (Builder $donde): Builder => $donde
+                            ->where('a_nombre_de', 'ilike', "%{$search}%")
+                            ->orWhereHas(
+                                'persona',
+                                fn (Builder $persona): Builder => $persona->where('nombre_busqueda', 'ilike', "%{$search}%")
+                            )
+                    )),
 
                 TextColumn::make('titulo')
                     ->label('Concepto')
@@ -45,8 +60,8 @@ class PresupuestosTable
                 TextColumn::make('estado')
                     ->label('Estado')
                     ->badge()
-                    ->formatStateUsing(fn (EstadoPresupuesto $state): string => $state->etiqueta())
-                    ->color(fn (EstadoPresupuesto $state): string => $state->color()),
+                    ->formatStateUsing(fn (Presupuesto $record): string => $record->etiquetaDelEstado())
+                    ->color(fn (Presupuesto $record): string => $record->colorDelEstado()),
 
                 TextColumn::make('total')
                     ->label('Presupuestado')
@@ -79,7 +94,7 @@ class PresupuestosTable
                     ->label('Vence')
                     ->date('d/m/Y')
                     ->placeholder('—')
-                    ->color(fn (Presupuesto $record): string => $record->estado === EstadoPresupuesto::Agregado
+                    ->color(fn (Presupuesto $record): string => $record->estado->esEditable()
                         && $record->estaVencido(now())
                             ? 'danger'
                             : 'gray')
@@ -93,9 +108,26 @@ class PresupuestosTable
                         ->all()),
             ])
             ->recordActions([
+                ImprimirPresupuestoAction::make()
+                    ->button()
+                    ->outlined()
+                    ->size(Size::Small),
                 EditAction::make()->label('Abrir'),
             ])
             ->emptyStateHeading('Todavía no hay presupuestos')
-            ->emptyStateDescription('Un presupuesto es lo que se le dice a la familia que va a costar. Muchas solo cuentan con ese número.');
+            ->emptyStateDescription('Una cotización de exámenes o el presupuesto de una cirugía: lo que se le dice a la persona que va a costar. Muchas solo cuentan con ese número.');
+    }
+
+    /**
+     * Debajo del nombre: el expediente del paciente, o que no está
+     * registrado y su teléfono si lo dejó.
+     */
+    private static function debajoDelNombre(Presupuesto $presupuesto): string
+    {
+        if ($presupuesto->esDeUnPaciente() && $presupuesto->expediente !== null) {
+            return $presupuesto->expediente->numero;
+        }
+
+        return 'Sin registrar'.(filled($presupuesto->telefono) ? ' · Tel. '.$presupuesto->telefono : '');
     }
 }

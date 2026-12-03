@@ -24,7 +24,9 @@
     <div class="psr-casilla psr-casilla-total">
         <div class="psr-cabeza">
             <span class="psr-rotulo">{{ $rotulo }}</span>
-            <span class="psr-estado" style="--c: {{ $colorEstado }}">{{ $estado }}</span>
+            @unless ($seguimiento)
+                <span class="psr-estado" style="--c: {{ $colorEstado }}">{{ $estado }}</span>
+            @endunless
         </div>
         <strong class="psr-grande">L {{ $total }}</strong>
 
@@ -46,6 +48,38 @@
             </button>
         @endif
     </div>
+
+    {{--
+        Vigente · Enviado · Anulado (Mauricio, 3-dic-2026). Cada botón abre
+        la acción de la página que hace el cambio; el que está puesto y los
+        de una anulada no hacen nada. Las acciones las arma
+        `PresupuestoForm::seguimiento()`: acá no se decide nada.
+    --}}
+    @if ($seguimiento)
+        <div class="psr-casilla psr-casilla-estado">
+            <span class="psr-rotulo">Estado</span>
+            <div class="psr-segmentos" role="group" aria-label="Estado de la cotización">
+                @foreach ($seguimiento['opciones'] as $opcion)
+                    <button
+                        type="button"
+                        @class(['psr-segmento', 'es-el-actual' => $opcion['actual']])
+                        style="--c: {{ $opcion['color'] }}"
+                        @if ($opcion['accion'])
+                            wire:click="mountAction('{{ $opcion['accion'] }}')"
+                        @else
+                            disabled
+                        @endif
+                        @if ($opcion['actual'])
+                            aria-pressed="true"
+                        @endif
+                    >{{ $opcion['etiqueta'] }}</button>
+                @endforeach
+            </div>
+            @if ($seguimiento['nota'])
+                <span class="psr-nota">{{ $seguimiento['nota'] }}</span>
+            @endif
+        </div>
+    @endif
 
     @if ($tope)
         <div class="psr-casilla psr-casilla-ancha">
@@ -105,6 +139,23 @@
     .psr-casilla-total { flex: 1 1 13rem; }
     .psr-casilla-ancha { flex: 2 1 15rem; }
     .psr-casilla-chica { flex: 1 1 9rem; }
+    .psr-casilla-estado { flex: 1 1 15rem; }
+
+    /* Los tres botones pegados, como un interruptor de tres posiciones. */
+    .psr-segmentos {
+        display: inline-flex; align-self: flex-start; border-radius: .55rem; overflow: hidden;
+        box-shadow: inset 0 0 0 1px rgb(212 212 216);
+    }
+    .psr-segmento {
+        padding: .32rem .8rem; border: 0; cursor: pointer; font-family: inherit;
+        font-size: .78rem; font-weight: 600; line-height: 1.2;
+        color: rgb(82 82 91); background: transparent;
+    }
+    .psr-segmento + .psr-segmento { box-shadow: inset 1px 0 0 rgb(212 212 216); }
+    .psr-segmento:hover:not(:disabled) { color: var(--c); background: color-mix(in srgb, var(--c) 8%, transparent); }
+    .psr-segmento:disabled { cursor: default; }
+    .psr-segmento:disabled:not(.es-el-actual) { opacity: .45; }
+    .psr-segmento.es-el-actual { color: #fff; background: var(--c); }
     .psr-cabeza { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
     .psr-rotulo {
         font-size: .68rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
@@ -140,4 +191,8 @@
     .dark .psr-barra { background: rgb(255 255 255 / .1); }
     .dark .psr-aviso { color: rgb(252 165 165); }
     .dark .psr-boton { color: #fbbf24; }
+    .dark .psr-segmentos { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .15); }
+    .dark .psr-segmento { color: rgb(212 212 216); }
+    .dark .psr-segmento + .psr-segmento { box-shadow: inset 1px 0 0 rgb(255 255 255 / .15); }
+    .dark .psr-segmento.es-el-actual { color: #fff; }
 </style>

@@ -48,8 +48,10 @@ use Illuminate\Support\Collection;
  * @property int $id
  * @property int $sede_id
  * @property string $numero
- * @property int $expediente_id
- * @property int $persona_id
+ * @property int|null $expediente_id
+ * @property int|null $persona_id
+ * @property string|null $a_nombre_de
+ * @property string|null $telefono
  * @property int|null $encuentro_id
  * @property int $convenio_id
  * @property int|null $plantilla_id
@@ -73,6 +75,8 @@ use Illuminate\Support\Collection;
  * @property string|null $notas
  * @property CarbonInterface|null $anulado_en
  * @property string|null $motivo_anulacion
+ * @property CarbonInterface|null $enviado_en
+ * @property int|null $enviado_por
  * @property int|null $created_by
  * @property int|null $updated_by
  */
@@ -90,6 +94,13 @@ class Presupuesto extends Model
         'numero',
         'expediente_id',
         'persona_id',
+
+        /*
+         * A nombre de quién, cuando no es un paciente registrado: el que
+         * solo pregunta cuánto le salen los exámenes (3-dic-2026).
+         */
+        'a_nombre_de',
+        'telefono',
         'encuentro_id',
         'convenio_id',
         'plantilla_id',
@@ -105,6 +116,8 @@ class Presupuesto extends Model
         'notas',
         'anulado_en',
         'motivo_anulacion',
+        'enviado_en',
+        'enviado_por',
 
         /*
          * Los totales SÍ van en fillable, al revés que en `cuentas`.
@@ -142,6 +155,7 @@ class Presupuesto extends Model
             'vence_el'   => 'date',
             'firmado_en' => 'datetime',
             'anulado_en' => 'datetime',
+            'enviado_en' => 'datetime',
             'lineas'     => 'integer',
         ];
     }
@@ -231,6 +245,71 @@ class Presupuesto extends Model
     public function responsable(): BelongsTo
     {
         return $this->belongsTo(Persona::class, 'responsable_persona_id');
+    }
+
+    /**
+     * Quién lo marcó como enviado.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function enviadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'enviado_por');
+    }
+
+    // ── A nombre de quién y en qué va ─────────────────────────────────
+
+    /**
+     * El nombre que va en el papel: el del paciente registrado, o el que
+     * se escribió a mano para quien solo vino a preguntar (3-dic-2026).
+     */
+    public function nombreDelCliente(): string
+    {
+        if ($this->persona_id !== null && $this->persona instanceof Persona) {
+            return $this->persona->nombreCompleto();
+        }
+
+        $nombre = trim((string) $this->a_nombre_de);
+
+        return $nombre === '' ? '—' : $nombre;
+    }
+
+    /**
+     * ¿Está a nombre de un paciente registrado? Sin él no se puede
+     * agregar a una cuenta: la cuenta es de un expediente.
+     */
+    public function esDeUnPaciente(): bool
+    {
+        return $this->expediente_id !== null;
+    }
+
+    public function fueEnviado(): bool
+    {
+        return $this->enviado_en !== null;
+    }
+
+    /**
+     * Lo que ve quien cotiza: «Vigente», «Enviado» o «Anulado» mientras
+     * es una cotización. «Enviado» no es un estado de la base —es una
+     * marca sobre el borrador, ver la migración del 3-dic-2026—, así que
+     * se pregunta acá y no en el enum.
+     */
+    public function etiquetaDelEstado(): string
+    {
+        if ($this->estado === EstadoPresupuesto::Borrador && $this->fueEnviado()) {
+            return 'Enviado';
+        }
+
+        return $this->estado->etiqueta();
+    }
+
+    public function colorDelEstado(): string
+    {
+        if ($this->estado === EstadoPresupuesto::Borrador && $this->fueEnviado()) {
+            return 'info';
+        }
+
+        return $this->estado->color();
     }
 
     // ── El medidor ────────────────────────────────────────────────────

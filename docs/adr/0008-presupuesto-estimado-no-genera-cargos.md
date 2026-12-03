@@ -93,6 +93,19 @@ presupuestos.presupuesto_anterior_id            (revision: el viejo queda sustit
 - Un test que suba el tarifario después de emitir y espere que el total del presupuesto no se mueva.
 - En code review: cualquier `SELECT` que devuelva `disponible` lo calcula; si aparece como columna, se rechaza.
 
+## Enmienda (3-dic-2026) — la cotización a nombre de alguien, impresa, con Vigente · Enviado · Anulado
+
+Mauricio: «que se pueda crear la cotización a nombre de x paciente sin una plantilla y que se pueda imprimir… a veces piden cotización solo por exámenes… y que esté un toggle de vigente, enviado, anulado».
+
+- **A nombre de un paciente registrado, o de quien solo pregunta.** `expediente_id` y `persona_id` pasan a ser opcionales; sin ellos va `a_nombre_de` (y `telefono`, opcional). Nunca los dos, nunca ninguno: lo exigen `presupuestos_tiene_a_quien` y `presupuestos_paciente_o_nombre`. La persona sigue al expediente (`CotizadorDePresupuesto::cambiarDatos()`).
+- **A la cuenta, solo con paciente.** `presupuestos_a_la_cuenta_con_paciente` y `presupuestos_sin_paciente_sin_ingreso` en la base; «Agregar a la cuenta» dice qué hacer si está a nombre de alguien sin registrar.
+- **Enviado no es un estado nuevo**: es una marca (`enviado_en`, `enviado_por`) sobre el borrador. El borrador se lee «Vigente». Volver a vigente borra la marca. **Anulado** pide motivo y no tiene vuelta (decisión de Mauricio). Los tres botones viven en la franja de arriba de la cotización; el listado tiene pestañas Vigentes, Enviados, En la cuenta y Anulados.
+- **Nace con su fecha de vencimiento** (los días de la plantilla, o `sihla.presupuesto.dias_vigencia_por_defecto`): es lo que dice el papel desde la primera impresión. Agregarlo a la cuenta la vuelve a contar.
+- **El papel**: `presupuestos.imprimir`, mismo membrete que la factura, sin nada fiscal y con «ESTE DOCUMENTO NO ES UNA FACTURA» y la nota del descuento de ley de la tercera y cuarta edad. Lo abre quien puede ver el presupuesto.
+- **Quién cotiza**: caja, laboratorio y consulta externa (además de dirección). Las plantillas siguen siendo de dirección.
+
+Verificado en `tests/Feature/Presupuestos/CotizacionTest.php`.
+
 ## Referencias
 
 - ADR-0003 — el precio es una función con vigencia, jamás una columna del catálogo.

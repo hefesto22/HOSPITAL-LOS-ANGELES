@@ -42,4 +42,41 @@ final class PresupuestoException extends SihlaException
             .'nuevo y deja este como sustituido.'
         );
     }
+
+    /**
+     * Un presupuesto va a nombre de alguien: del paciente registrado, o
+     * de quien solo vino a preguntar, escrito a mano (3-dic-2026).
+     */
+    public static function faltaANombreDeQuien(): self
+    {
+        return new self(
+            'Falta a nombre de quién va: elegí un paciente registrado, o escribí el nombre de quien pide '
+            .'la cotización (por lo menos tres letras).'
+        );
+    }
+
+    /**
+     * Vigente y Enviado son de la cotización que sigue en pie. Una que ya
+     * está en la cuenta, o anulada, no se marca.
+     */
+    public static function soloSeMarcaLoVigente(string $estado): self
+    {
+        return new self(
+            "El presupuesto está «{$estado}»: solo una cotización vigente se puede marcar como enviada o "
+            .'volver a vigente.'
+        );
+    }
+
+    /**
+     * La cuenta es de un expediente: lo que está a nombre de alguien sin
+     * registrar no tiene a qué cuenta ir.
+     */
+    public static function sinPacienteParaLaCuenta(string $nombre): self
+    {
+        return new self(
+            "Este presupuesto está a nombre de {$nombre}, que no es un paciente registrado. Registralo en "
+            .'«Pacientes», abrile la cuenta, y acá en «Datos del presupuesto» elegí «Un paciente registrado» '
+            .'y su ingreso.'
+        );
+    }
 }

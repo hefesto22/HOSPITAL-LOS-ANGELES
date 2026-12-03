@@ -12,6 +12,7 @@ use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\RubroDeDescuento;
 use App\Domain\Enums\TipoItem;
+use App\Domain\Exceptions\PresupuestoException;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\Monto;
@@ -215,6 +216,10 @@ final class AgregadorDePresupuestoALaCuenta
      */
     private function cuentaAbiertaDe(Presupuesto $presupuesto): Cuenta
     {
+        if (! $presupuesto->esDeUnPaciente()) {
+            throw PresupuestoException::sinPacienteParaLaCuenta($presupuesto->nombreDelCliente());
+        }
+
         if ($presupuesto->encuentro_id === null) {
             throw new RuntimeException(
                 'Este presupuesto no está amarrado a un ingreso. Primero hay que abrirle la cuenta al paciente y elegir el ingreso acá.'

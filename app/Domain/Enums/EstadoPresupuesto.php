@@ -73,10 +73,15 @@ enum EstadoPresupuesto: string
         };
     }
 
+    /**
+     * El borrador se lee «Vigente» (Mauricio, 3-dic-2026): para quien
+     * cotiza es la cotización que sigue en pie, se haya mandado o no.
+     * «Enviado» lo agrega `Presupuesto::etiquetaDelEstado()`.
+     */
     public function etiqueta(): string
     {
         return match ($this) {
-            self::Borrador   => 'En elaboración',
+            self::Borrador   => 'Vigente',
             self::Agregado   => 'Agregado a la cuenta',
             self::Sustituido => 'Sustituido por otro',
             self::Vencido    => 'Vencido',
@@ -88,7 +93,7 @@ enum EstadoPresupuesto: string
     public function color(): string
     {
         return match ($this) {
-            self::Borrador   => 'gray',
+            self::Borrador   => 'success',
             self::Agregado   => 'success',
             self::Sustituido => 'warning',
             self::Vencido    => 'warning',

@@ -24,6 +24,7 @@ use App\Http\Controllers\ReporteDeHonorariosController;
 use App\Http\Controllers\ReporteDelMesController;
 use App\Models\Factura;
 use App\Models\Item;
+use App\Models\Presupuesto;
 use App\Models\PrincipioActivo;
 use App\Models\Sede;
 use App\Support\NumeroEnLetras;
@@ -185,6 +186,39 @@ Route::middleware(['web', 'auth'])->group(function (): void {
                     .' a la '.$factura->rangoCai->numeroDe($factura->rangoCai->hasta),
         ]);
     })->name('facturas.imprimir');
+
+    /*
+    |------------------------------------------------------------------
+    | La cotización, para papel (Mauricio, 3-dic-2026)
+    |------------------------------------------------------------------
+    |
+    | «Que se pueda imprimir la cotización»: a quien preguntó cuánto le
+    | salen los exámenes, o a la familia antes de la cirugía. Misma
+    | decisión que la factura —una página que se imprime con Ctrl+P— y
+    | mismo permiso que abrir el presupuesto en el panel.
+    |
+    | Sale con el precio con que se cotizó cada renglón, no con el de hoy.
+    */
+    Route::get('/presupuestos/{presupuesto}/imprimir', function (Presupuesto $presupuesto, Request $peticion) {
+        abort_unless(auth()->user()?->can('view', $presupuesto) ?? false, 403);
+
+        $presupuesto->load([
+            'detalle.item:id,codigo',
+            'convenio:id,codigo,nombre',
+            'expediente:id,numero',
+            'persona',
+            'createdBy:id,name',
+        ]);
+
+        $sede = Sede::query()->findOrFail($presupuesto->sede_id);
+
+        return view('presupuestos.imprimir', [
+            'presupuesto' => $presupuesto,
+            'sede'        => $sede,
+            'enLetras'    => NumeroEnLetras::lempiras($presupuesto->total),
+            'incrustada'  => $peticion->boolean('incrustada'),
+        ]);
+    })->name('presupuestos.imprimir');
 
     /*
     |------------------------------------------------------------------

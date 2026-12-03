@@ -21,9 +21,15 @@ use Illuminate\Support\Facades\Gate;
  */
 class AnularPresupuestoAction
 {
-    public static function make(): Action
+    /**
+     * `$nombre` porque la misma acción vive dos veces en la página: en el
+     * encabezado para lo que ya está en la cuenta, y en el botón
+     * «Anulado» de la cotización vigente (3-dic-2026). Dos acciones con
+     * el mismo nombre se pisan.
+     */
+    public static function make(string $nombre = 'anular'): Action
     {
-        return Action::make('anular')
+        return Action::make($nombre)
             ->label('Anular')
             ->icon(Heroicon::OutlinedXCircle)
             ->color('danger')

@@ -40,7 +40,13 @@ class GuardarComoPlantillaAction
                 : 'Actualizar plantilla')
             ->icon(Heroicon::OutlinedBookmarkSquare)
             ->color('gray')
-            ->visible(fn (Presupuesto $record): bool => $record->detalle()->count() > 0)
+            /*
+             * Solo quien puede crear plantillas: desde el 3-dic-2026 caja,
+             * laboratorio y consulta externa cotizan, y un botón que se ve
+             * y contesta 403 es peor que no verlo.
+             */
+            ->visible(fn (Presupuesto $record): bool => Gate::allows('create', PlantillaPresupuesto::class)
+                && $record->detalle()->count() > 0)
             ->modalHeading(fn (Presupuesto $record): string => $record->plantilla_id === null
                 ? 'Guardar esta cotización como plantilla'
                 : "Actualizar «{$record->plantilla?->nombre}» con esta cotización")

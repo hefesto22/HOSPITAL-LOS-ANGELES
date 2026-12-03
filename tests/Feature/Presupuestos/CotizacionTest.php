@@ -1,0 +1,360 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Domain\Enums\EstadoPresupuesto;
+use App\Domain\Exceptions\PresupuestoException;
+use App\Filament\Resources\Presupuestos\Pages\CreatePresupuesto;
+use App\Filament\Resources\Presupuestos\Pages\EditPresupuesto;
+use App\Filament\Resources\Presupuestos\PresupuestoResource;
+use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
+use App\Models\Convenio;
+use App\Models\Expediente;
+use App\Models\PlantillaPresupuesto;
+use App\Models\Presupuesto;
+use App\Models\PresupuestoLinea;
+use App\Models\Sede;
+use App\Models\User;
+use App\Services\AgregadorDePresupuestoALaCuenta;
+use App\Services\CotizadorDePresupuesto;
+use Database\Seeders\MatrizDePermisosSeeder;
+use Database\Seeders\RoleSeeder;
+use Filament\Facades\Filament;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Livewire\Livewire;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
+
+/*
+|--------------------------------------------------------------------------
+| LA COTIZACIÓN (Mauricio, 3-dic-2026)
+|--------------------------------------------------------------------------
+|
+| «Que se pueda crear la cotización a nombre de x paciente sin una
+| plantilla y que se pueda imprimir… a veces piden cotización solo por
+| exámenes… y que esté un toggle de vigente, enviado, anulado».
+|
+| Lo que este archivo cuida:
+|
+|   · que se cotice a nombre de alguien sin registrarlo, y que la base no
+|     deje un presupuesto sin a nombre de quién, ni con los dos;
+|   · que lo que no es de un paciente no llegue a una cuenta;
+|   · Vigente ⇄ Enviado, y Anulado sin vuelta;
+|   · que el papel salga y que lo abra solo quien puede;
+|   · que caja, laboratorio y consulta externa coticen.
+|
+| ⚠️ Los ayudantes tienen nombres propios: con `--parallel` dos iguales en
+| archivos distintos chocan (§9.M5).
+*/
+
+function contadoDeLaCotizacion(): Convenio
+{
+    $contado = Convenio::query()->where('codigo', Convenio::CODIGO_CONTADO)->first();
+
+    return $contado instanceof Convenio ? $contado : Convenio::factory()->contado()->create();
+}
+
+function cotizacionAUnNombre(?Sede $sede = null, string $nombre = 'juan  perez', ?string $telefono = ' 9876-5432 '): Presupuesto
+{
+    return app(CotizadorDePresupuesto::class)->abrirBorrador(
+        expediente: null,
+        convenio: contadoDeLaCotizacion(),
+        sede: $sede ?? Sede::factory()->create(),
+        titulo: 'cotización',
+        aNombreDe: $nombre,
+        telefono: $telefono,
+    );
+}
+
+function renglonDeLaCotizacion(Presupuesto $cotizacion, string $texto, string $monto): PresupuestoLinea
+{
+    $linea = PresupuestoLinea::factory()->create([
+        'presupuesto_id'  => $cotizacion->id,
+        'orden'           => 10,
+        'texto'           => $texto,
+        'precio_unitario' => $monto,
+        'bruto'           => $monto,
+        'subtotal'        => $monto,
+        'base_exenta'     => $monto,
+        'total'           => $monto,
+    ]);
+
+    app(CotizadorDePresupuesto::class)->recalcular($cotizacion);
+
+    return $linea;
+}
+
+function quienCotiza(string $rol, Sede $sede): User
+{
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+    test()->seed(RoleSeeder::class);
+
+    foreach (['Presupuesto', 'PlantillaPresupuesto'] as $sujeto) {
+        foreach (MatrizDePermisosSeeder::ACCIONES as $accion) {
+            Permission::findOrCreate("{$accion}:{$sujeto}", 'web');
+        }
+    }
+
+    test()->seed(MatrizDePermisosSeeder::class);
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+    /** @var User $usuario */
+    $usuario = User::factory()->create(['is_active' => true, 'sede_id' => $sede->id]);
+    $usuario->assignRole($rol);
+
+    test()->actingAs($usuario->fresh() ?? $usuario);
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+    return $usuario;
+}
+
+function errorDeLaBase(Closure $escritura): string
+{
+    try {
+        $escritura();
+    } catch (QueryException $e) {
+        return $e->getMessage();
+    }
+
+    return 'no falló';
+}
+
+/*
+|--------------------------------------------------------------------------
+| A nombre de quién
+|--------------------------------------------------------------------------
+*/
+
+it('se cotiza a nombre de alguien sin registrarlo, con su telefono', function (): void {
+    $cotizacion = cotizacionAUnNombre();
+
+    expect($cotizacion->expediente_id)->toBeNull()
+        ->and($cotizacion->persona_id)->toBeNull()
+        ->and($cotizacion->a_nombre_de)->toBe('JUAN PEREZ')
+        ->and($cotizacion->telefono)->toBe('9876-5432')
+        ->and($cotizacion->titulo)->toBe('COTIZACIÓN')
+        ->and($cotizacion->nombreDelCliente())->toBe('JUAN PEREZ')
+        ->and($cotizacion->esDeUnPaciente())->toBeFalse()
+        ->and($cotizacion->etiquetaDelEstado())->toBe('Vigente');
+});
+
+it('nace con la fecha hasta la que vale el papel', function (): void {
+    $this->travelTo(now()->setDate(2026, 12, 3)->setTime(10, 0));
+
+    $cotizacion = cotizacionAUnNombre();
+
+    expect($cotizacion->vence_el?->toDateString())->toBe('2026-12-18');
+})->note('Quince días, los de `sihla.presupuesto.dias_vigencia_por_defecto`, si no hay plantilla que diga otra cosa.');
+
+it('sin paciente y sin nombre no se abre', function (): void {
+    expect(fn () => cotizacionAUnNombre(nombre: '  '))
+        ->toThrow(PresupuestoException::class);
+
+    expect(Presupuesto::query()->count())->toBe(0);
+});
+
+it('al elegir al paciente registrado se va el nombre suelto, y la persona sigue al expediente', function (): void {
+    $cotizacion = cotizacionAUnNombre();
+    $expediente = Expediente::factory()->create();
+
+    $cotizacion = app(CotizadorDePresupuesto::class)->cambiarDatos(
+        presupuesto: $cotizacion,
+        expediente: $expediente,
+        convenio: contadoDeLaCotizacion(),
+        titulo: 'cotización de exámenes',
+        aNombreDe: 'NO SE GUARDA',
+        telefono: '0000-0000',
+    );
+
+    expect($cotizacion->expediente_id)->toBe($expediente->id)
+        ->and($cotizacion->persona_id)->toBe($expediente->persona_id)
+        ->and($cotizacion->a_nombre_de)->toBeNull()
+        ->and($cotizacion->telefono)->toBeNull()
+        ->and($cotizacion->titulo)->toBe('COTIZACIÓN DE EXÁMENES');
+});
+
+it('🔴 la base no deja un presupuesto sin a nombre de quien', function (): void {
+    $cotizacion = cotizacionAUnNombre();
+
+    expect(errorDeLaBase(fn () => DB::table('presupuestos')
+        ->where('id', $cotizacion->id)
+        ->update(['a_nombre_de' => '  '])))
+        ->toContain('presupuestos_tiene_a_quien');
+});
+
+it('🔴 ni a nombre de un paciente y de un nombre suelto a la vez', function (): void {
+    $presupuesto = Presupuesto::factory()->create();
+
+    expect(errorDeLaBase(fn () => DB::table('presupuestos')
+        ->where('id', $presupuesto->id)
+        ->update(['a_nombre_de' => 'OTRA PERSONA'])))
+        ->toContain('presupuestos_paciente_o_nombre');
+});
+
+it('🔴 lo que no es de un paciente no llega a una cuenta', function (): void {
+    $cotizacion = cotizacionAUnNombre();
+
+    expect(errorDeLaBase(fn () => DB::table('presupuestos')
+        ->where('id', $cotizacion->id)
+        ->update([
+            'estado'     => EstadoPresupuesto::Agregado->value,
+            'emitido_en' => now(),
+            'vence_el'   => now()->addDays(15)->toDateString(),
+        ])))
+        ->toContain('presupuestos_a_la_cuenta_con_paciente');
+
+    expect(fn () => app(AgregadorDePresupuestoALaCuenta::class)->sincronizar($cotizacion))
+        ->toThrow(PresupuestoException::class, 'no es un paciente registrado');
+})->note('El botón «Agregar a la cuenta» dice qué hacer: registrarlo, abrirle la cuenta y elegirlo en «Datos del presupuesto».');
+
+/*
+|--------------------------------------------------------------------------
+| Vigente · Enviado · Anulado
+|--------------------------------------------------------------------------
+*/
+
+it('enviado guarda cuando y quien, y volver a vigente lo borra', function (): void {
+    $cotizacion = cotizacionAUnNombre();
+    $cajera = User::factory()->create();
+    $cotizador = app(CotizadorDePresupuesto::class);
+
+    $cotizacion = $cotizador->marcarEnviado($cotizacion, $cajera->id, now());
+
+    expect($cotizacion->fueEnviado())->toBeTrue()
+        ->and($cotizacion->enviado_por)->toBe($cajera->id)
+        ->and($cotizacion->estado)->toBe(EstadoPresupuesto::Borrador)
+        ->and($cotizacion->etiquetaDelEstado())->toBe('Enviado')
+        ->and($cotizacion->colorDelEstado())->toBe('info');
+
+    $cotizacion = $cotizador->volverAVigente($cotizacion);
+
+    expect($cotizacion->fueEnviado())->toBeFalse()
+        ->and($cotizacion->enviado_por)->toBeNull()
+        ->and($cotizacion->etiquetaDelEstado())->toBe('Vigente');
+})->note('Enviado es una marca sobre la vigente: se sigue corrigiendo y se puede agregar a la cuenta igual.');
+
+it('una anulada no se marca enviada ni vuelve a vigente', function (): void {
+    $cotizacion = cotizacionAUnNombre();
+    $cotizacion->update([
+        'estado'           => EstadoPresupuesto::Anulado,
+        'anulado_en'       => now(),
+        'motivo_anulacion' => 'LA PERSONA NO VOLVIÓ',
+    ]);
+    $cotizador = app(CotizadorDePresupuesto::class);
+
+    expect(fn () => $cotizador->marcarEnviado($cotizacion, null, now()))->toThrow(PresupuestoException::class)
+        ->and(fn () => $cotizador->volverAVigente($cotizacion))->toThrow(PresupuestoException::class);
+});
+
+it('los botones de la cotizacion marcan enviada y anulan con motivo', function (): void {
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizacionAUnNombre($sede);
+    quienCotiza('caja', $sede);
+
+    Livewire::test(EditPresupuesto::class, ['record' => $cotizacion->getRouteKey()])
+        ->callAction('marcarEnviado')
+        ->assertHasNoActionErrors();
+
+    expect($cotizacion->refresh()->fueEnviado())->toBeTrue();
+
+    Livewire::test(EditPresupuesto::class, ['record' => $cotizacion->getRouteKey()])
+        ->callAction('anularCotizacion', data: ['motivo_anulacion' => 'la persona no volvió'])
+        ->assertHasNoActionErrors();
+
+    $cotizacion->refresh();
+
+    expect($cotizacion->estado)->toBe(EstadoPresupuesto::Anulado)
+        ->and($cotizacion->motivo_anulacion)->toBe('LA PERSONA NO VOLVIÓ');
+});
+
+/*
+|--------------------------------------------------------------------------
+| Desde la pantalla
+|--------------------------------------------------------------------------
+*/
+
+it('se crea desde la pantalla con solo el nombre, sin plantilla', function (): void {
+    $sede = Sede::factory()->create();
+    $contado = contadoDeLaCotizacion();
+    quienCotiza('laboratorio', $sede);
+
+    Livewire::test(CreatePresupuesto::class)
+        ->fillForm([
+            'para_quien'  => PresupuestoForm::A_UN_NOMBRE,
+            'a_nombre_de' => 'maria lopez',
+            'telefono'    => '9988-7766',
+            'convenio_id' => $contado->id,
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $cotizacion = Presupuesto::query()->latest('id')->first();
+
+    expect($cotizacion)->toBeInstanceOf(Presupuesto::class);
+
+    assert($cotizacion instanceof Presupuesto);
+
+    expect($cotizacion->a_nombre_de)->toBe('MARIA LOPEZ')
+        ->and($cotizacion->expediente_id)->toBeNull()
+        ->and($cotizacion->telefono)->toBe('9988-7766')
+        ->and($cotizacion->titulo)->toBe(PresupuestoForm::TITULO_POR_DEFECTO)
+        ->and($cotizacion->plantilla_id)->toBeNull();
+});
+
+/*
+|--------------------------------------------------------------------------
+| El papel
+|--------------------------------------------------------------------------
+*/
+
+it('se imprime con el nombre, los renglones y el total', function (): void {
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizacionAUnNombre($sede);
+    renglonDeLaCotizacion($cotizacion, 'HEMOGRAMA', '380.00');
+    quienCotiza('laboratorio', $sede);
+
+    $this->get(route('presupuestos.imprimir', $cotizacion))
+        ->assertOk()
+        ->assertSee('COTIZACIÓN')
+        ->assertSee('JUAN PEREZ')
+        ->assertSee('9876-5432')
+        ->assertSee('HEMOGRAMA')
+        ->assertSee('380.00')
+        ->assertSee('ESTE DOCUMENTO NO ES UNA FACTURA');
+});
+
+it('🔴 el papel lo abre solo quien puede ver el presupuesto', function (): void {
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizacionAUnNombre($sede);
+    quienCotiza('bodega', $sede);
+
+    $this->get(route('presupuestos.imprimir', $cotizacion))->assertForbidden();
+});
+
+/*
+|--------------------------------------------------------------------------
+| Quién cotiza
+|--------------------------------------------------------------------------
+*/
+
+it('caja, laboratorio y consulta externa cotizan; bodega no', function (string $rol, bool $cotiza): void {
+    quienCotiza($rol, Sede::factory()->create());
+
+    expect(PresupuestoResource::canAccess())->toBe($cotiza, "{$rol} y Presupuestos")
+        ->and(Gate::allows('create', Presupuesto::class))->toBe($cotiza, "{$rol} crea cotizaciones");
+})->with([
+    'caja'             => ['caja', true],
+    'laboratorio'      => ['laboratorio', true],
+    'consulta externa' => ['consulta_externa', true],
+    'bodega'           => ['bodega', false],
+]);
+
+it('las plantillas siguen siendo de direccion', function (string $rol): void {
+    quienCotiza($rol, Sede::factory()->create());
+
+    expect(Gate::allows('create', PlantillaPresupuesto::class))->toBeFalse();
+})->with(['caja', 'laboratorio', 'consulta_externa'])
+    ->note('«Guardar como plantilla» se esconde para ellos: un botón que se ve y contesta 403 es peor que no verlo.');

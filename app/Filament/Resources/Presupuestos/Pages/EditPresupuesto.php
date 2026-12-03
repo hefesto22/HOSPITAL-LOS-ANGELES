@@ -5,13 +5,19 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Presupuestos\Pages;
 
 use App\Domain\Enums\EstadoPresupuesto;
+use App\Domain\Exceptions\PresupuestoException;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Resources\Presupuestos\Actions\AgregarALaCuentaAction;
 use App\Filament\Resources\Presupuestos\Actions\AnularPresupuestoAction;
 use App\Filament\Resources\Presupuestos\Actions\GuardarComoPlantillaAction;
+use App\Filament\Resources\Presupuestos\Actions\ImprimirPresupuestoAction;
 use App\Filament\Resources\Presupuestos\PresupuestoResource;
 use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
 use App\Filament\Schemas\Components\CampoMayusculas;
+use App\Models\Convenio;
+use App\Models\Encuentro;
+use App\Models\Expediente;
+use App\Models\PlantillaPresupuesto;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
 use App\Services\AgregadorDePresupuestoALaCuenta;
@@ -23,8 +29,10 @@ use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\On;
+use RuntimeException;
 use Throwable;
 
 class EditPresupuesto extends EditRecord
@@ -50,9 +58,17 @@ class EditPresupuesto extends EditRecord
                 ->icon(Heroicon::OutlinedCheck)
                 ->color('gray')
                 ->visible(fn (): bool => $this->esBorrador()),
+            ImprimirPresupuestoAction::make()->outlined(),
             AgregarALaCuentaAction::make(),
             GuardarComoPlantillaAction::make(),
-            AnularPresupuestoAction::make(),
+
+            /*
+             * Mientras es una cotización vigente, se anula con el botón
+             * «Anulado» de la franja de arriba (`anularCotizacionAction`).
+             * Acá queda para lo que ya está en la cuenta.
+             */
+            AnularPresupuestoAction::make()
+                ->visible(fn (Presupuesto $record): bool => $record->estado === EstadoPresupuesto::Agregado),
         ];
     }
 
@@ -107,9 +123,153 @@ class EditPresupuesto extends EditRecord
             return null;
         }
 
-        $persona = $registro->persona;
+        return $registro->numero.' · '.$registro->nombreDelCliente()
+            .($registro->esDeUnPaciente() ? '' : ' · sin registrar');
+    }
 
-        return $registro->numero.' · '.$persona->nombreCompleto();
+    /**
+     * ⚠️ El encabezado no se guarda con un `update($data)` a secas: la
+     * persona tiene que seguir al expediente, y el paciente y el nombre
+     * escrito a mano no pueden quedar los dos (3-dic-2026). Lo arma
+     * `CotizadorDePresupuesto::cambiarDatos()`.
+     *
+     * Lo que está escondido no llega en `$data` (§9.M15): con «Escribir
+     * el nombre» no viene el paciente, y con «Paciente registrado» no
+     * viene el nombre.
+     *
+     * @param array<string, mixed> $data
+     */
+    protected function handleRecordUpdate(Model $record, array $data): Model
+    {
+        if (! $record instanceof Presupuesto) {
+            return $record;
+        }
+
+        abort_unless(Gate::allows('update', $record), 403);
+
+        $deUnPaciente = ($data['para_quien'] ?? null) === PresupuestoForm::A_UN_PACIENTE;
+
+        $expediente = $deUnPaciente && is_numeric($data['expediente_id'] ?? null)
+            ? Expediente::query()->find((int) $data['expediente_id'])
+            : null;
+
+        $encuentro = is_numeric($data['encuentro_id'] ?? null)
+            ? Encuentro::query()->find((int) $data['encuentro_id'])
+            : null;
+
+        $plantilla = is_numeric($data['plantilla_id'] ?? null)
+            ? PlantillaPresupuesto::query()->find((int) $data['plantilla_id'])
+            : null;
+
+        $convenio = is_numeric($data['convenio_id'] ?? null)
+            ? Convenio::query()->find((int) $data['convenio_id'])
+            : null;
+
+        try {
+            if (! $convenio instanceof Convenio) {
+                throw new RuntimeException('Elegí el pagador: de ahí salen los precios.');
+            }
+
+            return app(CotizadorDePresupuesto::class)->cambiarDatos(
+                presupuesto: $record,
+                expediente: $expediente instanceof Expediente ? $expediente : null,
+                convenio: $convenio,
+                titulo: is_string($data['titulo'] ?? null) ? $data['titulo'] : PresupuestoForm::TITULO_POR_DEFECTO,
+                encuentro: $encuentro instanceof Encuentro ? $encuentro : null,
+                plantilla: $plantilla instanceof PlantillaPresupuesto ? $plantilla : null,
+                notas: is_string($data['notas'] ?? null) ? $data['notas'] : null,
+                aNombreDe: is_string($data['a_nombre_de'] ?? null) ? $data['a_nombre_de'] : null,
+                telefono: is_string($data['telefono'] ?? null) ? $data['telefono'] : null,
+            );
+        } catch (RuntimeException $e) {
+            Notification::make()
+                ->danger()
+                ->title('No se guardó')
+                ->body($e->getMessage())
+                ->persistent()
+                ->send();
+
+            $this->halt();
+        }
+
+        return $record;
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * VIGENTE · ENVIADO · ANULADO (Mauricio, 3-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Los abren los tres botones de la franja de arriba
+     * (`PresupuestoForm::seguimiento()`) con `mountAction()`, igual que
+     * «Fijar cuánto se le cobra»: por eso viven en métodos `…Action` y no
+     * en el encabezado.
+     *
+     * Enviado es una marca de cuándo y quién la entregó; volver a vigente
+     * la borra. Anulado pide el motivo y no tiene vuelta.
+     */
+    public function marcarEnviadoAction(): Action
+    {
+        return Action::make('marcarEnviado')
+            ->visible(fn (): bool => $this->puedeSeguirLaCotizacion() && $this->presupuesto()?->fueEnviado() === false)
+            ->action(function (): void {
+                $presupuesto = $this->presupuesto();
+
+                if (! $presupuesto instanceof Presupuesto) {
+                    return;
+                }
+
+                abort_unless(Gate::allows('update', $presupuesto), 403);
+
+                try {
+                    app(CotizadorDePresupuesto::class)->marcarEnviado($presupuesto, self::quienOpera(), now());
+                } catch (PresupuestoException $e) {
+                    Notification::make()->danger()->title('No se marcó')->body($e->getMessage())->send();
+
+                    return;
+                }
+
+                Notification::make()->success()->title('Marcada como enviada')->send();
+            });
+    }
+
+    public function marcarVigenteAction(): Action
+    {
+        return Action::make('marcarVigente')
+            ->visible(fn (): bool => $this->puedeSeguirLaCotizacion() && $this->presupuesto()?->fueEnviado() === true)
+            ->action(function (): void {
+                $presupuesto = $this->presupuesto();
+
+                if (! $presupuesto instanceof Presupuesto) {
+                    return;
+                }
+
+                abort_unless(Gate::allows('update', $presupuesto), 403);
+
+                try {
+                    app(CotizadorDePresupuesto::class)->volverAVigente($presupuesto);
+                } catch (PresupuestoException $e) {
+                    Notification::make()->danger()->title('No se marcó')->body($e->getMessage())->send();
+
+                    return;
+                }
+
+                Notification::make()->success()->title('De vuelta a vigente')->send();
+            });
+    }
+
+    /**
+     * La misma anulación del encabezado, con otro nombre. Después se
+     * vuelve a abrir la página: los renglones viven en su propio
+     * componente y seguirían mostrando «Agregar» sobre algo ya anulado.
+     */
+    public function anularCotizacionAction(): Action
+    {
+        return AnularPresupuestoAction::make('anularCotizacion')
+            ->visible(fn (): bool => $this->puedeSeguirLaCotizacion())
+            ->after(function (): void {
+                $this->redirect(PresupuestoResource::getUrl('edit', ['record' => $this->getRecord()]));
+            });
     }
 
     /**
@@ -296,6 +456,29 @@ class EditPresupuesto extends EditRecord
         };
 
         return is_numeric($texto) ? $texto : null;
+    }
+
+    /**
+     * ¿Se le pueden cambiar Vigente y Enviado? Solo a la cotización que
+     * sigue en pie, y solo quien puede editarla.
+     */
+    private function puedeSeguirLaCotizacion(): bool
+    {
+        $presupuesto = $this->presupuesto();
+
+        return $presupuesto instanceof Presupuesto
+            && $presupuesto->estado === EstadoPresupuesto::Borrador
+            && Gate::allows('update', $presupuesto);
+    }
+
+    /**
+     * `auth()->id()` es `int|string|null` (§9.A8).
+     */
+    private static function quienOpera(): ?int
+    {
+        $id = auth()->id();
+
+        return is_numeric($id) ? (int) $id : null;
     }
 
     private function esBorrador(): bool

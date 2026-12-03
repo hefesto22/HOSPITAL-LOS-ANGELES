@@ -81,16 +81,19 @@ final class CotizadorDePresupuesto
      * Arma un presupuesto en BORRADOR a partir de una plantilla.
      *
      * `$encuentro` es opcional: mucha gente llega solo a preguntar
-     * cuánto le sale y todavía no ingresó.
+     * cuánto le sale y todavía no ingresó. Y el paciente también: sin
+     * expediente va a nombre de `$aNombreDe` (ver `abrirBorrador()`).
      */
     public function desdePlantilla(
         PlantillaPresupuesto $plantilla,
-        Expediente $expediente,
+        ?Expediente $expediente,
         Convenio $convenio,
         Sede $sede,
         CarbonInterface $fecha,
         ?Encuentro $encuentro = null,
         ?string $titulo = null,
+        ?string $aNombreDe = null,
+        ?string $telefono = null,
     ): Presupuesto {
         return DB::transaction(function () use (
             $plantilla,
@@ -99,7 +102,9 @@ final class CotizadorDePresupuesto
             $sede,
             $fecha,
             $encuentro,
-            $titulo
+            $titulo,
+            $aNombreDe,
+            $telefono
         ): Presupuesto {
             $presupuesto = $this->abrirBorrador(
                 expediente: $expediente,
@@ -108,6 +113,8 @@ final class CotizadorDePresupuesto
                 titulo: $titulo ?? $plantilla->nombre,
                 encuentro: $encuentro,
                 plantilla: $plantilla,
+                aNombreDe: $aNombreDe,
+                telefono: $telefono,
             );
 
             $orden = 0;
@@ -146,26 +153,183 @@ final class CotizadorDePresupuesto
 
     /**
      * Abre un presupuesto vacío, para armarlo a mano sin plantilla.
+     *
+     * ─────────────────────────────────────────────────────────────────
+     * A NOMBRE DE UN PACIENTE, O DE QUIEN SOLO PREGUNTA (3-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Mauricio: «que se pueda crear la cotización a nombre de x
+     * paciente… a veces piden cotización solo por exámenes». Sin
+     * expediente va a nombre de `$aNombreDe`, con el teléfono si lo dejó;
+     * con expediente, el nombre suelto no se guarda. Sin ninguno de los
+     * dos no se abre: lo exige también la base.
+     *
+     * Nace con su fecha de vencimiento puesta: es lo que dice el papel
+     * desde la primera vez que se imprime. Agregarlo a la cuenta la
+     * vuelve a contar (`emitir()`).
      */
     public function abrirBorrador(
-        Expediente $expediente,
+        ?Expediente $expediente,
         Convenio $convenio,
         Sede $sede,
         string $titulo,
         ?Encuentro $encuentro = null,
         ?PlantillaPresupuesto $plantilla = null,
+        ?string $aNombreDe = null,
+        ?string $telefono = null,
     ): Presupuesto {
+        $aQuien = $this->aQuien($expediente, $aNombreDe, $telefono);
+
         return Presupuesto::create([
-            'sede_id'       => $sede->id,
-            'numero'        => $this->correlativos->siguiente($sede, TipoCorrelativo::Presupuesto),
-            'expediente_id' => $expediente->id,
-            'persona_id'    => $expediente->persona_id,
-            'encuentro_id'  => $encuentro?->id,
-            'convenio_id'   => $convenio->id,
-            'plantilla_id'  => $plantilla?->id,
-            'titulo'        => $titulo,
-            'estado'        => EstadoPresupuesto::Borrador,
+            ...$aQuien,
+            'sede_id'      => $sede->id,
+            'numero'       => $this->correlativos->siguiente($sede, TipoCorrelativo::Presupuesto),
+            'encuentro_id' => $expediente instanceof Expediente ? $encuentro?->id : null,
+            'convenio_id'  => $convenio->id,
+            'plantilla_id' => $plantilla?->id,
+            'titulo'       => TextoCanonico::mayusculas($titulo) ?? $titulo,
+            'estado'       => EstadoPresupuesto::Borrador,
+            'vence_el'     => now()->addDays($this->diasDeVigencia($plantilla))->toDateString(),
         ]);
+    }
+
+    /**
+     * Los datos del encabezado, mientras sigue vigente: a nombre de quién,
+     * el pagador, el ingreso, el título y las notas.
+     *
+     * 🔴 La persona sigue al expediente. Antes el formulario guardaba el
+     * expediente nuevo y dejaba la persona vieja: el papel salía a nombre
+     * de quien se había elegido primero.
+     *
+     * ⚠️ Cambiar el pagador NO vuelve a cotizar los renglones: quedan con
+     * el precio con que se agregaron, igual que antes.
+     */
+    public function cambiarDatos(
+        Presupuesto $presupuesto,
+        ?Expediente $expediente,
+        Convenio $convenio,
+        string $titulo,
+        ?Encuentro $encuentro = null,
+        ?PlantillaPresupuesto $plantilla = null,
+        ?string $notas = null,
+        ?string $aNombreDe = null,
+        ?string $telefono = null,
+    ): Presupuesto {
+        if ($presupuesto->estado !== EstadoPresupuesto::Borrador) {
+            throw PresupuestoException::yaNoSeToca($presupuesto->etiquetaDelEstado());
+        }
+
+        $aQuien = $this->aQuien($expediente, $aNombreDe, $telefono);
+
+        /*
+         * El ingreso tiene que ser de ESTE paciente: el selector lo
+         * filtra, pero un ingreso de otro expediente que quedó elegido
+         * antes de cambiar el paciente se descarta acá.
+         */
+        $ingreso = $expediente instanceof Expediente
+            && $encuentro instanceof Encuentro
+            && $encuentro->expediente_id === $expediente->id
+                ? $encuentro->id
+                : null;
+
+        $presupuesto->update([
+            ...$aQuien,
+            'convenio_id'  => $convenio->id,
+            'encuentro_id' => $ingreso,
+            'plantilla_id' => $plantilla?->id,
+            'titulo'       => TextoCanonico::mayusculas($titulo) ?? $titulo,
+            'notas'        => TextoCanonico::parrafoEnMayusculas($notas),
+        ]);
+
+        return $presupuesto->refresh();
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * VIGENTE, ENVIADO, ANULADO (Mauricio, 3-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Enviado es una marca —cuándo y quién se la entregó— sobre la
+     * cotización que sigue vigente: se sigue corrigiendo y se puede
+     * agregar a la cuenta igual. Volver a vigente borra la marca. Anular
+     * es otra cosa y no tiene vuelta (`AnularPresupuestoAction`).
+     */
+    public function marcarEnviado(Presupuesto $presupuesto, ?int $quien, CarbonInterface $cuando): Presupuesto
+    {
+        if ($presupuesto->estado !== EstadoPresupuesto::Borrador) {
+            throw PresupuestoException::soloSeMarcaLoVigente($presupuesto->etiquetaDelEstado());
+        }
+
+        $presupuesto->update([
+            'enviado_en'  => $cuando,
+            'enviado_por' => $quien,
+        ]);
+
+        return $presupuesto->refresh();
+    }
+
+    public function volverAVigente(Presupuesto $presupuesto): Presupuesto
+    {
+        if ($presupuesto->estado !== EstadoPresupuesto::Borrador) {
+            throw PresupuestoException::soloSeMarcaLoVigente($presupuesto->etiquetaDelEstado());
+        }
+
+        $presupuesto->update([
+            'enviado_en'  => null,
+            'enviado_por' => null,
+        ]);
+
+        return $presupuesto->refresh();
+    }
+
+    /**
+     * A nombre de quién: el paciente registrado, o el nombre escrito a
+     * mano con su teléfono. Nunca los dos y nunca ninguno.
+     *
+     * @return array{expediente_id: int|null, persona_id: int|null, a_nombre_de: string|null, telefono: string|null}
+     */
+    private function aQuien(?Expediente $expediente, ?string $aNombreDe, ?string $telefono): array
+    {
+        if ($expediente instanceof Expediente) {
+            return [
+                'expediente_id' => $expediente->id,
+                'persona_id'    => $expediente->persona_id,
+                'a_nombre_de'   => null,
+                'telefono'      => null,
+            ];
+        }
+
+        $nombre = TextoCanonico::mayusculas($aNombreDe);
+
+        if ($nombre === null || mb_strlen($nombre) < 3) {
+            throw PresupuestoException::faltaANombreDeQuien();
+        }
+
+        $numero = TextoCanonico::limpio($telefono);
+
+        return [
+            'expediente_id' => null,
+            'persona_id'    => null,
+            'a_nombre_de'   => mb_substr($nombre, 0, 150),
+            'telefono'      => $numero === null ? null : mb_substr($numero, 0, 30),
+        ];
+    }
+
+    /**
+     * Cuántos días vale el papel: los de la plantilla, o los de la
+     * configuración del hospital.
+     */
+    private function diasDeVigencia(?PlantillaPresupuesto $plantilla): int
+    {
+        $dias = $plantilla?->dias_vigencia;
+
+        if (is_int($dias) && $dias > 0) {
+            return $dias;
+        }
+
+        $porDefecto = config('sihla.presupuesto.dias_vigencia_por_defecto');
+
+        return is_int($porDefecto) && $porDefecto > 0 ? $porDefecto : 15;
     }
 
     /**
@@ -666,12 +830,7 @@ final class CotizadorDePresupuesto
     {
         $this->recalcular($presupuesto);
 
-        $dias = $presupuesto->plantilla?->dias_vigencia;
-
-        if (! is_int($dias) || $dias <= 0) {
-            $porDefecto = config('sihla.presupuesto.dias_vigencia_por_defecto');
-            $dias = is_int($porDefecto) && $porDefecto > 0 ? $porDefecto : 15;
-        }
+        $dias = $this->diasDeVigencia($presupuesto->plantilla);
 
         $presupuesto->update([
             'estado'     => EstadoPresupuesto::Agregado,

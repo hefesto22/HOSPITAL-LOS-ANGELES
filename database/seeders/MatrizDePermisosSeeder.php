@@ -413,6 +413,15 @@ class MatrizDePermisosSeeder extends Seeder
              * a la policy.
              */
             'Factura' => ['ViewAny', 'View', 'Create', 'Update'],
+
+            /*
+             * Cotizar (Mauricio, 3-dic-2026): «a veces piden cotización
+             * solo por exámenes». Crearla —a nombre de un paciente o de
+             * quien solo pregunta—, corregirla, imprimirla y marcarla
+             * enviada o anulada. Las plantillas siguen siendo de
+             * dirección: no tiene `PlantillaPresupuesto`.
+             */
+            'Presupuesto' => ['ViewAny', 'View', 'Create', 'Update'],
         ],
 
         /*
@@ -528,6 +537,15 @@ class MatrizDePermisosSeeder extends Seeder
          * «Existencias»; `Recepcion`, la de «Recibir mercadería». Las dos
          * le muestran SOLO su estante (`sihla.inventario.ven_solo_su_almacen`).
          * Sin `Update:Recepcion`: revisar una recepción es de otro.
+         *
+         * ─────────────────────────────────────────────────────────────
+         * COTIZAR (3-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * «A veces piden cotización solo por exámenes»: laboratorio y
+         * consulta externa la hacen, la imprimen y la marcan enviada o
+         * anulada, igual que caja (`Presupuesto`). El que pregunta no
+         * tiene que estar registrado como paciente.
          */
         'laboratorio' => [
             'Persona'         => ['ViewAny', 'View', 'Create', 'Update'],
@@ -537,6 +555,7 @@ class MatrizDePermisosSeeder extends Seeder
             'Cargo'           => ['Create'],
             'Almacen'         => ['ViewAny', 'View'],
             'Recepcion'       => ['ViewAny', 'View', 'Create'],
+            'Presupuesto'     => ['ViewAny', 'View', 'Create', 'Update'],
         ],
 
         /*
@@ -553,6 +572,7 @@ class MatrizDePermisosSeeder extends Seeder
             'Encuentro'       => ['Create'],
             'Cuenta'          => ['ViewAny', 'View', 'Create'],
             'Cargo'           => ['Create'],
+            'Presupuesto'     => ['ViewAny', 'View', 'Create', 'Update'],
         ],
         'imagenes' => [
             'Persona'       => ['ViewAny', 'View'],

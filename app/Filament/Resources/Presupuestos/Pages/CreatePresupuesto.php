@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Presupuestos\Pages;
 
+use App\Domain\Exceptions\PresupuestoException;
 use App\Filament\Resources\Presupuestos\PresupuestoResource;
+use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
 use App\Models\Convenio;
 use App\Models\Encuentro;
 use App\Models\Expediente;
@@ -12,6 +14,8 @@ use App\Models\PlantillaPresupuesto;
 use App\Models\Sede;
 use App\Services\CotizadorDePresupuesto;
 use App\Support\ContextoSede;
+use App\Support\TextoCanonico;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
 use RuntimeException;
@@ -29,6 +33,10 @@ class CreatePresupuesto extends CreateRecord
     protected static string $resource = PresupuestoResource::class;
 
     /**
+     * A nombre de un paciente registrado, o de quien solo pregunta, con
+     * el nombre escrito a mano (Mauricio, 3-dic-2026). Lo que está
+     * escondido no llega en `$data` (§9.M15).
+     *
      * @param array<string, mixed> $data
      */
     protected function handleRecordCreation(array $data): Model
@@ -42,40 +50,66 @@ class CreatePresupuesto extends CreateRecord
         $cotizador = app(CotizadorDePresupuesto::class);
 
         $sede = Sede::query()->findOrFail($sedeId);
-        $expediente = Expediente::query()->findOrFail($data['expediente_id']);
-        $convenio = Convenio::query()->findOrFail($data['convenio_id']);
+        $convenio = Convenio::query()->findOrFail(is_numeric($data['convenio_id'] ?? null) ? (int) $data['convenio_id'] : 0);
 
-        $encuentro = isset($data['encuentro_id']) && is_numeric($data['encuentro_id'])
+        $deUnPaciente = ($data['para_quien'] ?? null) === PresupuestoForm::A_UN_PACIENTE;
+
+        $expediente = $deUnPaciente && is_numeric($data['expediente_id'] ?? null)
+            ? Expediente::query()->find((int) $data['expediente_id'])
+            : null;
+        $expediente = $expediente instanceof Expediente ? $expediente : null;
+
+        $encuentro = $expediente !== null && is_numeric($data['encuentro_id'] ?? null)
             ? Encuentro::query()->find((int) $data['encuentro_id'])
             : null;
+        $encuentro = $encuentro instanceof Encuentro ? $encuentro : null;
 
-        $titulo = is_string($data['titulo'] ?? null) ? $data['titulo'] : 'PRESUPUESTO';
+        $titulo = is_string($data['titulo'] ?? null) ? $data['titulo'] : PresupuestoForm::TITULO_POR_DEFECTO;
         $notas = is_string($data['notas'] ?? null) ? $data['notas'] : null;
+        $aNombreDe = ! $deUnPaciente && is_string($data['a_nombre_de'] ?? null) ? $data['a_nombre_de'] : null;
+        $telefono = ! $deUnPaciente && is_string($data['telefono'] ?? null) ? $data['telefono'] : null;
 
         $plantilla = isset($data['plantilla_id']) && is_numeric($data['plantilla_id'])
             ? PlantillaPresupuesto::query()->with('lineas.item')->find((int) $data['plantilla_id'])
             : null;
 
-        $presupuesto = $plantilla instanceof PlantillaPresupuesto
-            ? $cotizador->desdePlantilla(
-                plantilla: $plantilla,
-                expediente: $expediente,
-                convenio: $convenio,
-                sede: $sede,
-                fecha: now(),
-                encuentro: $encuentro,
-                titulo: $titulo,
-            )
-            : $cotizador->abrirBorrador(
-                expediente: $expediente,
-                convenio: $convenio,
-                sede: $sede,
-                titulo: $titulo,
-                encuentro: $encuentro,
-            );
+        try {
+            $presupuesto = $plantilla instanceof PlantillaPresupuesto
+                ? $cotizador->desdePlantilla(
+                    plantilla: $plantilla,
+                    expediente: $expediente,
+                    convenio: $convenio,
+                    sede: $sede,
+                    fecha: now(),
+                    encuentro: $encuentro,
+                    titulo: $titulo,
+                    aNombreDe: $aNombreDe,
+                    telefono: $telefono,
+                )
+                : $cotizador->abrirBorrador(
+                    expediente: $expediente,
+                    convenio: $convenio,
+                    sede: $sede,
+                    titulo: $titulo,
+                    encuentro: $encuentro,
+                    aNombreDe: $aNombreDe,
+                    telefono: $telefono,
+                );
+        } catch (PresupuestoException $e) {
+            Notification::make()
+                ->danger()
+                ->title('No se creó')
+                ->body($e->getMessage())
+                ->persistent()
+                ->send();
+
+            $this->halt();
+
+            throw $e;
+        }
 
         if ($notas !== null) {
-            $presupuesto->update(['notas' => $notas]);
+            $presupuesto->update(['notas' => TextoCanonico::parrafoEnMayusculas($notas)]);
         }
 
         return $presupuesto->refresh();

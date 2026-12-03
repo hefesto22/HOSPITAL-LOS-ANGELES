@@ -147,7 +147,7 @@ class AccesosDelEscritorio extends Widget
         }
 
         if (PresupuestoResource::canAccess()) {
-            $accesos[] = $this->acceso('Presupuestos', 'Cirugías y paquetes', PresupuestoResource::getUrl(), 'heroicon-o-calculator');
+            $accesos[] = $this->acceso('Presupuestos', 'Cotizaciones y cirugías', PresupuestoResource::getUrl(), 'heroicon-o-calculator');
         }
 
         if (Existencias::canAccess()) {

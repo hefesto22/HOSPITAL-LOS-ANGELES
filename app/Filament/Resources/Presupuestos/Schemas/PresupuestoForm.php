@@ -15,8 +15,11 @@ use App\Models\Expediente;
 use App\Models\PlantillaPresupuesto;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
+use App\Models\User;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
@@ -56,6 +59,13 @@ use Illuminate\Support\HtmlString;
  */
 class PresupuestoForm
 {
+    /** Lo que dice el papel si nadie escribe otra cosa (3-dic-2026). */
+    public const string TITULO_POR_DEFECTO = 'COTIZACIÓN';
+
+    public const string A_UN_NOMBRE = 'nombre';
+
+    public const string A_UN_PACIENTE = 'paciente';
+
     public static function configure(Schema $schema): Schema
     {
         return $schema
@@ -74,9 +84,58 @@ class PresupuestoForm
                     ->collapsed(fn (mixed $record): bool => self::existe($record))
                     ->columns(['default' => 1, 'md' => 2, 'xl' => 3])
                     ->schema([
+                        /*
+                         * ─────────────────────────────────────────────
+                         * A NOMBRE DE QUIÉN (Mauricio, 3-dic-2026)
+                         * ─────────────────────────────────────────────
+                         *
+                         * «A veces piden cotización solo por exámenes»:
+                         * quien solo pregunta no se registra como
+                         * paciente. Se escribe su nombre —y el teléfono si
+                         * lo deja— y sale el papel. Si después se queda,
+                         * se elige acá al paciente registrado para poder
+                         * agregarlo a su cuenta.
+                         *
+                         * No es una columna: se deduce de si hay
+                         * expediente, y lo que no se ve no se guarda.
+                         */
+                        ToggleButtons::make('para_quien')
+                            ->label('A nombre de')
+                            ->inline()
+                            ->grouped()
+                            ->options([
+                                self::A_UN_NOMBRE   => 'Escribir el nombre',
+                                self::A_UN_PACIENTE => 'Paciente registrado',
+                            ])
+                            ->default(self::A_UN_NOMBRE)
+                            ->required()
+                            ->live()
+                            ->afterStateHydrated(function (ToggleButtons $component, mixed $record): void {
+                                if (self::existe($record) && $record instanceof Presupuesto) {
+                                    $component->state($record->esDeUnPaciente() ? self::A_UN_PACIENTE : self::A_UN_NOMBRE);
+                                }
+                            })
+                            ->hintIcon(Heroicon::OutlinedInformationCircle, 'Para quien solo pregunta cuánto le sale, basta con el nombre. Para agregarlo a una cuenta hace falta el paciente registrado.'),
+
+                        CampoMayusculas::make('a_nombre_de')
+                            ->label('Nombre')
+                            ->visible(fn (Get $get): bool => ! self::esDeUnPaciente($get))
+                            ->required(fn (Get $get): bool => ! self::esDeUnPaciente($get))
+                            ->minLength(3)
+                            ->maxLength(150)
+                            ->placeholder('QUIEN PIDE LA COTIZACIÓN'),
+
+                        TextInput::make('telefono')
+                            ->label('Teléfono')
+                            ->visible(fn (Get $get): bool => ! self::esDeUnPaciente($get))
+                            ->tel()
+                            ->maxLength(30)
+                            ->placeholder('Opcional'),
+
                         Select::make('expediente_id')
                             ->label('Paciente')
-                            ->required()
+                            ->visible(fn (Get $get): bool => self::esDeUnPaciente($get))
+                            ->required(fn (Get $get): bool => self::esDeUnPaciente($get))
                             ->searchable()
                             ->getSearchResultsUsing(fn (string $search): array => Expediente::query()
                                 ->with('persona')
@@ -143,16 +202,7 @@ class PresupuestoForm
                             })
                             ->live()
                             ->placeholder('Expediente o nombre')
-                            ->hintIcon(Heroicon::OutlinedInformationCircle, 'Tiene que estar registrado: cotizarle a alguien sin identificar es como se pierde el rastro de a quién se le prometió qué.'),
-
-                        Select::make('convenio_id')
-                            ->label('Pagador')
-                            ->required()
-                            ->relationship('convenio', 'nombre')
-                            ->searchable()
-                            ->preload()
-                            ->default(fn (): ?int => Convenio::query()->where('codigo', 'CONTADO')->value('id'))
-                            ->hintIcon(Heroicon::OutlinedInformationCircle, 'Con qué tarifario se cotiza. Si el caso es PALIG, salen los precios de PALIG.'),
+                            ->hintIcon(Heroicon::OutlinedInformationCircle, 'El paciente ya registrado. Si tiene una cuenta abierta, el ingreso y el pagador se toman de ahí.'),
 
                         /*
                      * Nullable a propósito: mucha gente llega solo a
@@ -161,6 +211,7 @@ class PresupuestoForm
                      */
                         Select::make('encuentro_id')
                             ->label('Ingreso (opcional)')
+                            ->visible(fn (Get $get): bool => self::esDeUnPaciente($get))
                             ->searchable()
                             ->options(function (Get $get): array {
                                 $expediente = $get('expediente_id');
@@ -178,6 +229,15 @@ class PresupuestoForm
                             ->placeholder('Todavía no ingresa')
                             ->hintIcon(Heroicon::OutlinedInformationCircle, 'Solo si el paciente ya ingresó. Sin ingreso el presupuesto igual se cotiza — el medidor empieza a correr cuando se amarre.'),
 
+                        Select::make('convenio_id')
+                            ->label('Pagador')
+                            ->required()
+                            ->relationship('convenio', 'nombre')
+                            ->searchable()
+                            ->preload()
+                            ->default(fn (): ?int => Convenio::query()->where('codigo', 'CONTADO')->value('id'))
+                            ->hintIcon(Heroicon::OutlinedInformationCircle, 'Con qué tarifario se cotiza. Si el caso es PALIG, salen los precios de PALIG.'),
+
                         Select::make('plantilla_id')
                             ->label('Plantilla')
                             ->searchable()
@@ -191,7 +251,8 @@ class PresupuestoForm
                             ->live()
                             /*
                          * ⚠️ La plantilla PROPONE el título; no lo impone.
-                         * Solo lo escribe si el campo está vacío: pisarlo
+                         * Solo lo escribe si el campo está vacío o con el
+                         * «COTIZACIÓN» que trae de entrada: pisarlo
                          * siempre no dejaba escribir «APENDICECTOMIA
                          * COMPLICADA» ni «CESAREA + SALPINGECTOMIA», que
                          * es justo cuando el título importa.
@@ -203,7 +264,7 @@ class PresupuestoForm
 
                                 $titulo = $get('titulo');
 
-                                if (is_string($titulo) && trim($titulo) !== '') {
+                                if (is_string($titulo) && trim($titulo) !== '' && trim($titulo) !== self::TITULO_POR_DEFECTO) {
                                     return;
                                 }
 
@@ -218,6 +279,7 @@ class PresupuestoForm
 
                         CampoMayusculas::make('titulo')
                             ->label('Título')
+                            ->default(self::TITULO_POR_DEFECTO)
                             ->required()
                             ->maxLength(150)
                             ->columnSpan(['default' => 1, 'md' => 2, 'xl' => 2])
@@ -235,6 +297,14 @@ class PresupuestoForm
     }
 
     /**
+     * ¿Se eligió un paciente registrado, o se escribe el nombre a mano?
+     */
+    private static function esDeUnPaciente(Get $get): bool
+    {
+        return $get('para_quien') === self::A_UN_PACIENTE;
+    }
+
+    /**
      * Lo que dice el título de la sección plegada: pagador, ingreso y
      * plantilla, para no tener que abrirla a ver con qué se cotizó.
      */
@@ -246,8 +316,12 @@ class PresupuestoForm
 
         $partes = [$record->convenio->nombre];
 
-        $encuentro = $record->encuentro;
-        $partes[] = $encuentro instanceof Encuentro ? 'Ingreso '.$encuentro->numero : 'Sin ingreso';
+        if (! $record->esDeUnPaciente()) {
+            $partes[] = 'Sin registrar'.(filled($record->telefono) ? ' · Tel. '.$record->telefono : '');
+        } else {
+            $encuentro = $record->encuentro;
+            $partes[] = $encuentro instanceof Encuentro ? 'Ingreso '.$encuentro->numero : 'Sin ingreso';
+        }
 
         $plantilla = $record->plantilla;
         $partes[] = $plantilla instanceof PlantillaPresupuesto ? 'Plantilla '.$plantilla->codigo : 'Sin plantilla';
@@ -315,8 +389,9 @@ class PresupuestoForm
         $acuerdo = self::acuerdo($record);
 
         return new HtmlString(view('filament.presupuestos.resumen', [
-            'estado'       => $record->estado->etiqueta(),
-            'colorEstado'  => self::colorDe($record->estado->color()),
+            'estado'       => $record->etiquetaDelEstado(),
+            'colorEstado'  => self::colorDe($record->colorDelEstado()),
+            'seguimiento'  => self::seguimiento($record),
             'rotulo'       => $acuerdo !== null && ! $acuerdo['pasa'] && $acuerdo['falta'] === null ? 'Se le cobrará' : 'Total',
             'total'        => number_format((float) $total->redondeado(2), 2),
             'renglones'    => $record->lineas,
@@ -326,6 +401,82 @@ class PresupuestoForm
             'consumo'      => $consumo,
             'vence'        => $record->vence_el?->format('d/m/Y'),
         ])->render());
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * VIGENTE · ENVIADO · ANULADO (Mauricio, 3-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Los tres botones de la cotización, en la franja de arriba. Cada uno
+     * abre la acción de la página que hace el cambio
+     * (`EditPresupuesto::marcarVigenteAction()` y sus hermanas); el que
+     * está puesto no hace nada, y una anulada ya no se mueve —se anula
+     * con motivo y queda así—.
+     *
+     * Ya agregado a la cuenta no hay botones: lo que pasa ahí lo manda la
+     * cuenta, y el estado se lee como siempre.
+     *
+     * @return array{opciones: list<array{etiqueta: string, color: string, actual: bool, accion: string|null}>, nota: string|null}|null
+     */
+    private static function seguimiento(Presupuesto $presupuesto): ?array
+    {
+        $anulado = $presupuesto->estado === EstadoPresupuesto::Anulado;
+
+        if (! $anulado && $presupuesto->estado !== EstadoPresupuesto::Borrador) {
+            return null;
+        }
+
+        $actual = match (true) {
+            $anulado                   => 'anulado',
+            $presupuesto->fueEnviado() => 'enviado',
+            default                    => 'vigente',
+        };
+
+        $puede = ! $anulado && Gate::allows('update', $presupuesto);
+
+        $botones = [
+            'vigente' => ['Vigente', '#16a34a', 'marcarVigente'],
+            'enviado' => ['Enviado', '#0284c7', 'marcarEnviado'],
+            'anulado' => ['Anulado', '#dc2626', 'anularCotizacion'],
+        ];
+
+        $opciones = [];
+
+        foreach ($botones as $clave => [$etiqueta, $color, $accion]) {
+            $opciones[] = [
+                'etiqueta' => $etiqueta,
+                'color'    => $color,
+                'actual'   => $clave === $actual,
+                'accion'   => $puede && $clave !== $actual ? $accion : null,
+            ];
+        }
+
+        return [
+            'opciones' => $opciones,
+            'nota'     => self::notaDelSeguimiento($presupuesto, $actual),
+        ];
+    }
+
+    /**
+     * Debajo de los botones: cuándo y quién la entregó, o por qué se anuló.
+     */
+    private static function notaDelSeguimiento(Presupuesto $presupuesto, string $actual): ?string
+    {
+        if ($actual === 'anulado') {
+            return filled($presupuesto->motivo_anulacion) ? 'Anulado: '.$presupuesto->motivo_anulacion : null;
+        }
+
+        $enviadoEn = $presupuesto->enviado_en;
+
+        if ($actual !== 'enviado' || $enviadoEn === null) {
+            return null;
+        }
+
+        $usuario = $presupuesto->enviado_por === null ? null : $presupuesto->enviadoPor;
+
+        return 'Enviado el '.$enviadoEn->format('d/m/Y H:i')
+            .($usuario instanceof User ? ' por '.$usuario->name : '');
     }
 
     /**
