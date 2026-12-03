@@ -11,6 +11,13 @@ namespace App\Domain\Enums;
 enum TipoEncuentro: string
 {
     case Ambulatorio = 'ambulatorio';
+
+    /*
+     * Quien solo viene a hacerse exámenes (Mauricio, 3-dic-2026): no es
+     * una consulta. Va después de consulta externa para que en las
+     * tarjetas de «Abrir cuenta» queden juntos los que no se internan.
+     */
+    case Laboratorio = 'laboratorio';
     case Emergencia = 'emergencia';
     case Hospitalizacion = 'hospitalizacion';
     case Cirugia = 'cirugia';
@@ -20,6 +27,7 @@ enum TipoEncuentro: string
     {
         return match ($this) {
             self::Ambulatorio     => 'Consulta externa',
+            self::Laboratorio     => 'Laboratorio',
             self::Emergencia      => 'Emergencia',
             self::Hospitalizacion => 'Hospitalización',
             self::Cirugia         => 'Cirugía',
@@ -64,6 +72,7 @@ enum TipoEncuentro: string
     {
         return match ($this) {
             self::Ambulatorio     => 'heroicon-o-user',
+            self::Laboratorio     => 'heroicon-o-beaker',
             self::Emergencia      => 'heroicon-o-bolt',
             self::Hospitalizacion => 'heroicon-o-home-modern',
             self::Cirugia         => 'heroicon-o-scissors',
@@ -75,6 +84,7 @@ enum TipoEncuentro: string
     {
         return match ($this) {
             self::Ambulatorio     => 'info',
+            self::Laboratorio     => 'success',
             self::Emergencia      => 'danger',
             self::Hospitalizacion => 'warning',
             self::Cirugia         => 'primary',

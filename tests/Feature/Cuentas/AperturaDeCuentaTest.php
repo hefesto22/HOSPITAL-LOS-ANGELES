@@ -82,6 +82,23 @@ it('abre el encuentro y su cuenta en un solo acto', function (): void {
         ->and($cuenta->encuentro->numero)->not->toBe($cuenta->numero);
 })->note('Un encuentro sin cuenta es un paciente que se está atendiendo y no tiene dónde acumular lo que consume. La mitad del caso de uso es peor que ninguna (§9.A13).');
 
+it('se abre una cuenta de laboratorio para quien solo viene por examenes', function (): void {
+    [$persona, $expediente, $sede] = unPacienteConExpediente();
+    $contado = Convenio::factory()->contado()->create();
+
+    $cuenta = elAbridorDeEncuentros()->abrir(
+        persona: $persona,
+        expediente: $expediente,
+        tipo: TipoEncuentro::Laboratorio,
+        convenio: $contado,
+        sede: $sede,
+    );
+
+    expect($cuenta->encuentro->tipo)->toBe(TipoEncuentro::Laboratorio)
+        ->and($cuenta->encuentro->tipo->etiqueta())->toBe('Laboratorio')
+        ->and($cuenta->encuentro->tipo->ocupaCama())->toBeFalse();
+})->note('Mauricio, 3-dic-2026: «hay personas que solo van por exámenes de laboratorio». La base lo acepta (CHECK encuentros_tipo_conocido).');
+
 it('el numero de encuentro y el de cuenta son correlativos distintos', function (): void {
     /*
      * Dos pacientes y no dos aperturas del mismo: desde ADR-0007 un
