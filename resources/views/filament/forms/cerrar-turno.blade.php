@@ -18,6 +18,11 @@
          se cuadra, y lo que quedó a cargo de los seguros. Lo que va a la
          gaveta se marca; lo demás no se cuenta. Debajo, lo cobrado y lo
          facturado en el turno.
+      4. Lo que tiene que haber en la gaveta, a la vista desde el
+         principio (Mauricio, 3-dic-2026: «que diga el total que debería
+         reportar al cerrar la gaveta»). Antes salía recién después de
+         escribir lo contado, para que no se copiara; Mauricio prefirió
+         verlo. El cuadre de la derecha sigue diciendo si cuadra.
 
     La cuenta de acá es solo para mostrar. El arqueo de verdad lo hace el
     servidor con bcmath al cerrar (`AbridorDeTurnoDeCaja::cerrar`); por
@@ -99,6 +104,16 @@
                         <span class="tc-resumen-nota">{{ $linea['nota'] }}</span>
                     </div>
                 @endforeach
+            </div>
+
+            <div class="tc-reportar">
+                <div>
+                    <span class="tc-reportar-titulo">Tiene que haber en la gaveta</span>
+                    <span class="tc-chico tc-tenue">
+                        Abrió con L {{ number_format((float) $fondo, 2) }} + efectivo L {{ number_format((float) $efectivo, 2) }}
+                    </span>
+                </div>
+                <strong class="tc-reportar-monto tc-numero">L {{ number_format((float) $esperado, 2) }}</strong>
             </div>
 
             <div class="tc-resumen-pie">

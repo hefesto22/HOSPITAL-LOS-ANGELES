@@ -19,6 +19,7 @@ declare(strict_types=1);
 | /horizon, etc.) las gestiona Filament automáticamente.
 */
 
+use App\Domain\Enums\AccionDeLectura;
 use App\Http\Controllers\ConsumoDeProductosController;
 use App\Http\Controllers\ReporteDeHonorariosController;
 use App\Http\Controllers\ReporteDelMesController;
@@ -27,6 +28,9 @@ use App\Models\Item;
 use App\Models\Presupuesto;
 use App\Models\PrincipioActivo;
 use App\Models\Sede;
+use App\Models\TurnoDeCaja;
+use App\Support\ArqueoDelTurno;
+use App\Support\BitacoraDeLectura;
 use App\Support\NumeroEnLetras;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -219,6 +223,36 @@ Route::middleware(['web', 'auth'])->group(function (): void {
             'incrustada'  => $peticion->boolean('incrustada'),
         ]);
     })->name('presupuestos.imprimir');
+
+    /*
+    |------------------------------------------------------------------
+    | El cierre de caja impreso (Mauricio, 3-dic-2026)
+    |------------------------------------------------------------------
+    |
+    | «Al darle contar y cerrar, que se abra un modal para imprimir el
+    | reporte: así lo manejan bien por turno y tienen su copia física.»
+    | Sale al cerrar el turno y se puede volver a sacar desde «Abrir
+    | turno», en el último que se cerró. Mismo permiso que ver el turno.
+    |
+    | Lleva los nombres de los pacientes de cada recibo: cada vez que se
+    | abre queda en la bitácora de lectura.
+    */
+    Route::get('/turnos/{turno}/imprimir', function (TurnoDeCaja $turno, Request $peticion) {
+        abort_unless(auth()->user()?->can('view', $turno) ?? false, 403);
+
+        BitacoraDeLectura::registrar(
+            recursoTipo: TurnoDeCaja::class,
+            recursoId: $turno->id,
+            accion: AccionDeLectura::Imprimir,
+            motivoTexto: 'CIERRE DE CAJA '.$turno->numero,
+        );
+
+        return view('turnos.imprimir', [
+            'arqueo'     => ArqueoDelTurno::de($turno),
+            'sede'       => Sede::query()->findOrFail($turno->sede_id),
+            'incrustada' => $peticion->boolean('incrustada'),
+        ]);
+    })->name('turnos.imprimir');
 
     /*
     |------------------------------------------------------------------

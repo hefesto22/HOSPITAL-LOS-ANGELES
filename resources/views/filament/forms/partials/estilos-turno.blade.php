@@ -167,6 +167,15 @@
     .tc-resumen-etiqueta { font-size: .6875rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--tc-tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .tc-resumen-monto { font-size: .9375rem; font-weight: 600; }
     .tc-resumen-nota { font-size: .6875rem; line-height: .95rem; color: var(--tc-tenue); }
+    .tc-enlace { font-weight: 600; color: var(--tc-acento); text-decoration: underline; text-underline-offset: 2px; }
+    .tc-reportar {
+        display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+        padding: .75rem .875rem; border-radius: .75rem;
+        background: var(--tc-acento-fondo); box-shadow: 0 0 0 1px var(--tc-acento-anillo);
+    }
+    .tc-reportar > div { display: flex; flex-direction: column; gap: .125rem; }
+    .tc-reportar-titulo { font-size: .875rem; font-weight: 600; }
+    .tc-reportar-monto { font-size: 1.375rem; font-weight: 700; color: var(--tc-acento); }
     .tc-resumen-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; font-size: .75rem; color: var(--tc-tenue); }
     .tc-resumen-pie strong { color: var(--tc-texto); font-weight: 600; }
 

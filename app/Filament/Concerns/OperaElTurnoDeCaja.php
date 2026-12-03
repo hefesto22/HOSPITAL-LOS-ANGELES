@@ -286,7 +286,54 @@ trait OperaElTurnoDeCaja
                         : "Diferencia de L {$diferencia->redondeado(2)}. Quedó escrita con la explicación.")
                         .($sigue === null ? '' : " Lo que sigue es el {$sigue}."))
                     ->send();
+
+                /*
+                 * Y el papel del cierre, en el acto (Mauricio, 3-dic-2026:
+                 * «que se abra un modal para imprimir el reporte, así
+                 * tienen su copia física»).
+                 */
+                $this->replaceMountedAction('imprimirCierre', ['turno' => $cerrado->id]);
             });
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * EL CIERRE IMPRESO (Mauricio, 3-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Se abre solo después de «Contar y cerrar», con la hoja de
+     * `turnos.imprimir` adentro: quién abrió y quién cerró, lo recibido
+     * por forma de pago, el arqueo, los seguros y los recibos, con las
+     * firmas. Si se cierra sin imprimir, se vuelve a sacar desde «Abrir
+     * turno», en el último que se cerró.
+     */
+    public function imprimirCierreAction(): Action
+    {
+        return Action::make('imprimirCierre')
+            ->modalHeading(fn (array $arguments): string => 'Cierre del '.(self::turnoParaImprimir($arguments)?->etiquetaCorta() ?? 'turno'))
+            ->modalDescription('Imprimí la copia del turno: lleva lo recibido, el arqueo, los recibos y las firmas de quien entrega y quien recibe.')
+            ->modalIcon(Heroicon::OutlinedPrinter)
+            ->modalIconColor('warning')
+            ->modalWidth(Width::SevenExtraLarge)
+            ->modalContent(fn (array $arguments): View => view('turnos.modal', [
+                'turno' => self::turnoParaImprimir($arguments),
+            ]))
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('Listo');
+    }
+
+    /**
+     * El turno que se va a imprimir, si quien mira puede verlo.
+     *
+     * @param array<string, mixed> $arguments
+     */
+    private static function turnoParaImprimir(array $arguments): ?TurnoDeCaja
+    {
+        $turno = is_numeric($arguments['turno'] ?? null)
+            ? TurnoDeCaja::query()->find((int) $arguments['turno'])
+            : null;
+
+        return $turno instanceof TurnoDeCaja && Gate::allows('view', $turno) ? $turno : null;
     }
 
     /**
@@ -319,7 +366,7 @@ trait OperaElTurnoDeCaja
      *     sigue: string|null,
      *     mio: string|null,
      *     soloElSuyo: bool,
-     *     ultimo: array{nombre: string, cerro: string|null, cuando: string, contado: string|null, resultado: string|null, color: string}|null,
+     *     ultimo: array{nombre: string, cerro: string|null, cuando: string, contado: string|null, resultado: string|null, color: string, imprimir: string|null}|null,
      * }
      */
     private function datosParaAbrir(): array
@@ -477,7 +524,7 @@ trait OperaElTurnoDeCaja
     }
 
     /**
-     * @return array{nombre: string, cerro: string|null, cuando: string, contado: string|null, resultado: string|null, color: string}
+     * @return array{nombre: string, cerro: string|null, cuando: string, contado: string|null, resultado: string|null, color: string, imprimir: string|null}
      */
     private static function comoCerro(TurnoDeCaja $turno): array
     {
@@ -491,6 +538,7 @@ trait OperaElTurnoDeCaja
                 'contado'   => null,
                 'resultado' => null,
                 'color'     => 'gris',
+                'imprimir'  => null,
             ];
         }
 
@@ -512,6 +560,7 @@ trait OperaElTurnoDeCaja
                 $diferencia->esNegativo() => 'mal',
                 default                   => 'ojo',
             },
+            'imprimir' => Gate::allows('view', $turno) ? route('turnos.imprimir', ['turno' => $turno]) : null,
         ];
     }
 

@@ -13,8 +13,11 @@ use App\Models\Factura;
 use App\Models\RangoCai;
 use App\Models\TurnoDeCaja;
 use App\Models\User;
+use App\Services\AbridorDeTurnoDeCaja;
 use App\Services\ReceptorDeAbono;
 use Carbon\CarbonInterface;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
 
 /*
  * ─────────────────────────────────────────────────────────────────────
@@ -211,3 +214,53 @@ it('el cierre dice lo facturado en el turno y cuanto queda a cargo de los seguro
         ->and($facturado['total']->redondeado(2))->toBe('1500.00')
         ->and($facturado['aCargoDelSeguro']->redondeado(2))->toBe('800.00');
 })->note('Lo de los seguros es a crédito: no entra a la gaveta ni cambia el arqueo, solo se dice.');
+
+/*
+|--------------------------------------------------------------------------
+| El cierre impreso (Mauricio, 3-dic-2026)
+|--------------------------------------------------------------------------
+|
+| «Al darle contar y cerrar, que se abra un modal para imprimir el
+| reporte: así lo manejan bien por turno y tienen su copia física.»
+*/
+
+function quienVeLaGaveta(int $sedeId): User
+{
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    Permission::findOrCreate('View:TurnoDeCaja', 'web');
+
+    $usuario = User::factory()->create(['is_active' => true, 'sede_id' => $sedeId]);
+    $usuario->givePermissionTo('View:TurnoDeCaja');
+
+    return $usuario;
+}
+
+it('el cierre se imprime con el arqueo y cada recibo con su paciente', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno, 'mixto' => $mixto] = unaGavetaConTresRecibos();
+
+    app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('600.00'),
+        cerradoPor: $cajera->id,
+    );
+
+    $paciente = $mixto->load('cuenta.encuentro.persona')->cuenta->encuentro->persona->nombreCompleto();
+
+    test()->actingAs(quienVeLaGaveta($turno->sede_id))
+        ->get(route('turnos.imprimir', ['turno' => $turno]))
+        ->assertOk()
+        ->assertSee('CIERRE DE CAJA')
+        ->assertSee($turno->numero)
+        ->assertSee('CUADRA')
+        ->assertSee('L 600.00')
+        ->assertSee($paciente)
+        ->assertSee('ANULADO');
+})->note('300 de fondo + 250 + 50 en efectivo = 600, y se contaron 600. El recibo de 80 sale tachado como anulado y no suma.');
+
+it('🔴 el cierre impreso lo abre solo quien puede ver el turno', function (): void {
+    ['turno' => $turno] = unaGavetaConTresRecibos();
+
+    test()->actingAs(User::factory()->create(['is_active' => true, 'sede_id' => $turno->sede_id]))
+        ->get(route('turnos.imprimir', ['turno' => $turno]))
+        ->assertForbidden();
+})->note('Lleva los nombres de los pacientes de cada recibo.');

@@ -52,6 +52,9 @@
                         El último fue el <strong>{{ $ultimo['nombre'] }}</strong>: lo cerró {{ $ultimo['cerro'] }} {{ $ultimo['cuando'] }}
                         contando <strong class="tc-numero">{{ $ultimo['contado'] }}</strong>
                         <span class="tc-etiqueta tc-etiqueta-{{ $ultimo['color'] }}">{{ $ultimo['resultado'] }}</span>
+                        @if ($ultimo['imprimir'] !== null)
+                            · <a href="{{ $ultimo['imprimir'] }}" target="_blank" rel="noopener" class="tc-enlace">Imprimir su cierre</a>
+                        @endif
                     @else
                         El último fue el <strong>{{ $ultimo['nombre'] }}</strong>, {{ $ultimo['cuando'] }}.
                     @endif
