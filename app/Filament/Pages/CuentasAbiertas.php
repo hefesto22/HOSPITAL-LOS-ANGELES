@@ -45,6 +45,7 @@ use App\Models\Abono;
 use App\Models\Almacen;
 use App\Models\Cargo;
 use App\Models\Cie10;
+use App\Models\ConsumoDeServicio;
 use App\Models\Convenio;
 use App\Models\Cuenta;
 use App\Models\Diagnostico;
@@ -61,6 +62,7 @@ use App\Models\Prestamo;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
 use App\Models\PrincipioActivo;
+use App\Models\Tarifario;
 use App\Models\TurnoDeCaja;
 use App\Models\Unidad;
 use App\Models\User;
@@ -81,6 +83,7 @@ use App\Services\RegistradorDeAutorizacion;
 use App\Services\RegistradorDeCargo;
 use App\Services\RegistradorDeDiagnostico;
 use App\Services\RegistradorDePrestamo;
+use App\Services\ResolutorDeDescuentoLegal;
 use App\Services\ResolutorDePrecio;
 use App\Services\UbicadorDeProducto;
 use App\Support\AlmacenesDelUsuario;
@@ -356,6 +359,37 @@ class CuentasAbiertas extends Page
      * @var array<string, array<int, string>>
      */
     private array $resultadosDelBuscador = [];
+
+    /**
+     * Lo que dice cada tarjeta del buscador debajo del nombre, por ítem:
+     * de qué tipo es —el dibujo y su color—, el renglón de detalle y si
+     * le falta algo para poder cargarse.
+     *
+     * @var array<int, array{tipo: string, icono: string, detalle: string, falta: bool}>
+     */
+    private array $fichasDelBuscador = [];
+
+    /**
+     * Cuántos más encontró cada búsqueda además de los que se ven.
+     *
+     * @var array<string, int>
+     */
+    private array $restantesDelBuscador = [];
+
+    /**
+     * Memoria por pintada de lo que gasta cada servicio («Qué gasta»).
+     *
+     * @var array<int, ColeccionDeModelos<int, ConsumoDeServicio>>
+     */
+    private array $recetasPorItem = [];
+
+    /**
+     * Memoria por pintada del precio de cada ítem para la cuenta en curso,
+     * por envase. Nulo cuando el pagador no le tiene precio.
+     *
+     * @var array<string, PrecioResuelto|null>
+     */
+    private array $preciosParaLaCuenta = [];
 
     /**
      * Memoria por pintada de los ítems leídos.
@@ -1296,6 +1330,7 @@ class CuentasAbiertas extends Page
                          */
                         Actions::make($this->botonesDelBuscador())
                             ->key('resultados_del_buscador')
+                            ->extraAttributes(['class' => 'sihla-resultados'])
                             ->columnSpanFull(),
 
                         Hidden::make('item_id'),
@@ -1677,16 +1712,22 @@ class CuentasAbiertas extends Page
                          * diferencia.
                          */
                         Placeholder::make('como_queda')
-                            ->hiddenLabel()
+                            ->label('Se cobra')
+                            ->hiddenLabel(fn (Get $get): bool => ! $this->vaAlLadoDeLaCantidad($get))
                             /*
                              * Cuando no hay existencia, el «Se pidió
                              * prestado» va al lado del aviso y no en un
                              * renglón propio debajo: el aviso dice el
                              * problema y el botón, al alcance, la salida.
+                             *
+                             * Y cuando la fila de la cantidad tiene
+                             * lugar, el recuadro va al lado del número
+                             * que lo mueve (2-dic-2026), con rótulo para
+                             * quedar a la misma altura.
                              */
                             ->columnSpan(fn (Get $get): array => [
                                 'default' => 1,
-                                'lg'      => $this->sePuedePedirPrestado($get) ? 9 : 12,
+                                'lg'      => $this->anchoDelRecuadro($get),
                             ])
                             ->visible(fn (Get $get): bool => $this->hayLecturaDeLaLinea($get)
                                 || $this->esHonorario($this->itemDe($get('item_id'))))
@@ -8211,15 +8252,7 @@ class CuentasAbiertas extends Page
             return null;
         }
 
-        if ($forma === self::POR_UNIDAD) {
-            return self::codigoDeLaUnidad($item);
-        }
-
-        if ($forma === self::POR_FRACCION) {
-            return $item->unidadFraccion->codigo;
-        }
-
-        return $this->presentacionDeLaUnidad($item, $forma)?->unidad->codigo;
+        return $this->enQueSeCuentaLaForma($item, $forma);
     }
 
     /**
@@ -8815,9 +8848,7 @@ class CuentasAbiertas extends Page
                 $principio = PrincipioActivo::query()->find($this->principioEscaneado);
 
                 $this->resultadosDelBuscador[$clave] = $principio instanceof PrincipioActivo
-                    ? $principio->productosVigentes()
-                        ->mapWithKeys(fn (Item $item): array => [$item->id => $item->nombre])
-                        ->all()
+                    ? $this->conFichas($principio->productosVigentes())
                     : [];
             }
 
@@ -8847,11 +8878,53 @@ class CuentasAbiertas extends Page
             limite: self::resultadosALaVista(),
             soloVigentes: true,
             soloDelRol: true,
+            soloLoQueSeCobra: true,
         );
 
-        $encontrados = $items
-            ->mapWithKeys(fn (Item $item): array => [(int) $item->id => $item->nombre])
-            ->all();
+        /*
+         * «Y 8 más» (2-dic-2026): se cuenta solo cuando la lista se llenó.
+         * Con menos de las que caben, ya está todo a la vista y la
+         * consulta sobra.
+         */
+        $this->restantesDelBuscador[$clave] = $items->count() < self::resultadosALaVista()
+            ? 0
+            : max(0, Item::contarBusqueda(
+                $texto,
+                soloVigentes: true,
+                soloDelRol: true,
+                soloLoQueSeCobra: true,
+            ) - $items->count());
+
+        return $this->resultadosDelBuscador[$clave] = $this->conFichas($items);
+    }
+
+    /**
+     * Los productos encontrados, en orden natural, con la ficha que dice
+     * cada tarjeta debajo del nombre.
+     *
+     * ⚠️ Orden NATURAL (Mauricio, 2-dic-2026): los flujos de oxígeno
+     * salían 1, 10, 20, 3, 30… —«1» y «10» empiezan igual—, y quien busca
+     * el de 3 litros lo busca después del de 1.
+     *
+     * ⚠️ Lo de las tarjetas se lee para TODAS juntas —las unidades, lo que
+     * hay, lo que no alcanza— y no tarjeta por tarjeta: son doce en cada
+     * pausa del teclado (§13.2).
+     *
+     * @param ColeccionDeModelos<int, Item> $items
+     *
+     * @return array<int, string>
+     */
+    private function conFichas(ColeccionDeModelos $items): array
+    {
+        $items->loadMissing('unidadDispensacion');
+
+        $encontrados = [];
+
+        foreach ($items as $item) {
+            $encontrados[(int) $item->id] = $item->nombre;
+        }
+
+        uasort($encontrados, strnatcasecmp(...));
 
         /*
          * El examen de adentro sin pruebas en el laboratorio se marca: no
@@ -8860,16 +8933,120 @@ class CuentasAbiertas extends Page
          * oxígeno, con existencia real (2-dic-2026)—.
          */
         $sede = ContextoSede::actualId();
+        $noAlcanza = $sede === null || $encontrados === []
+            ? []
+            : app(GastosDelServicio::class)->sinPruebasEntre(array_keys($encontrados), $sede);
 
-        if ($sede !== null) {
-            foreach (array_keys(app(GastosDelServicio::class)->sinPruebasEntre(array_keys($encontrados), $sede)) as $id) {
-                $esExamen = $items->firstWhere('id', $id)?->tipo === TipoItem::EstudioLaboratorio;
+        $hay = $this->existenciasDe($items);
 
-                $encontrados[$id] .= $esExamen ? ' · SIN PRUEBAS' : ' · SIN EXISTENCIA';
+        foreach ($items as $item) {
+            $id = (int) $item->id;
+
+            $this->fichasDelBuscador[$id] = $this->fichaDe($item, $hay[$id] ?? null, isset($noAlcanza[$id]));
+        }
+
+        return $encontrados;
+    }
+
+    /**
+     * Cuánto hay de cada producto que se cuenta, en los estantes que esta
+     * persona puede usar —los mismos que suma `existenciaTotal()`—. Una
+     * consulta para toda la lista.
+     *
+     * @param ColeccionDeModelos<int, Item> $items
+     *
+     * @return array<int, Decimal>
+     */
+    private function existenciasDe(ColeccionDeModelos $items): array
+    {
+        $ids = [];
+
+        foreach ($items as $item) {
+            if ($item->mueveInventario() && ! $item->tieneStockInfinito()) {
+                $ids[] = (int) $item->id;
             }
         }
 
-        return $this->resultadosDelBuscador[$clave] = $encontrados;
+        if ($ids === []) {
+            return [];
+        }
+
+        $saldos = Existencia::query()
+            ->whereIn('item_id', $ids)
+            ->whereIn('almacen_id', AlmacenesDelUsuario::elegibles()->vigentes()->select('id'))
+            ->selectRaw('item_id, sum(cantidad) as total')
+            ->groupBy('item_id')
+            ->pluck('total', 'item_id')
+            ->all();
+
+        $hay = [];
+
+        foreach ($ids as $id) {
+            $hay[$id] = self::comoDecimal($saldos[$id] ?? null);
+        }
+
+        return $hay;
+    }
+
+    /**
+     * El renglón chico de la tarjeta: «OXI-03 · por hora», «MED-101 · por
+     * tableta · hay 230 TAB», con lo que falta en rojo.
+     *
+     * @return array{tipo: string, icono: string, detalle: string, falta: bool}
+     */
+    private function fichaDe(Item $item, ?Decimal $hay, bool $noAlcanza): array
+    {
+        $partes = [];
+        $falta = false;
+
+        if ($item->codigo !== '') {
+            $partes[] = e($item->codigo);
+        }
+
+        $unidad = $item->unidadDispensacion;
+
+        if ($unidad instanceof Unidad) {
+            $partes[] = 'por '.e(mb_strtolower($unidad->nombre));
+        }
+
+        if ($item->tieneStockInfinito()) {
+            $partes[] = 'stock infinito';
+        } elseif ($hay instanceof Decimal) {
+            if ($hay->mayorQue('0')) {
+                $partes[] = 'hay '.self::cifraCorta($hay).' '.e(self::codigoDeLaUnidad($item) ?? '');
+            } else {
+                $falta = true;
+                $partes[] = '<span class="sihla-resultado-falta">sin existencia</span>';
+            }
+        }
+
+        if ($noAlcanza) {
+            $falta = true;
+            $partes[] = '<span class="sihla-resultado-falta">'
+                .($item->tipo === TipoItem::EstudioLaboratorio ? 'sin pruebas' : 'sin existencia')
+                .'</span>';
+        }
+
+        return [
+            'tipo'    => $item->tipo->value,
+            'icono'   => $item->tipo->icono(),
+            'detalle' => implode(' · ', $partes),
+            'falta'   => $falta,
+        ];
+    }
+
+    /**
+     * Cuántos más encontró lo escrito además de los que se ven.
+     */
+    private function cuantosMasHay(): int
+    {
+        if ($this->principioEscaneado !== null || $this->busquedaEscrita === null) {
+            return 0;
+        }
+
+        $this->buscarEnElCatalogo($this->busquedaEscrita);
+
+        return $this->restantesDelBuscador['t:'.$this->busquedaEscrita] ?? 0;
     }
 
     /**
@@ -9075,14 +9252,30 @@ class CuentasAbiertas extends Page
     {
         $botones = [];
 
+        /*
+         * ─────────────────────────────────────────────────────────────
+         * TARJETAS PAREJAS, NO BOTONES DE TEXTO (Mauricio, 2-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * «Que sea más estético… funcional y atractivo a la vista». Cada
+         * resultado es una tarjeta del mismo ancho —tres por fila— con el
+         * dibujo del tipo en su color, el nombre y un renglón chico con el
+         * código, en qué se cobra y cuánto hay. El elegido, en ámbar y con
+         * la marca. El aspecto vive en `estilos-buscador-de-la-cuenta`; acá
+         * solo van las clases y los datos (`data-tipo`, `data-elegido`).
+         */
         for ($casillero = 0; $casillero < self::resultadosALaVista(); $casillero++) {
             $botones[] = Action::make('elegir_resultado_'.$casillero)
-                ->label(fn (): string => $this->resultadoEn($casillero)['nombre'] ?? '')
+                ->label(fn (): HtmlString => $this->tarjetaDelResultado($casillero))
                 ->visible(fn (): bool => $this->resultadoEn($casillero) !== null)
                 ->size(Size::Small)
-                ->color(fn (Get $get): string => $this->esElElegido($casillero, $get) ? 'primary' : 'gray')
-                ->outlined(fn (Get $get): bool => ! $this->esElElegido($casillero, $get))
-                ->icon(fn (Get $get): ?Heroicon => $this->esElElegido($casillero, $get) ? Heroicon::CheckCircle : null)
+                ->color('gray')
+                ->extraAttributes(fn (Get $get): array => [
+                    'class'        => 'sihla-resultado',
+                    'data-tipo'    => $this->fichaDelCasillero($casillero)['tipo'] ?? 'otro',
+                    'data-falta'   => ($this->fichaDelCasillero($casillero)['falta'] ?? false) ? 'si' : 'no',
+                    'data-elegido' => $this->esElElegido($casillero, $get) ? 'si' : 'no',
+                ])
                 ->action(function (Set $set) use ($casillero): void {
                     $resultado = $this->resultadoEn($casillero);
 
@@ -9093,18 +9286,36 @@ class CuentasAbiertas extends Page
         }
 
         /*
-         * Los médicos, con su ícono, después de los productos. Mismo
-         * criterio de casilleros fijos que arriba.
+         * La tarjeta de los que no caben: «Y 8 más». No se toca —se achica
+         * escribiendo—, pero dice que lo que no se ve existe.
+         */
+        $botones[] = Action::make('resultados_de_mas')
+            ->label(fn (): HtmlString => self::tarjeta(
+                icono: 'heroicon-o-magnifying-glass',
+                nombre: 'Y '.$this->cuantosMasHay().' más',
+                detalle: 'Escribí más letras para verlos',
+            ))
+            ->visible(fn (): bool => $this->cuantosMasHay() > 0)
+            ->size(Size::Small)
+            ->color('gray')
+            ->disabled()
+            ->extraAttributes(['class' => 'sihla-resultado sihla-resultado-mas']);
+
+        /*
+         * Los médicos, después de los productos, con la especialidad en el
+         * renglón chico. Mismo criterio de casilleros fijos que arriba.
          */
         for ($casillero = 0; $casillero < self::medicosALaVista(); $casillero++) {
             $botones[] = Action::make('elegir_medico_'.$casillero)
-                ->label(fn (): string => $this->medicoEn($casillero)['nombre'] ?? '')
-                ->tooltip(fn (): ?string => $this->especialidadDelBuscador[$this->medicoEn($casillero)['id'] ?? 0] ?? null)
+                ->label(fn (): HtmlString => $this->tarjetaDelMedico($casillero))
                 ->visible(fn (): bool => $this->medicoEn($casillero) !== null)
                 ->size(Size::Small)
-                ->color(fn (Get $get): string => $this->esElMedicoElegido($casillero, $get) ? 'primary' : 'gray')
-                ->outlined(fn (Get $get): bool => ! $this->esElMedicoElegido($casillero, $get))
-                ->icon(fn (Get $get): Heroicon => $this->esElMedicoElegido($casillero, $get) ? Heroicon::CheckCircle : Heroicon::UserCircle)
+                ->color('gray')
+                ->extraAttributes(fn (Get $get): array => [
+                    'class'        => 'sihla-resultado',
+                    'data-tipo'    => 'medico',
+                    'data-elegido' => $this->esElMedicoElegido($casillero, $get) ? 'si' : 'no',
+                ])
                 ->action(function (Set $set) use ($casillero): void {
                     $medico = $this->medicoEn($casillero);
 
@@ -9115,6 +9326,67 @@ class CuentasAbiertas extends Page
         }
 
         return $botones;
+    }
+
+    /**
+     * @return array{tipo: string, icono: string, detalle: string, falta: bool}|null
+     */
+    private function fichaDelCasillero(int $casillero): ?array
+    {
+        $resultado = $this->resultadoEn($casillero);
+
+        return $resultado === null ? null : ($this->fichasDelBuscador[$resultado['id']] ?? null);
+    }
+
+    private function tarjetaDelResultado(int $casillero): HtmlString
+    {
+        $resultado = $this->resultadoEn($casillero);
+
+        if ($resultado === null) {
+            return new HtmlString('');
+        }
+
+        $ficha = $this->fichaDelCasillero($casillero);
+
+        return self::tarjeta(
+            icono: $ficha['icono'] ?? TipoItem::Otro->icono(),
+            nombre: $resultado['nombre'],
+            detalle: $ficha['detalle'] ?? '',
+        );
+    }
+
+    private function tarjetaDelMedico(int $casillero): HtmlString
+    {
+        $medico = $this->medicoEn($casillero);
+
+        if ($medico === null) {
+            return new HtmlString('');
+        }
+
+        return self::tarjeta(
+            icono: 'heroicon-o-user-circle',
+            nombre: $medico['nombre'],
+            detalle: e($this->especialidadDelBuscador[$medico['id']] ?? 'Médico'),
+        );
+    }
+
+    /**
+     * Lo de adentro de una tarjeta del buscador: el dibujo, el nombre, el
+     * renglón chico y la marca de elegido (la muestra el CSS).
+     *
+     * ⚠️ `$detalle` llega ya escapado: puede traer el «sin existencia» en
+     * rojo. El nombre se escapa acá.
+     */
+    private static function tarjeta(string $icono, string $nombre, string $detalle): HtmlString
+    {
+        return new HtmlString(
+            '<span class="sihla-resultado-icono">'.svg($icono, 'sihla-resultado-svg')->toHtml().'</span>'
+            .'<span class="sihla-resultado-texto">'
+            .'<span class="sihla-resultado-nombre">'.e($nombre).'</span>'
+            .($detalle !== '' ? '<span class="sihla-resultado-detalle">'.$detalle.'</span>' : '')
+            .'</span>'
+            .'<span class="sihla-resultado-marca">'.svg('heroicon-s-check-circle', 'sihla-resultado-svg')->toHtml().'</span>'
+        );
     }
 
     private static function resultadosALaVista(): int
@@ -9391,6 +9663,271 @@ class CuentasAbiertas extends Page
     }
 
     /**
+     * ¿El recuadro va AL LADO de la cantidad? Cuando la fila tiene lugar:
+     * sin estante que elegir, sin la forma en el mismo renglón y sin el
+     * botón de pedir prestado. El honorario tiene su propia fila (médico,
+     * precio, cantidad).
+     */
+    private function vaAlLadoDeLaCantidad(Get $get): bool
+    {
+        $item = $this->itemDe($get('item_id'));
+
+        return $item instanceof Item
+            && ! $this->esHonorario($item)
+            && ! $this->laLineaVaEnUnaFila($get)
+            && ! $this->muestraEstante($item, $this->formaEnUso($get))
+            && ! $this->sePuedePedirPrestado($get);
+    }
+
+    private function anchoDelRecuadro(Get $get): int
+    {
+        if ($this->sePuedePedirPrestado($get)) {
+            return 9;
+        }
+
+        return $this->vaAlLadoDeLaCantidad($get) ? 8 : 12;
+    }
+
+    /**
+     * «L 90.00 por hora × 2 = L 180.00», para leer ANTES de apretar
+     * Agregar (Mauricio, 2-dic-2026).
+     *
+     * El mismo precio que va a usar el cargo —el de este pagador hoy, el
+     * de la forma en que se vende, el escrito si se puede subir— y la
+     * misma cuenta que `CalculadoraDeCargo`: precio × lo que sale del
+     * kardex, al centavo; el envase sin abrir con precio propio, por
+     * envase.
+     *
+     * ⚠️ Es el BRUTO. Si a este paciente le toca el descuento de ley, o la
+     * cuenta trae uno del hospital para ese rubro, dice «antes de
+     * descuentos»: el número final lo pone el cargo, y prometer otro
+     * sería peor que no decir nada.
+     */
+    private function cuantoSeCobra(Item $item, string $forma, mixed $cantidad, mixed $precioAcordado): ?string
+    {
+        $cuenta = $this->cuentaEnCurso();
+        $tecleada = NumeroDeFormulario::aDecimal($cantidad);
+
+        if (! $cuenta instanceof Cuenta || ! $tecleada instanceof Decimal || ! $tecleada->mayorQue('0')) {
+            return null;
+        }
+
+        $enDispensacion = $this->aUnidadesDeDispensacion($item, $forma, $tecleada);
+
+        if (! $enDispensacion instanceof Decimal) {
+            return null;
+        }
+
+        try {
+            $acordado = $this->precioSubido($item, $cuenta, ['precio_acordado' => $precioAcordado]);
+        } catch (CargoException) {
+            return null;
+        }
+
+        $presentacion = $this->presentacionDeLaUnidad($item, $forma);
+
+        if ($acordado instanceof Monto) {
+            $precio = null;
+            $porDispensacion = $acordado;
+        } else {
+            $precio = $this->precioParaLaCuenta($item, $cuenta, $presentacion);
+
+            if (! $precio instanceof PrecioResuelto) {
+                return '<span style="color:rgb(220 38 38)">sin precio para '.e($cuenta->convenio->nombre)
+                    .': no se va a poder cargar</span>';
+            }
+
+            $porDispensacion = $precio->precio;
+        }
+
+        $porEnvase = $precio instanceof PrecioResuelto
+            && $presentacion instanceof ItemPresentacion
+            && $precio->porEnvase instanceof Monto
+            && $precio->fila instanceof Tarifario
+            && $precio->fila->item_presentacion_id === $presentacion->id
+            ? $precio->porEnvase
+            : null;
+
+        if ($porEnvase instanceof Monto) {
+            $unitario = $porEnvase;
+            $total = Monto::de($porEnvase->cantidad()->por($tecleada)->redondeado(2));
+        } else {
+            $total = Monto::de($porDispensacion->cantidad()->por($enDispensacion)->redondeado(2));
+            $unitario = null;
+
+            if ($forma === self::POR_UNIDAD) {
+                $unitario = $porDispensacion;
+            } elseif ($presentacion instanceof ItemPresentacion) {
+                $unitario = Monto::de(
+                    $porDispensacion->cantidad()->por($presentacion->unidades_por_presentacion)->redondeado(2),
+                );
+            }
+        }
+
+        $cuantas = ItemPresentacion::sinCerosDeMas($tecleada->redondeado(4));
+        $porQue = $this->porQueSeCobra($item, $forma);
+
+        if (! $unitario instanceof Monto || $porQue === null) {
+            $texto = $cuantas.' '.e($this->enQueSeCuentaLaForma($item, $forma) ?? '')
+                .' = <strong>'.e($total->formateado()).'</strong>';
+        } elseif ($tecleada->igualA('1')) {
+            $texto = '<strong>'.e($total->formateado()).'</strong> por '.e($porQue);
+        } else {
+            $texto = e($unitario->formateado()).' por '.e($porQue).' × '.$cuantas
+                .' = <strong>'.e($total->formateado()).'</strong>';
+        }
+
+        return $this->seLeDescuentaAlgo($cuenta, $item) ? $texto.' antes de descuentos' : $texto;
+    }
+
+    /**
+     * El precio de este ítem para el pagador de la cuenta, hoy, en la
+     * forma en que se vende. Lo resuelve el mismo `ResolutorDePrecio` que
+     * usa el cargo.
+     */
+    private function precioParaLaCuenta(Item $item, Cuenta $cuenta, ?ItemPresentacion $presentacion): ?PrecioResuelto
+    {
+        $clave = $cuenta->id.':'.$item->id.':'
+            .($presentacion instanceof ItemPresentacion ? $presentacion->id : 'suelta');
+
+        if (array_key_exists($clave, $this->preciosParaLaCuenta)) {
+            return $this->preciosParaLaCuenta[$clave];
+        }
+
+        $cuenta->loadMissing(['convenio', 'sede']);
+
+        try {
+            $precio = app(ResolutorDePrecio::class)->para(
+                item: $item,
+                convenio: $cuenta->convenio,
+                fechaServicio: now(),
+                sede: $cuenta->sede,
+                presentacion: $presentacion,
+            );
+        } catch (PrecioNoDefinidoException) {
+            $precio = null;
+        }
+
+        return $this->preciosParaLaCuenta[$clave] = $precio;
+    }
+
+    /**
+     * «hora», «tableta», «CAJA X 100»: lo que va después de «por» en la
+     * cuenta. Nulo para la fracción, que se dice sin precio unitario.
+     */
+    private function porQueSeCobra(Item $item, string $forma): ?string
+    {
+        if ($forma === self::POR_UNIDAD) {
+            $unidad = $item->unidadDispensacion;
+
+            return $unidad instanceof Unidad ? mb_strtolower($unidad->nombre) : 'unidad';
+        }
+
+        if ($forma === self::POR_FRACCION) {
+            return null;
+        }
+
+        return $this->rotuloDeLaForma($item, $forma);
+    }
+
+    /**
+     * El código de lo que se cuenta en esa forma: TAB, CAJA, ML.
+     */
+    private function enQueSeCuentaLaForma(Item $item, string $forma): ?string
+    {
+        if ($forma === self::POR_UNIDAD) {
+            return self::codigoDeLaUnidad($item);
+        }
+
+        if ($forma === self::POR_FRACCION) {
+            return $item->unidadFraccion->codigo;
+        }
+
+        return $this->presentacionDeLaUnidad($item, $forma)?->unidad->codigo;
+    }
+
+    /**
+     * ¿El cargo va a salir con algún descuento? El de ley si a este
+     * paciente le toca y el pagador lo aplica; el del hospital si la
+     * cuenta lo trae para el rubro de este ítem —farmacia para lo que se
+     * almacena, servicios u honorarios para lo demás—.
+     */
+    private function seLeDescuentaAlgo(Cuenta $cuenta, Item $item): bool
+    {
+        if ($item->se_almacena && self::noEsCero($cuenta->descuento_hospital)) {
+            return true;
+        }
+
+        $rubro = AplicadorDeDescuentoDeLaCuenta::rubroDe($item);
+
+        if ($rubro instanceof RubroDeDescuento
+            && (self::noEsCero($cuenta->getAttribute($rubro->columnaFraccion()))
+                || self::noEsCero($cuenta->getAttribute($rubro->columnaMonto())))
+        ) {
+            return true;
+        }
+
+        $rango = $cuenta->encuentro->persona->rangoDeEdadEn(now());
+
+        return $rango instanceof RangoEdad
+            && $rango->tieneDescuentoLegal()
+            && $cuenta->convenio->aplicaDescuentoLegal()
+            && app(ResolutorDeDescuentoLegal::class)->para($item, $rango, now())->aplica();
+    }
+
+    private static function noEsCero(mixed $valor): bool
+    {
+        return is_numeric($valor) && ! Decimal::de((string) $valor)->esCero();
+    }
+
+    /**
+     * «gasta 360 L de OXIGENO MEDICO»: lo que sale solo del inventario con
+     * esta línea («Qué gasta», 2-dic-2026). Quien cobra la hora de oxígeno
+     * ve que el tanque se descuenta sin cargarlo aparte.
+     */
+    private function loQueGasta(Item $item, Decimal $enDispensacion): ?string
+    {
+        $partes = [];
+
+        foreach ($this->recetasDe($item) as $receta) {
+            $insumo = $receta->insumo;
+            $unidad = $insumo->unidadDispensacion;
+
+            $partes[] = self::cifraConMiles($receta->cantidadDecimal()->por($enDispensacion))
+                .($unidad instanceof Unidad ? ' '.e($unidad->codigo) : '')
+                .' de '.e($insumo->nombre);
+        }
+
+        return $partes === [] ? null : 'gasta '.implode(' + ', $partes);
+    }
+
+    /**
+     * @return ColeccionDeModelos<int, ConsumoDeServicio>
+     */
+    private function recetasDe(Item $item): ColeccionDeModelos
+    {
+        return $this->recetasPorItem[(int) $item->id] ??= ConsumoDeServicio::query()
+            ->with('insumo.unidadDispensacion')
+            ->where('item_id', $item->id)
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * «3,600», «0.5»: la cantidad con separador de miles y sin ceros de
+     * más.
+     */
+    private static function cifraConMiles(Decimal $cantidad): string
+    {
+        $texto = ItemPresentacion::sinCerosDeMas($cantidad->redondeado(2));
+        $punto = strpos($texto, '.');
+        $entero = $punto === false ? $texto : substr($texto, 0, $punto);
+        $decimales = $punto === false ? '' : substr($texto, $punto);
+
+        return (string) preg_replace('/\B(?=(\d{3})+(?!\d))/', ',', $entero).$decimales;
+    }
+
+    /**
      * Lo que hay que leer antes de apretar Agregar: la equivalencia, la
      * cantidad leída en envases, y de qué lote hay que sacarlo.
      *
@@ -9412,6 +9949,12 @@ class CuentasAbiertas extends Page
         }
 
         $partes = [];
+
+        $seCobra = $this->cuantoSeCobra($item, $forma, $get('cantidad'), $get('precio_acordado'));
+
+        if ($seCobra !== null) {
+            $partes[] = $seCobra;
+        }
 
         $equivalencia = $this->equivalencia($item, $forma, $get('cantidad'));
 
@@ -9441,6 +9984,12 @@ class CuentasAbiertas extends Page
             if (is_string($enEnvases)) {
                 $partes[] = e($enEnvases);
             }
+        }
+
+        $gasta = $pedida instanceof Decimal ? $this->loQueGasta($item, $pedida) : null;
+
+        if ($gasta !== null) {
+            $partes[] = $gasta;
         }
 
         /*

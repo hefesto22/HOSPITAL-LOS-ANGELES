@@ -678,11 +678,58 @@ class Item extends Model
         int $limite = 20,
         bool $soloVigentes = false,
         bool $soloDelRol = false,
+        bool $soloLoQueSeCobra = false,
     ): EloquentCollection {
         $clave = NormalizadorDeTexto::clave($termino);
 
         $consulta = static::query()->buscar($termino);
 
+        self::acotarLaBusqueda($consulta, $soloVigentes, $soloDelRol, $soloLoQueSeCobra);
+
+        if ($clave !== '') {
+            $consulta->orderByRaw('similarity(nombre_busqueda, ?) desc', [$clave]);
+        }
+
+        /** @var EloquentCollection<int, static> $resultado */
+        $resultado = $consulta->limit($limite)->get();
+
+        return $resultado;
+    }
+
+    /**
+     * Cuántos encuentra la misma búsqueda, sin el límite.
+     *
+     * Para la tarjeta «y 8 más» del buscador de la cuenta (2-dic-2026): con
+     * doce a la vista, quien busca tiene que saber que lo que no ve existe
+     * y que escribiendo más letras aparece.
+     */
+    public static function contarBusqueda(
+        string $termino,
+        bool $soloVigentes = false,
+        bool $soloDelRol = false,
+        bool $soloLoQueSeCobra = false,
+    ): int {
+        $consulta = static::query()->buscar($termino);
+
+        self::acotarLaBusqueda($consulta, $soloVigentes, $soloDelRol, $soloLoQueSeCobra);
+
+        return $consulta->count();
+    }
+
+    /**
+     * Los filtros de `buscar()` y `contarBusqueda()`, en un solo lugar: la
+     * cuenta de «cuántos más hay» tiene que contar lo mismo que se ofrece.
+     *
+     * @template TModelo of Item
+     *
+     * @param Builder<TModelo> $consulta
+     */
+    private static function acotarLaBusqueda(
+        Builder $consulta,
+        bool $soloVigentes,
+        bool $soloDelRol,
+        bool $soloLoQueSeCobra,
+    ): void {
         /*
          * ─────────────────────────────────────────────────────────────
          * 🔴 EL LÍMITE VA EN LA CONSULTA, NO DESPUÉS
@@ -724,14 +771,22 @@ class Item extends Model
             $consulta->vigentesEn(now());
         }
 
-        if ($clave !== '') {
-            $consulta->orderByRaw('similarity(nombre_busqueda, ?) desc', [$clave]);
+        /*
+         * ─────────────────────────────────────────────────────────────
+         * LO QUE NO SE COBRA SUELTO (2-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * El tanque de oxígeno y los kits del laboratorio son gasto del
+         * servicio: salen solos con la hora de oxígeno o con el examen
+         * («Qué gasta»). Ofrecerlos en la cuenta era invitar a cobrar dos
+         * veces lo mismo, y llenaba de ruido la búsqueda de «oxigeno».
+         *
+         * ⚠️ Apagado por defecto: recepción, conteo y ajuste SÍ los tienen
+         * que encontrar, porque se reciben, se cuentan y se ajustan.
+         */
+        if ($soloLoQueSeCobra) {
+            $consulta->where('politica_cargo', '!=', PoliticaCargo::GastoDelServicio->value);
         }
-
-        /** @var EloquentCollection<int, static> $resultado */
-        $resultado = $consulta->limit($limite)->get();
-
-        return $resultado;
     }
 
     // ── Reglas de negocio ─────────────────────────────────────────────

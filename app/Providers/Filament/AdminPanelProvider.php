@@ -6,6 +6,7 @@ namespace App\Providers\Filament;
 
 use App\Filament\Navegacion\GrupoDelMenu;
 use App\Filament\Navegacion\MenuLateral;
+use App\Filament\Pages\CuentasAbiertas;
 use App\Models\BrandingSetting;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Http\Middleware\Authenticate;
@@ -56,6 +57,15 @@ class AdminPanelProvider extends PanelProvider
              * repetidor de Filament no deja poner un `<style>` adentro.
              */
             ->renderHook(PanelsRenderHook::HEAD_END, fn (): View => view('filament.forms.partials.estilos-formas-de-venta'))
+            /*
+             * Las tarjetas del buscador de «Agregar a la cuenta»: solo en
+             * esa pantalla, que es la única que las tiene (2-dic-2026).
+             */
+            ->renderHook(
+                PanelsRenderHook::HEAD_END,
+                fn (): View => view('filament.forms.partials.estilos-buscador-de-la-cuenta'),
+                scopes: CuentasAbiertas::class,
+            )
             /*
              * ─────────────────────────────────────────────────────────
              * EL MENÚ VA EN ORDEN DE USO, NO ALFABÉTICO
