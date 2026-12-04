@@ -196,4 +196,9 @@ final class CajaException extends SihlaException
     {
         return new self('El efectivo contado no puede ser negativo. Si la gaveta quedó vacía, es cero.');
     }
+
+    public static function laCorreccionDelFondoExigeMotivo(): self
+    {
+        return new self('Escribí por qué se corrige el fondo (al menos 10 letras). Queda en el registro de actividad.');
+    }
 }

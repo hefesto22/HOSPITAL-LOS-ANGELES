@@ -6,9 +6,15 @@ namespace App\Filament\Resources\TurnosDeCaja\Tables;
 
 use App\Domain\Enums\EstadoTurnoDeCaja;
 use App\Domain\ValueObjects\Decimal;
+use App\Filament\Resources\TurnosDeCaja\Actions\CorregirFondoAction;
 use App\Models\TurnoDeCaja;
+use Filament\Actions\Action;
+use Filament\Support\Enums\Width;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
 class TurnosDeCajaTable
@@ -100,6 +106,28 @@ class TurnosDeCajaTable
                     ->badge()
                     ->formatStateUsing(fn (EstadoTurnoDeCaja $state): string => $state->etiqueta())
                     ->color(fn (EstadoTurnoDeCaja $state): string => $state->color()),
+            ])
+            /*
+             * Mauricio, 4-dic-2026: «debe poder imprimirse el cierre de
+             * acá también», y el super administrador corrige el fondo
+             * que se olvidó escribir al abrir.
+             */
+            ->recordActions([
+                Action::make('imprimirCierre')
+                    ->label('Imprimir cierre')
+                    ->icon(Heroicon::OutlinedPrinter)
+                    ->color('gray')
+                    ->visible(fn (TurnoDeCaja $record): bool => $record->estado === EstadoTurnoDeCaja::Cerrado
+                        && Gate::allows('view', $record))
+                    ->modalHeading(fn (TurnoDeCaja $record): string => 'Cierre del '.$record->etiquetaCorta())
+                    ->modalIcon(Heroicon::OutlinedPrinter)
+                    ->modalIconColor('warning')
+                    ->modalWidth(Width::SevenExtraLarge)
+                    ->modalContent(fn (TurnoDeCaja $record): View => view('turnos.modal', ['turno' => $record]))
+                    ->modalSubmitAction(false)
+                    ->modalCancelActionLabel('Listo'),
+
+                CorregirFondoAction::make(),
             ]);
     }
 

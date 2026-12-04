@@ -254,6 +254,67 @@ final class AbridorDeTurnoDeCaja
     }
 
     /**
+     * ─────────────────────────────────────────────────────────────────
+     * CORREGIR EL FONDO CON QUE SE ABRIÓ (Mauricio, 4-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * «Se les olvidó colocarlo»: el turno quedó abierto con L 0.00 y en
+     * la gaveta había L 1,000. Lo corrige el super administrador, con
+     * motivo, y queda en el registro de actividad con el antes y el
+     * después.
+     *
+     * Con el turno cerrado, el arqueo se rehace con la misma resta: el
+     * esperado congelado cambia en lo mismo que cambió el fondo y la
+     * diferencia vuelve a ser contado − esperado (el CHECK
+     * `turnos_de_caja_diferencia_cuadra` lo exige). Lo que se contó no
+     * se toca: eso lo contó una persona.
+     *
+     * @throws CajaException
+     */
+    public function corregirFondo(TurnoDeCaja $turno, Decimal $fondo, ?string $motivo, ?int $quien = null): TurnoDeCaja
+    {
+        if ($fondo->esNegativo()) {
+            throw CajaException::elEfectivoContadoEsInvalido();
+        }
+
+        $motivo = TextoCanonico::mayusculas($motivo);
+
+        if ($motivo === null || mb_strlen($motivo) < 10) {
+            throw CajaException::laCorreccionDelFondoExigeMotivo();
+        }
+
+        return DB::transaction(function () use ($turno, $fondo, $motivo, $quien): TurnoDeCaja {
+            $bloqueado = TurnoDeCaja::query()->whereKey($turno->id)->lockForUpdate()->firstOrFail();
+
+            $antes = Decimal::de($bloqueado->fondo_inicial);
+            $cambios = ['fondo_inicial' => $fondo->redondeado(2)];
+
+            if ($bloqueado->estado === EstadoTurnoDeCaja::Cerrado) {
+                $esperado = Decimal::de($bloqueado->efectivo_esperado ?? '0')->restar($antes)->sumar($fondo);
+
+                $cambios['efectivo_esperado'] = $esperado->redondeado(2);
+                $cambios['diferencia'] = Decimal::de($bloqueado->efectivo_contado ?? '0')->restar($esperado)->redondeado(2);
+            }
+
+            $bloqueado->update($cambios);
+
+            activity('caja')
+                ->performedOn($bloqueado)
+                ->causedBy($quien)
+                ->event('corregir_fondo')
+                ->withProperties([
+                    'antes'   => $antes->redondeado(2),
+                    'despues' => $fondo->redondeado(2),
+                    'motivo'  => $motivo,
+                ])
+                ->log('FONDO DEL '.$bloqueado->numero.' CORREGIDO DE L '.$antes->redondeado(2)
+                    .' A L '.$fondo->redondeado(2).': '.$motivo);
+
+            return $bloqueado;
+        });
+    }
+
+    /**
      * El turno abierto de la gaveta de esa sede, sea de quien sea.
      */
     public function abiertoEn(Sede|int $sede): ?TurnoDeCaja

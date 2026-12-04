@@ -95,7 +95,11 @@
 
                     <dl class="sihla-caja-cinta">
                         <div class="sihla-caja-cinta-linea">
-                            <dt><span class="sihla-caja-signo" aria-hidden="true"></span>Fondo con que se abrió</dt>
+                            <dt>
+                                <span class="sihla-caja-signo" aria-hidden="true"></span>Fondo con que se abrió
+                                {{-- Solo lo ve el super administrador (4-dic-2026). --}}
+                                {{ $this->corregirFondoAction }}
+                            </dt>
                             <dd>{{ $lempiras($resumen['fondo']) }}</dd>
                         </div>
 

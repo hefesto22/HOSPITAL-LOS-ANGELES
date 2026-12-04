@@ -9,13 +9,16 @@ use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Concerns\OperaElTurnoDeCaja;
 use App\Filament\Navegacion\GrupoDelMenu;
+use App\Filament\Resources\TurnosDeCaja\Actions\CorregirFondoAction;
 use App\Models\Abono;
 use App\Models\TurnoDeCaja;
 use App\Services\ReceptorDeAbono;
 use App\Support\UsuarioAutenticado;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Support\Enums\Size;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Collection as ColeccionDeModelos;
 use Illuminate\Support\Facades\Gate;
@@ -89,6 +92,22 @@ class Caja extends Page
     public static function canAccess(): bool
     {
         return Gate::allows('viewAny', TurnoDeCaja::class);
+    }
+
+    /**
+     * El super administrador corrige el fondo del turno abierto, ahí
+     * junto a la línea del fondo (Mauricio, 4-dic-2026: «se les olvidó
+     * colocarlo»).
+     */
+    public function corregirFondoAction(): Action
+    {
+        return CorregirFondoAction::make()
+            ->record(fn (): ?TurnoDeCaja => $this->turno() ?? $this->turnoDeLaGaveta())
+            ->link()
+            ->size(Size::Small)
+            ->after(function (): void {
+                $this->olvidarElTurno();
+            });
     }
 
     // ── Lo que la vista pregunta ──────────────────────────────────────

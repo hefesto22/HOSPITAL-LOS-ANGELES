@@ -19,6 +19,7 @@ use App\Support\NumeroDeFormulario;
 use App\Support\TextoCanonico;
 use App\Support\UsuarioAutenticado;
 use Carbon\CarbonInterface;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ViewField;
@@ -148,14 +149,26 @@ trait OperaElTurnoDeCaja
                     ->default(fn (): ?string => $this->puedeAbrirAlgunTurno() ? $this->turnoParaAbrir() : null)
                     ->viewData(fn (): array => $this->datosParaAbrir()),
 
+                /*
+                 * 🔴 Obligatorio y SIN valor puesto (Mauricio, 4-dic-2026:
+                 * «se les olvidó colocarlo»). Con el «0» de antes, abrir
+                 * sin mirar dejaba el turno en L 0.00 y el arqueo de la
+                 * noche daba un sobrante del tamaño del fondo. Si la
+                 * gaveta de verdad arranca vacía, se escribe 0.
+                 */
                 TextInput::make('fondo_inicial')
                     ->label('Fondo con el que arranca la gaveta')
                     ->required()
-                    ->default('0')
+                    ->placeholder('0.00')
                     ->prefix('L')
                     ->inputMode('decimal')
+                    ->rule(fn (): Closure => function (string $atributo, mixed $valor, Closure $falla): void {
+                        if (! NumeroDeFormulario::aDecimal($valor, 2) instanceof Decimal) {
+                            $falla('Escribí el fondo con números. Si la gaveta arranca vacía, escribí 0.');
+                        }
+                    })
                     ->extraInputAttributes(['class' => 'tc-monto-grande'])
-                    ->helperText('El efectivo que ya está en la gaveta antes de cobrarle a nadie. Es la base del arqueo.'),
+                    ->helperText('Obligatorio: el efectivo que ya está en la gaveta antes de cobrarle a nadie. Es la base del arqueo.'),
             ])
             ->action(function (array $data): void {
                 $usuario = $this->usuarioDeCaja();

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Domain\Enums\EstadoFactura;
+use App\Domain\Enums\EstadoTurnoDeCaja;
 use App\Domain\Enums\FormaDePago;
 use App\Domain\Exceptions\CajaException;
 use App\Domain\ValueObjects\Decimal;
@@ -16,8 +17,12 @@ use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\AbridorDeTurnoDeCaja;
 use App\Services\ReceptorDeAbono;
+use BezhanSalleh\FilamentShield\Support\Utils as ShieldUtils;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Gate;
+use Spatie\Activitylog\Models\Activity;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
 /*
@@ -300,3 +305,82 @@ it('🔴 desde un lempira la diferencia sigue pidiendo explicacion', function ()
 
     expect($turno->refresh()->estaAbierto())->toBeTrue();
 })->note('El tope vive en config/sihla.php (caja.diferencia_sin_explicacion): en 0 vuelve a pedir explicación por cualquier diferencia.');
+
+/*
+|--------------------------------------------------------------------------
+| Corregir el fondo (Mauricio, 4-dic-2026: «se les olvidó colocarlo»)
+|--------------------------------------------------------------------------
+*/
+
+it('el fondo olvidado se corrige con el turno abierto y queda en el registro de actividad', function (): void {
+    ['turno' => $turno] = unaGavetaConTresRecibos();
+    $turno->forceFill(['fondo_inicial' => '0.00'])->save();
+
+    app(AbridorDeTurnoDeCaja::class)->corregirFondo(
+        turno: $turno,
+        fondo: Decimal::de('1000.00'),
+        motivo: 'se abrio sin escribir el fondo',
+    );
+
+    $registro = Activity::query()
+        ->where('log_name', 'caja')
+        ->where('subject_id', $turno->id)
+        ->value('description');
+
+    expect($turno->refresh()->fondo_inicial)->toBe('1000.00')
+        ->and($turno->efectivoEsperado()->redondeado(2))->toBe('1300.00')
+        ->and($turno->estado)->toBe(EstadoTurnoDeCaja::Abierto)
+        ->and($registro)->toContain('DE L 0.00 A L 1000.00')
+        ->and($registro)->toContain('SE ABRIO SIN ESCRIBIR EL FONDO');
+})->note('1,000 de fondo + 250 + 50 en efectivo = 1,300. El recibo anulado de 80 no suma.');
+
+it('con el turno cerrado el arqueo se rehace con el fondo nuevo y lo contado no cambia', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno] = unaGavetaConTresRecibos();
+
+    app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('600.00'),
+        cerradoPor: $cajera->id,
+    );
+
+    app(AbridorDeTurnoDeCaja::class)->corregirFondo(
+        turno: $turno->refresh(),
+        fondo: Decimal::de('500.00'),
+        motivo: 'el fondo de ese dia era de quinientos',
+    );
+
+    $turno->refresh();
+
+    expect($turno->fondo_inicial)->toBe('500.00')
+        ->and($turno->efectivo_esperado)->toBe('800.00')
+        ->and($turno->efectivo_contado)->toBe('600.00')
+        ->and($turno->diferencia)->toBe('-200.00');
+})->note('Antes: 300 + 300 = 600 y se contaron 600, cuadró. Con 500 de fondo tenían que haber 800: faltan 200.');
+
+it('corregir el fondo pide motivo', function (): void {
+    ['turno' => $turno] = unaGavetaConTresRecibos();
+
+    expect(fn () => app(AbridorDeTurnoDeCaja::class)->corregirFondo(
+        turno: $turno,
+        fondo: Decimal::de('1000.00'),
+        motivo: 'olvido',
+    ))->toThrow(CajaException::class, 'por qué se corrige');
+
+    expect($turno->refresh()->fondo_inicial)->toBe('300.00');
+});
+
+it('solo el super administrador corrige el fondo', function (): void {
+    ['turno' => $turno] = unaGavetaConTresRecibos();
+
+    $soporte = User::factory()->create();
+    $soporte->assignRole(Role::findOrCreate(ShieldUtils::getSuperAdminName(), 'web'));
+
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    Permission::findOrCreate('Update:TurnoDeCaja', 'web');
+
+    $administracion = User::factory()->create();
+    $administracion->givePermissionTo('Update:TurnoDeCaja');
+
+    expect(Gate::forUser($soporte)->allows('corregirFondo', $turno))->toBeTrue()
+        ->and(Gate::forUser($administracion)->allows('corregirFondo', $turno))->toBeFalse();
+});
