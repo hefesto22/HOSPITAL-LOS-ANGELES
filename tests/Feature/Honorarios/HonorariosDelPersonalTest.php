@@ -257,7 +257,7 @@ it('un honorario sin decir quién lo cobra es de médico', function (): void {
         ->and($honorario->esHonorarioDelPersonal())->toBeFalse();
 });
 
-it('el seeder marca los siete del hospital, y correrlo de nuevo no desmarca nada', function (): void {
+it('el seeder marca los del personal del hospital, y correrlo de nuevo no desmarca nada', function (): void {
     foreach (array_keys(HonorariosDelPersonalSeeder::HONORARIOS) as $codigo) {
         Item::factory()->de(TipoItem::Honorario, CategoriaLegalDeDescuento::ServicioHospitalario)->create(['codigo' => $codigo]);
     }

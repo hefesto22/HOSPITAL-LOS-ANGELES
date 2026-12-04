@@ -22,13 +22,17 @@ use Illuminate\Support\Facades\DB;
  * 4-dic-2026: «en técnico instrumentista agrega uno por hora», «con
  * precio modificable en el de una hora y en el de dos»).
  *
- * Es honorario del PERSONAL, como el de 2 horas (HOS-027): no se elige a
- * nadie al cargarlo. Se cobra por HORA —tres horas son cantidad 3— y los
- * dos dejan subir el precio al cobrarlo. Arranca con el precio de lista
- * pendiente: se escribe al cargarlo o se le pone en Bases de precios.
+ * Y al cargarlo SE ELIGE A LA PERSONA, como a un médico: «son honorarios
+ * para personas». Los instrumentistas están registrados con su nombre y
+ * la especialidad INSTRUMENTISTA (16-nov-2026), así que cuentan en
+ * «Honorarios por médico». El de 2 horas (HOS-027) había quedado como
+ * honorario del personal; vuelve a ser de una persona.
  *
- * Se puede correr más de una vez: si ya existe, solo se asegura de que
- * los dos dejen subir el precio.
+ * Se cobra por HORA —tres horas son cantidad 3— y los dos dejan subir el
+ * precio al cobrarlo. Arranca con el precio de lista pendiente: se
+ * escribe al cargarlo o se le pone en Bases de precios.
+ *
+ * Se puede correr más de una vez: deja los dos igual.
  */
 final class InstrumentistaPorHoraSeeder extends Seeder
 {
@@ -57,7 +61,7 @@ final class InstrumentistaPorHoraSeeder extends Seeder
                     'codigo'                    => app(AsignadorDeCodigoDeItem::class)->siguiente($categoria),
                     'nombre'                    => self::POR_HORA,
                     'tipo'                      => TipoItem::Honorario,
-                    'cobra_el_honorario'        => QuienCobraElHonorario::Personal,
+                    'cobra_el_honorario'        => QuienCobraElHonorario::Medico,
                     'se_almacena'               => false,
                     'precio_modificable'        => true,
                     'categoria_id'              => $categoria->id,
@@ -73,19 +77,25 @@ final class InstrumentistaPorHoraSeeder extends Seeder
 
                 ListaPendiente::poner($porHora, $hoy);
 
-                $this->command?->info("✓ {$porHora->codigo} {$porHora->nombre}: creado, por hora y con precio que se puede subir.");
+                $this->command?->info("✓ {$porHora->codigo} {$porHora->nombre}: creado; se elige a la persona y el precio se puede subir.");
             } else {
-                $porHora->forceFill(['precio_modificable' => true])->save();
+                $porHora->forceFill([
+                    'cobra_el_honorario' => QuienCobraElHonorario::Medico,
+                    'precio_modificable' => true,
+                ])->save();
 
-                $this->command?->comment("  {$porHora->codigo} {$porHora->nombre}: ya existía; queda con precio que se puede subir.");
+                $this->command?->info("✓ {$porHora->codigo} {$porHora->nombre}: se elige a la persona y el precio se puede subir.");
             }
 
             $dosHoras = Item::query()->withTrashed()->where('codigo', self::DOS_HORAS)->first();
 
             if ($dosHoras instanceof Item) {
-                $dosHoras->forceFill(['precio_modificable' => true])->save();
+                $dosHoras->forceFill([
+                    'cobra_el_honorario' => QuienCobraElHonorario::Medico,
+                    'precio_modificable' => true,
+                ])->save();
 
-                $this->command?->info("✓ {$dosHoras->codigo} {$dosHoras->nombre}: precio que se puede subir.");
+                $this->command?->info("✓ {$dosHoras->codigo} {$dosHoras->nombre}: se elige a la persona y el precio se puede subir.");
             } else {
                 $this->command?->warn('  No está '.self::DOS_HORAS.' (instrumentista 2 horas): no se tocó.');
             }

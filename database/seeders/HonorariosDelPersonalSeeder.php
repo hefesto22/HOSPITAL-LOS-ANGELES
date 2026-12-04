@@ -54,7 +54,13 @@ class HonorariosDelPersonalSeeder extends Seeder
         'HOS-024' => 'HONORARIOS ENFERMERIA LABOR Y PARTO',
         'HOS-025' => 'HONORARIOS ENFERMERIA RECUPERACION',
         'HOS-026' => 'HONORARIOS CIRCULANTE 2 HORAS',
-        'HOS-027' => 'HONORARIOS TECNICO INSTRUMENTISTA 2H',
+
+        /*
+         * El técnico instrumentista NO va acá (Mauricio, 4-dic-2026:
+         * «cuando se selecciona instrumentista ahí sí se deben
+         * seleccionar, porque son honorarios para personas»). Se elige a
+         * la persona, como a un médico: lo marca `InstrumentistaPorHoraSeeder`.
+         */
     ];
 
     public function run(): void
