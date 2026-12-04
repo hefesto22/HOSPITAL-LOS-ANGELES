@@ -98,12 +98,20 @@ class Item extends Model
      * para el particular como cualquier servicio. Sin precio de lista no
      * pide nada —se escribe al cargarlo—, pero se le puede poner uno.
      *
+     * Afuera también lo que NUNCA se le cobra al paciente (Mauricio,
+     * 4-dic-2026): el OXIGENO MEDICO se gasta por litros desde los
+     * servicios de oxígeno, y cada KIT de reactivos según las pruebas que
+     * se corren. Su política es «gasto del servicio» (o «incluido en la
+     * tarifa»): no hay a quién ponerle precio, y en «Pendientes» quedaban
+     * pidiendo uno para siempre.
+     *
      * SQL y no un scope: se usa también adentro de un `whereHas`, y ahí el
      * analizador no sabe que la consulta es de ítems.
      */
-    public const VA_EN_LA_LISTA = "(items.tipo <> '".TipoItem::Honorario->value."'"
+    public const VA_EN_LA_LISTA = "(items.politica_cargo = '".PoliticaCargo::Cobrable->value."'"
+        ." AND (items.tipo <> '".TipoItem::Honorario->value."'"
         ." OR items.cobra_el_honorario = '".QuienCobraElHonorario::Personal->value."'"
-        .' OR EXISTS (SELECT 1 FROM especialidades WHERE especialidades.item_id = items.id))';
+        .' OR EXISTS (SELECT 1 FROM especialidades WHERE especialidades.item_id = items.id)))';
 
     protected $table = 'items';
 

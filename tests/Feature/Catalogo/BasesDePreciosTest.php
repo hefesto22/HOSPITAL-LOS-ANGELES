@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\QuienCobraElHonorario;
 use App\Domain\Enums\TipoItem;
 use App\Domain\ValueObjects\Decimal;
@@ -493,6 +494,20 @@ it('🔴 en la lista no aparece el honorario que se escribe al cobrar, si el de 
         ->and(elCopiadorDeBases()->cuantosTienenPrecio(null, sinHonorarios: true))->toBe(1)
         ->and(elCopiadorDeBases()->cuantosTienenPrecio(null))->toBe(2);
 })->note('Mauricio: el HONORARIO MÉDICO se cobra con lo que se escribe al cargarlo; la consulta de una especialidad se ve en «Todos» para ponerle precio de lista si se quiere, pero sin él no queda pendiente (8-nov-2026).');
+
+it('🔴 lo que no se le cobra al paciente no pide precio: el oxigeno por litros y los kits de reactivos', function (): void {
+    $servicio = Item::factory()->create();
+    $tanque = Item::factory()->create(['nombre' => 'OXIGENO MEDICO', 'politica_cargo' => PoliticaCargo::GastoDelServicio]);
+    $kit = Item::factory()->create(['nombre' => 'KIT GLUCOSA', 'politica_cargo' => PoliticaCargo::GastoDelServicio]);
+    Item::factory()->create(['politica_cargo' => PoliticaCargo::IncluidoEnTarifa]);
+
+    Tarifario::factory()->delItem($tanque)->a('10.0000')->create(['motivo' => PreciosDeLaFicha::MARCA_PENDIENTE]);
+    Tarifario::factory()->delItem($kit)->a('10.0000')->create(['motivo' => PreciosDeLaFicha::MARCA_PENDIENTE]);
+
+    expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 1, 'reales' => 0, 'todos' => 1])
+        ->and((new BasesDePrecios)->resumenDeLaBase()['total'])->toBe(1)
+        ->and($servicio->politica_cargo)->toBe(PoliticaCargo::Cobrable);
+})->note('Mauricio, 4-dic-2026: el oxígeno se cobra por los servicios de oxígeno y cada kit se gasta según las pruebas. Ninguno se le cobra al paciente: no hay precio que poner.');
 
 it('🔴 el honorario del personal va en la lista: tiene precio de particular como un servicio', function (): void {
     $turno = Item::factory()->create([
