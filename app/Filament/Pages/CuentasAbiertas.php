@@ -10118,7 +10118,12 @@ class CuentasAbiertas extends Page
             .'background:rgba(148,163,184,.07);border:1px solid rgba(148,163,184,.25);border-radius:.625rem;'
             .'padding:.625rem .875rem;font-size:.8125rem;line-height:1.45">'
             .'<div style="min-width:0">'
-            .'<div style="font-weight:600">'.e($item->nombre).'</div>'
+            /*
+             * Vista previa del renglón (Mauricio, 5-dic-2026): con el
+             * médico elegido dice lo mismo que va a decir la cuenta y la
+             * factura —«HONORARIO MÉDICO · DOCTOR · ESPECIALIDAD»—.
+             */
+            .'<div style="font-weight:600">'.e(RegistradorDeCargo::rotuloDelHonorario($item, $this->medicoDe($get('medico_id')))).'</div>'
             .$aDonde
             .'<div style="opacity:.75">'.e($propuesto->explicacion).'</div>'
             .'</div>'

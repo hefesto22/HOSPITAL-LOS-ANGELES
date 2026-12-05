@@ -954,9 +954,19 @@ final class RegistradorDeCargo
             return $item->nombre;
         }
 
-        $medico = Medico::query()->with('especialidad')->find($medicoId);
+        return self::rotuloDelHonorario($item, Medico::query()->with('especialidad')->find($medicoId));
+    }
 
-        if (! $medico instanceof Medico) {
+    /**
+     * Cómo se lee el renglón de un honorario con su médico: «HONORARIO
+     * MÉDICO · NOMBRE DEL DOCTOR · ESPECIALIDAD». Público porque la
+     * cuenta lo muestra ANTES de agregar (Mauricio, 5-dic-2026: «que
+     * tenga vista previa de cómo se vería»), y tiene que ser el mismo
+     * texto que después queda congelado en el cargo.
+     */
+    public static function rotuloDelHonorario(Item $item, ?Medico $medico): string
+    {
+        if ($item->tipo !== TipoItem::Honorario || ! $medico instanceof Medico) {
             return $item->nombre;
         }
 
