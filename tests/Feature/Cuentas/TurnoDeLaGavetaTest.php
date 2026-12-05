@@ -15,6 +15,7 @@ use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\AbridorDeTurnoDeCaja;
 use App\Services\ReceptorDeAbono;
+use Carbon\CarbonInterface;
 use Database\Seeders\MatrizDePermisosSeeder;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Support\Facades\Gate;
@@ -381,3 +382,91 @@ it('🔴 la cajera de otro turno no anula un recibo del turno abierto; la del tu
 
     expect($anulado->anulado_por)->toBe($rosa->id);
 })->note('Anular saca plata del arqueo de ese turno: lo hace quien lo va a contar.');
+
+/*
+ * ─────────────────────────────────────────────────────────────────────
+ * EL FIN DE SEMANA, CUALQUIERA (Mauricio, 5-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * «Los fines de semana cualquiera puede abrir o cerrar el turno, ya que a
+ * veces solo está una persona… siguiendo el orden: si cerró el C, sigue
+ * el A». `Tests\TestCase` apaga el fin de semana para que el resto de la
+ * suite no dependa del día en que corre; estas pruebas lo prenden y
+ * viajan al día que necesitan.
+ */
+
+it('🔴 el fin de semana cualquiera abre el turno que sigue, aunque no sea el suyo, y lo cobra y lo cierra', function (): void {
+    config()->set('sihla.caja.dias_de_fin_de_semana', [6, 7]);
+    $this->travelTo(now()->next(CarbonInterface::SATURDAY)->setTime(6, 0));
+
+    ['cuenta' => $cuenta, 'sede' => $sede] = gavetaDeLaPrueba();
+    $administracion = alguienDeCaja('direccion', null, $sede);
+    $berta = alguienDeCaja('caja', 'Turno B', $sede);
+
+    $anterior = abridorDeLaGaveta()->abrir($administracion, $sede, Decimal::de('0'), 'Turno C');
+    abridorDeLaGaveta()->cerrar($anterior, Decimal::de('0'), null, $administracion->id);
+
+    $turno = abridorDeLaGaveta()->abrir($berta, $sede, Decimal::de('300.00'));
+
+    $recibo = app(ReceptorDeAbono::class)->recibir(
+        cuenta: $cuenta,
+        medios: [efectivoDeLaGaveta('50.00')],
+        quienRecibe: $berta,
+    );
+
+    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('350.00'), null, $berta->id);
+
+    expect($turno->nombre)->toBe('TURNO A')
+        ->and($recibo->turno_id)->toBe($turno->id)
+        ->and($cerrado->cerrado_por)->toBe($berta->id)
+        ->and($cerrado->diferencia)->toBe('0.00');
+})->note('Cerró el C, así que sigue el A: lo abre la del B, cobra en él y lo cierra ella.');
+
+it('🔴 el fin de semana se abre el que sigue y no otro, también sin turno asignado', function (): void {
+    config()->set('sihla.caja.dias_de_fin_de_semana', [6, 7]);
+    $this->travelTo(now()->next(CarbonInterface::SUNDAY)->setTime(8, 0));
+
+    ['sede' => $sede] = gavetaDeLaPrueba();
+    $ana = alguienDeCaja('caja', null, $sede);
+
+    expect(abridorDeLaGaveta()->siguienteEn($sede))->toBe('TURNO A');
+
+    expect(fn () => abridorDeLaGaveta()->abrir($ana, $sede, Decimal::de('0'), 'Turno B'))
+        ->toThrow(CajaException::class);
+
+    expect(abridorDeLaGaveta()->abrir($ana, $sede, Decimal::de('0'))->nombre)->toBe('TURNO A');
+})->note('Saltarse un turno sigue siendo de la administración.');
+
+it('el turno que se abrió el domingo en la noche lo cierra el lunes quien lo abrió', function (): void {
+    config()->set('sihla.caja.dias_de_fin_de_semana', [6, 7]);
+    $this->travelTo(now()->next(CarbonInterface::SUNDAY)->setTime(22, 0));
+
+    ['sede' => $sede] = gavetaDeLaPrueba();
+    $berta = alguienDeCaja('caja', 'Turno B', $sede);
+
+    $turno = abridorDeLaGaveta()->abrir($berta, $sede, Decimal::de('0'));
+
+    expect($turno->nombre)->toBe('TURNO A');
+
+    $this->travelTo(now()->addHours(8));
+
+    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $berta->id);
+
+    expect($cerrado->estaAbierto())->toBeFalse();
+})->note('El lunes ya no es fin de semana, pero el turno se abrió el domingo.');
+
+it('🔴 entre semana sigue la regla: la del B abre el suyo y no cierra el de otro', function (): void {
+    config()->set('sihla.caja.dias_de_fin_de_semana', [6, 7]);
+    $this->travelTo(now()->next(CarbonInterface::WEDNESDAY)->setTime(8, 0));
+
+    ['sede' => $sede] = gavetaDeLaPrueba();
+    $administracion = alguienDeCaja('direccion', null, $sede);
+    $berta = alguienDeCaja('caja', 'Turno B', $sede);
+
+    expect(abridorDeLaGaveta()->elQueAbre($berta, $sede))->toBe('TURNO B');
+
+    $turno = abridorDeLaGaveta()->abrir($administracion, $sede, Decimal::de('0'));
+
+    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $berta->id))
+        ->toThrow(CajaException::class, 'Tu turno es el TURNO B');
+});

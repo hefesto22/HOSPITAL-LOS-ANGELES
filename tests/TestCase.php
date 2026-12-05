@@ -43,6 +43,14 @@ abstract class TestCase extends BaseTestCase
             );
         }
 
+        /*
+         * El fin de semana cualquiera abre y cierra cualquier turno de caja
+         * (5-dic-2026). Sin esto, las pruebas de «la cajera del B no cierra
+         * el A» fallarían solo los sábados y domingos. La prueba que quiere
+         * fin de semana lo vuelve a poner y viaja a un sábado.
+         */
+        $config->set('sihla.caja.dias_de_fin_de_semana', []);
+
         return $app;
     }
 }

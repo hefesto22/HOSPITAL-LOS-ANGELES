@@ -391,6 +391,7 @@ trait OperaElTurnoDeCaja
      *     sigue: string|null,
      *     mio: string|null,
      *     soloElSuyo: bool,
+     *     cubre: bool,
      *     ultimo: array{nombre: string, cerro: string|null, cuando: string, contado: string|null, resultado: string|null, color: string, imprimir: string|null}|null,
      * }
      */
@@ -414,7 +415,7 @@ trait OperaElTurnoDeCaja
                  * Los turnos que no puede abrir se ven igual, apagados:
                  * la cajera del A tiene que saber quiénes abren el B.
                  */
-                'puede'     => $usuario instanceof User && $abridor->puedeAbrir($usuario, $nombre),
+                'puede'     => $usuario instanceof User && $abridor->puedeAbrir($usuario, $nombre, $sede),
                 'asignados' => $asignados[$nombre] ?? [],
             ];
         }
@@ -426,7 +427,14 @@ trait OperaElTurnoDeCaja
             'sigue'      => $sigue,
             'mio'        => $mio,
             'soloElSuyo' => ! ($usuario instanceof User && $abridor->operaCualquierTurno($usuario)),
-            'ultimo'     => $ultimo instanceof TurnoDeCaja ? self::comoCerro($ultimo) : null,
+            /*
+             * Fin de semana: cualquiera abre el que sigue, aunque no sea
+             * el suyo (5-dic-2026).
+             */
+            'cubre' => $usuario instanceof User
+                && ! $abridor->operaCualquierTurno($usuario)
+                && $abridor->esFinDeSemana(),
+            'ultimo' => $ultimo instanceof TurnoDeCaja ? self::comoCerro($ultimo) : null,
         ];
     }
 
@@ -636,13 +644,20 @@ trait OperaElTurnoDeCaja
     /**
      * Si quien mira puede abrir algún turno. Con el turno de su usuario
      * alcanza: la administración abre cualquiera, la cajera solo el suyo,
-     * y quien no tiene turno asignado, ninguno.
+     * y quien no tiene turno asignado, ninguno. El fin de semana,
+     * cualquiera abre el que sigue aunque no tenga turno asignado.
      */
     private function puedeAbrirAlgunTurno(): bool
     {
         $usuario = $this->usuarioDeCaja();
 
-        return $usuario instanceof User && app(AbridorDeTurnoDeCaja::class)->puedeAbrir($usuario, $usuario->turno);
+        if (! $usuario instanceof User) {
+            return false;
+        }
+
+        $abridor = app(AbridorDeTurnoDeCaja::class);
+
+        return $abridor->puedeAbrir($usuario, $usuario->turno) || $abridor->esFinDeSemana();
     }
 
     private function olvidarElTurno(): void

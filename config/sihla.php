@@ -804,6 +804,21 @@ return [
         'operan_cualquier_turno' => ['direccion'],
 
         /*
+         * ─────────────────────────────────────────────────────────────
+         * LOS DÍAS DE FIN DE SEMANA (Mauricio, 5-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * En estos días cualquiera que pueda abrir caja abre el turno que
+         * sigue —si cerró el C, abre el A—, y cualquiera cobra en el que
+         * esté abierto y lo cierra, aunque no sea el suyo: a veces está
+         * una sola persona. Entre semana, cada cajera solo el suyo.
+         *
+         * Días ISO: 1 lunes … 6 sábado, 7 domingo. Si el hospital cubre
+         * también el viernes, es agregar el 5 acá.
+         */
+        'dias_de_fin_de_semana' => [6, 7],
+
+        /*
          * Los bancos a los que la familia puede depositar.
          *
          * Vive en config y no en un enum ni en una tabla: la lista cambia

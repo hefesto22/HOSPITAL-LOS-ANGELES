@@ -19,6 +19,10 @@
     (`$soloElSuyo` falso) elige cualquiera. Quien no tiene turno asignado
     ve todos apagados y el porqué.
 
+    Mauricio, 5-dic-2026: el fin de semana (`$cubre`) cualquiera abre el
+    que sigue aunque no sea el suyo —a veces está una sola persona—. Solo
+    esa tarjeta se ve encendida: el orden no se rompe.
+
     El fondo es un campo de Filament debajo de esta vista. El estado es el
     nombre del turno («TURNO B»); Alpine lo sigue con `$entangle`, y el
     servidor lo vuelve a mirar todo al abrir (`AbridorDeTurnoDeCaja`).
@@ -125,7 +129,11 @@
                     @endforeach
                 </div>
 
-                @if ($soloElSuyo && $mio === null)
+                @if ($cubre)
+                    <p class="tc-chico tc-tenue">
+                        Es fin de semana: abrís el turno que sigue, aunque no sea el tuyo, y lo podés cobrar y cerrar vos.
+                    </p>
+                @elseif ($soloElSuyo && $mio === null)
                     <p class="tc-chico" style="color: var(--tc-mal);">
                         Tu usuario no tiene turno asignado, así que no abrís la caja. Pedile a la administración que te asigne el tuyo.
                     </p>

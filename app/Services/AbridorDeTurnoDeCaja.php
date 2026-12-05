@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Support\NombresDeTurno;
 use App\Support\TextoCanonico;
 use BezhanSalleh\FilamentShield\Support\Utils as ShieldUtils;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -71,6 +72,17 @@ use Illuminate\Support\Facades\DB;
  * Por eso quien abrió ya no cuenta para operar. La única excepción es el
  * hospital sin turnos configurados: ahí no hay a quién más asignárselo,
  * y el turno lo trabaja quien lo abrió.
+ *
+ * ─────────────────────────────────────────────────────────────────────
+ * EL FIN DE SEMANA, CUALQUIERA (Mauricio, 5-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * «Los fines de semana cualquiera puede abrir o cerrar el turno, ya que a
+ * veces solo está una persona… siguiendo el orden: si cerró el C, sigue
+ * el A». El sábado y el domingo —`sihla.caja.dias_de_fin_de_semana`—
+ * quien puede abrir caja abre el turno que SIGUE, no el que elija, y
+ * cualquiera cobra en el que esté abierto y lo cierra. Entre semana
+ * vuelve la regla del 31-oct. Ver `esFinDeSemana()`.
  */
 final class AbridorDeTurnoDeCaja
 {
@@ -147,7 +159,7 @@ final class AbridorDeTurnoDeCaja
              */
             $nombre = TextoCanonico::mayusculas($nombre) ?? $this->elQueAbre($usuario, $sede);
 
-            if (! $this->puedeAbrir($usuario, $nombre)) {
+            if (! $this->puedeAbrir($usuario, $nombre, $sede)) {
                 throw CajaException::soloAbrisTuTurno($nombre, $usuario->turno);
             }
 
@@ -371,7 +383,7 @@ final class AbridorDeTurnoDeCaja
             ? $turno->usuario_id === $usuario->id
             : NombresDeTurno::mismo($usuario->turno, $turno->nombre);
 
-        return $esSuyo || $this->operaCualquierTurno($usuario);
+        return $esSuyo || $this->operaCualquierTurno($usuario) || $this->esFinDeSemana($turno);
     }
 
     /**
@@ -381,25 +393,38 @@ final class AbridorDeTurnoDeCaja
      * Quien no tiene turno asignado no abre: abriría una gaveta que
      * después no puede cobrar ni cerrar. Para preguntar si puede abrir
      * alguno, se le pasa el turno de su usuario.
+     *
+     * El fin de semana cualquiera abre además el que sigue en esa sede
+     * (5-dic-2026): el que sigue y no otro, para no romper el orden.
      */
-    public function puedeAbrir(User $usuario, ?string $nombre): bool
+    public function puedeAbrir(User $usuario, ?string $nombre, Sede|int|null $sede = null): bool
     {
         if (NombresDeTurno::enOrden() === [] || NombresDeTurno::mismo($usuario->turno, $nombre)) {
             return true;
         }
 
-        return $this->operaCualquierTurno($usuario);
+        if ($this->operaCualquierTurno($usuario)) {
+            return true;
+        }
+
+        return $sede !== null
+            && $this->esFinDeSemana()
+            && NombresDeTurno::mismo($this->siguienteEn($sede), $nombre);
     }
 
     /**
      * El turno que viene marcado al abrir: el suyo para la cajera, el que
-     * sigue al último para la administración —que abre el que toque—.
+     * sigue al último para la administración —que abre el que toque— y
+     * para todos el fin de semana.
      */
     public function elQueAbre(User $usuario, Sede|int $sede): ?string
     {
         $suyo = TextoCanonico::mayusculas($usuario->turno);
 
-        if ($suyo !== null && NombresDeTurno::enOrden() !== [] && ! $this->operaCualquierTurno($usuario)) {
+        if ($suyo !== null
+            && NombresDeTurno::enOrden() !== []
+            && ! $this->operaCualquierTurno($usuario)
+            && ! $this->esFinDeSemana()) {
             return $suyo;
         }
 
@@ -413,6 +438,36 @@ final class AbridorDeTurnoDeCaja
     public function operaCualquierTurno(User $usuario): bool
     {
         return $usuario->hasAnyRole([...self::rolesQueOperanCualquierTurno(), ShieldUtils::getSuperAdminName()]);
+    }
+
+    /**
+     * Si hoy es fin de semana: uno de los días de
+     * `sihla.caja.dias_de_fin_de_semana`. Ahí cualquiera abre el turno que
+     * sigue y cualquiera cobra y cierra el que esté abierto, porque a veces
+     * hay una sola persona (5-dic-2026).
+     *
+     * Con un turno, cuenta también el día en que se abrió: el C que se
+     * abrió el domingo a las 10 de la noche se cierra el lunes a las 6, y
+     * el lunes ya no es fin de semana.
+     */
+    public function esFinDeSemana(?TurnoDeCaja $turno = null): bool
+    {
+        return self::caeEnFinDeSemana(now())
+            || ($turno instanceof TurnoDeCaja && self::caeEnFinDeSemana($turno->abierto_en));
+    }
+
+    /**
+     * Días de la semana ISO: 1 es lunes, 7 es domingo.
+     */
+    private static function caeEnFinDeSemana(CarbonInterface $cuando): bool
+    {
+        $dias = config('sihla.caja.dias_de_fin_de_semana', [6, 7]);
+
+        if (! is_array($dias)) {
+            return false;
+        }
+
+        return in_array($cuando->dayOfWeekIso, array_map(intval(...), $dias), true);
     }
 
     /**
