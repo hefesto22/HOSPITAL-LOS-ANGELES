@@ -84,19 +84,20 @@ class Item extends Model
     use SoftDeletes;
 
     /**
-     * Lo que va en la lista del particular, en Bases de precios.
+     * Lo que va en la lista del particular, en Bases de precios: el SQL
+     * para un `whereRaw`.
      *
-     * Afuera quedan los honorarios que se escriben al cobrar —el HONORARIO
-     * MÉDICO genérico, lo que cobra ESE médico—. Adentro, los de una
-     * especialidad: «consulta externa según el doctor que tenga esa
-     * especialidad» (Mauricio, 6-nov-2026). Su precio de lista es el que
-     * se le propone al particular para todos los médicos de esa
-     * especialidad.
-     *
-     * Adentro también los del PERSONAL (Mauricio, 11-nov-2026): el turno
-     * de enfermería no depende de quién lo cubre, así que tiene un precio
-     * para el particular como cualquier servicio. Sin precio de lista no
-     * pide nada —se escribe al cargarlo—, pero se le puede poner uno.
+     * Afuera queda el HONORARIO MÉDICO genérico
+     * (`sihla.facturacion.item_del_honorario_medico`): se le cobra al
+     * particular con lo que se escribe al cargarlo —lo que cobra ESE
+     * médico— y no tiene precio de lista que ponerle. Los demás
+     * honorarios sí van: los de una especialidad («consulta externa
+     * según el doctor que tenga esa especialidad», 6-nov-2026), los del
+     * personal (el turno de enfermería, 11-nov-2026) y los de una persona
+     * con precio propio, como el técnico instrumentista de 2 horas y por
+     * hora (Mauricio, 4-dic-2026: «acá no aparece en Bases de precios»).
+     * Un honorario sin precio de lista no queda pendiente: eso lo decide
+     * la pantalla.
      *
      * Afuera también lo que NUNCA se le cobra al paciente (Mauricio,
      * 4-dic-2026): el OXIGENO MEDICO se gasta por litros desde los
@@ -106,12 +107,23 @@ class Item extends Model
      * pidiendo uno para siempre.
      *
      * SQL y no un scope: se usa también adentro de un `whereHas`, y ahí el
-     * analizador no sabe que la consulta es de ítems.
+     * analizador no sabe que la consulta es de ítems. El código del
+     * genérico va como parámetro: `whereRaw(Item::VA_EN_LA_LISTA,
+     * Item::enLaLista())`.
      */
     public const VA_EN_LA_LISTA = "(items.politica_cargo = '".PoliticaCargo::Cobrable->value."'"
-        ." AND (items.tipo <> '".TipoItem::Honorario->value."'"
-        ." OR items.cobra_el_honorario = '".QuienCobraElHonorario::Personal->value."'"
-        .' OR EXISTS (SELECT 1 FROM especialidades WHERE especialidades.item_id = items.id)))';
+        ." AND (items.tipo <> '".TipoItem::Honorario->value."' OR items.codigo <> ?))";
+
+    /**
+     * Los parámetros de `VA_EN_LA_LISTA`: el código del HONORARIO MÉDICO
+     * genérico.
+     *
+     * @return list<string>
+     */
+    public static function enLaLista(): array
+    {
+        return [(string) config('sihla.facturacion.item_del_honorario_medico', 'HON-MED')];
+    }
 
     protected $table = 'items';
 

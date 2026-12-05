@@ -477,7 +477,7 @@ it('la pantalla se dibuja en la lista y en un seguro', function (): void {
 
 it('🔴 en la lista no aparece el honorario que se escribe al cobrar, si el de una especialidad', function (): void {
     Item::factory()->create();
-    $honorario = Item::factory()->create(['tipo' => TipoItem::Honorario]);
+    $honorario = Item::factory()->create(['tipo' => TipoItem::Honorario, 'codigo' => 'HON-MED']);
     $consulta = Item::factory()->create(['tipo' => TipoItem::Honorario]);
     Especialidad::factory()->create(['item_id' => $consulta->id]);
     $palig = Convenio::factory()->create(['codigo' => 'PALIG']);
@@ -514,7 +514,7 @@ it('🔴 el honorario del personal va en la lista: tiene precio de particular co
         'tipo'               => TipoItem::Honorario,
         'cobra_el_honorario' => QuienCobraElHonorario::Personal,
     ]);
-    $delMedico = Item::factory()->create(['tipo' => TipoItem::Honorario]);
+    $delMedico = Item::factory()->create(['tipo' => TipoItem::Honorario, 'codigo' => 'HON-MED']);
 
     Tarifario::factory()->delItem($turno)->a('600.0000')->create();
     Tarifario::factory()->delItem($delMedico)->a('800.0000')->create();
@@ -522,6 +522,15 @@ it('🔴 el honorario del personal va en la lista: tiene precio de particular co
     expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 0, 'reales' => 1, 'todos' => 1])
         ->and(elCopiadorDeBases()->cuantosTienenPrecio(null, sinHonorarios: true))->toBe(1);
 })->note('Mauricio, 11-nov-2026: el turno de enfermería no es de nadie. Su precio no depende de quién lo cubre, así que se le puede poner uno de lista; el del médico sigue afuera.');
+
+it('🔴 el honorario de una persona con precio propio va en la lista: el tecnico instrumentista', function (): void {
+    $instrumentista = Item::factory()->create(['tipo' => TipoItem::Honorario, 'nombre' => 'HONORARIOS TECNICO INSTRUMENTISTA 2H']);
+    Item::factory()->create(['tipo' => TipoItem::Honorario, 'codigo' => 'HON-MED']);
+
+    Tarifario::factory()->delItem($instrumentista)->a('1000.0000')->create();
+
+    expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 0, 'reales' => 1, 'todos' => 1]);
+})->note('Mauricio, 4-dic-2026: «acá no aparece en Bases de precios». Se elige a la persona al cargarlo, pero su precio de lista se pone acá; afuera queda solo el HONORARIO MÉDICO genérico.');
 
 it('la ficha HONORARIOS junta los de todas las hojas y en pendientes los muestra sin alarmar', function (): void {
     $consultas = CategoriaItem::factory()->create(['nombre' => 'CONSULTA EXTERNA']);
@@ -535,7 +544,7 @@ it('la ficha HONORARIOS junta los de todas las hojas y en pendientes los muestra
         'cobra_el_honorario' => QuienCobraElHonorario::Personal,
         'categoria_id'       => $hospital->id,
     ]);
-    Item::factory()->create(['tipo' => TipoItem::Honorario]);
+    Item::factory()->create(['tipo' => TipoItem::Honorario, 'codigo' => 'HON-MED']);
     Tarifario::factory()->delItem($consulta)->a('900.0000')->create();
 
     $todas = new BasesDePrecios;

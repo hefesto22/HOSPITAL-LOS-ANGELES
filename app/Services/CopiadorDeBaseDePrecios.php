@@ -287,7 +287,7 @@ final class CopiadorDeBaseDePrecios
                 $sinHonorarios,
                 fn ($consulta) => $consulta->whereHas(
                     'item',
-                    fn (Builder $item): Builder => $item->whereRaw(Item::VA_EN_LA_LISTA),
+                    fn (Builder $item): Builder => $item->whereRaw(Item::VA_EN_LA_LISTA, Item::enLaLista()),
                 ),
             )
             ->when(

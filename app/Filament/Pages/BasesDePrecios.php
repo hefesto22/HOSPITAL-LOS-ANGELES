@@ -446,7 +446,7 @@ class BasesDePrecios extends Page implements HasTable
         $total = Item::query()
             ->vigentesEn(now())
             ->when($this->convenioId !== null, fn (Builder $q): Builder => $q->where('se_almacena', false))
-            ->when($this->convenioId === null, fn (Builder $q): Builder => $q->whereRaw(Item::VA_EN_LA_LISTA))
+            ->when($this->convenioId === null, fn (Builder $q): Builder => $q->whereRaw(Item::VA_EN_LA_LISTA, Item::enLaLista()))
             ->count();
 
         $conPrecio = app(CopiadorDeBaseDePrecios::class)
@@ -662,7 +662,7 @@ class BasesDePrecios extends Page implements HasTable
              *
              * En la base de un seguro aparecen todos: ahí está lo pactado.
              */
-            $query->whereRaw(Item::VA_EN_LA_LISTA);
+            $query->whereRaw(Item::VA_EN_LA_LISTA, Item::enLaLista());
         }
 
         if ($vista === 'pendientes') {
@@ -1053,7 +1053,7 @@ class BasesDePrecios extends Page implements HasTable
         return Item::query()
             ->vigentesEn(now())
             ->where('se_almacena', false)
-            ->when($this->convenioId === null, fn (Builder $q): Builder => $q->whereRaw(Item::VA_EN_LA_LISTA))
+            ->when($this->convenioId === null, fn (Builder $q): Builder => $q->whereRaw(Item::VA_EN_LA_LISTA, Item::enLaLista()))
             ->whereNotExists(fn ($sub) => $this->subconsultaDePrecio($sub, $this->convenioId))
             ->orderBy('codigo')
             ->get()
