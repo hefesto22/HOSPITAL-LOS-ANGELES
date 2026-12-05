@@ -44,6 +44,8 @@
     --}}
     @php($renglones = $cuenta->renglonesVivos())
     @php($varios = $cuenta->laCargaMasDeUno())
+    {{-- El seguro que puede dejar renglones afuera (5-dic-2026); nulo de contado. --}}
+    @php($seguroDeLaCuenta = $cuenta->loadMissing('convenio')->convenio->tipo->pagaUnTercero() ? $cuenta->convenio->nombre : null)
 
     <div class="sihla-factura">
         <div class="sihla-factura-cabecera">
@@ -158,6 +160,9 @@
                                                 @endif
                                                 @if ($renglon->esTardio())
                                                     <span class="sihla-chip sihla-chip-tardio">Cargo tardío</span>
+                                                @endif
+                                                @if ($seguroDeLaCuenta !== null && $renglon->noLoCubreElSeguro())
+                                                    <span class="sihla-chip sihla-chip-nocubre" title="Lo paga el paciente completo">No lo cubre {{ $seguroDeLaCuenta }}</span>
                                                 @endif
                                                 @if ($regimen !== null)
                                                     <span class="sihla-chip sihla-chip-isv">{{ $regimen }}</span>
@@ -625,6 +630,7 @@
         }
         .sihla-chip-isv { color: #1d4ed8; background: rgb(219 234 254); }
         .sihla-chip-tardio { color: #b45309; background: rgb(254 243 199); }
+        .sihla-chip-nocubre { color: #b91c1c; background: rgb(254 226 226); }
 
         .sihla-desc { color: rgb(180 83 9); }
         .sihla-desc-pct { display: block; margin-top: .1rem; font-size: .68rem; color: rgb(161 161 170); }
@@ -752,6 +758,7 @@
         .dark .sihla-linea-sep { color: rgb(82 82 91); }
         .dark .sihla-chip-isv { color: #93c5fd; background: rgb(59 130 246 / .16); }
         .dark .sihla-chip-tardio { color: #fbbf24; background: rgb(251 191 36 / .14); }
+        .dark .sihla-chip-nocubre { color: #f87171; background: rgb(248 113 113 / .14); }
         .dark .sihla-desc,
         .dark .sihla-pie-descuento dd { color: #fbbf24; }
         .dark .sihla-desc-pct,

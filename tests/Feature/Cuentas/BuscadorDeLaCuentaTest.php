@@ -193,3 +193,46 @@ it('dice lo que gasta del tanque, con separador de miles', function (): void {
         ->and(enElBuscador(laPantallaDelBuscador(), 'loQueGasta', $flujo, Decimal::de('20')))
         ->toBe('gasta 3,600 '.$litro.' de OXIGENO MEDICO');
 });
+
+it('🔴 el nombre o el codigo exacto muestra solo ese, no los parecidos', function (): void {
+    $general = Item::factory()->create(['nombre' => 'CONSULTA EXTERNA MEDICINA GENERAL']);
+    $inhabil = Item::factory()->create(['nombre' => 'CONSULTA EXTERNA MEDICINA GENERAL HORA INHABIL']);
+    Item::factory()->create(['nombre' => 'CONSULTA EXTERNA MEDICINA INTERNA']);
+
+    /** @var array<int, string> $exacto */
+    $exacto = enElBuscador(laPantallaDelBuscador(), 'buscarEnElCatalogo', 'consulta externa medicina general hora inhabil');
+    /** @var array<int, string> $porCodigo */
+    $porCodigo = enElBuscador(laPantallaDelBuscador(), 'buscarEnElCatalogo', $general->codigo);
+    /** @var array<int, string> $parcial */
+    $parcial = enElBuscador(laPantallaDelBuscador(), 'buscarEnElCatalogo', 'consulta externa medicina');
+
+    expect(array_keys($exacto))->toBe([$inhabil->id])
+        ->and(array_keys($porCodigo))->toBe([$general->id])
+        ->and($parcial)->toHaveCount(3);
+})->note('Mauricio, 5-dic-2026: «si se coloca un nombre exacto, ¿por qué me muestra otros también?».');
+
+it('🔴 en la cuenta de un seguro, antes de agregar dice lo que el seguro no cubre', function (): void {
+    $seguro = unSeguroQueCubre('0.8000');
+    $seguro->forceFill(['cubre_por_defecto' => false])->save();
+    $cuenta = unaCuentaCon($seguro);
+
+    $pactado = unServicioDe('300.0000');
+    Tarifario::factory()->delItem($pactado)->paraElConvenio($seguro)->a('250.0000')->create();
+    $fuera = unServicioDe('100.0000');
+
+    $pantalla = laPantallaDelBuscador();
+    $pantalla->cuentaDelFormulario = $cuenta->id;
+
+    expect(enElBuscador($pantalla, 'cuantoSeCobra', $fuera, FormasDeCobro::SUELTA, '1', null))
+        ->toContain('NO LO CUBRE '.$seguro->nombre)
+        ->and(enElBuscador($pantalla, 'cuantoSeCobra', $pactado, FormasDeCobro::SUELTA, '1', null))
+        ->not->toContain('NO LO CUBRE');
+})->note('Mauricio, 5-dic-2026: «cuando algo no esté en el catálogo de un paciente de seguro, que diga que no lo cubre el seguro». Lo decide la misma CalculadoraDeCobertura del cargo.');
+
+it('en una cuenta de contado no dice nada de seguros', function (): void {
+    $pantalla = laPantallaDelBuscador();
+    $pantalla->cuentaDelFormulario = unaCuentaDeStockInfinito()->id;
+
+    expect(enElBuscador($pantalla, 'cuantoSeCobra', unServicioDe('100.0000'), FormasDeCobro::SUELTA, '1', null))
+        ->not->toContain('NO LO CUBRE');
+});

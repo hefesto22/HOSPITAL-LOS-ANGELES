@@ -475,7 +475,7 @@ it('la pantalla se dibuja en la lista y en un seguro', function (): void {
     $this->get('/bases-de-precios?base='.$palig->id)->assertOk()->assertSee('Lo pactado con')->assertDontSee('Sin pactar');
 });
 
-it('🔴 en la lista no aparece el honorario que se escribe al cobrar, si el de una especialidad', function (): void {
+it('🔴 el HONORARIO MÉDICO genérico también va en la lista, sin quedar pendiente', function (): void {
     Item::factory()->create();
     $honorario = Item::factory()->create(['tipo' => TipoItem::Honorario, 'codigo' => 'HON-MED']);
     $consulta = Item::factory()->create(['tipo' => TipoItem::Honorario]);
@@ -489,11 +489,11 @@ it('🔴 en la lista no aparece el honorario que se escribe al cobrar, si el de 
     $seguro = new BasesDePrecios;
     $seguro->convenioId = $palig->id;
 
-    expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 1, 'reales' => 0, 'todos' => 2])
+    expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 1, 'reales' => 0, 'todos' => 3])
         ->and(lasVistas($seguro))->toBe(['pactados' => 1])
-        ->and(elCopiadorDeBases()->cuantosTienenPrecio(null, sinHonorarios: true))->toBe(1)
+        ->and(elCopiadorDeBases()->cuantosTienenPrecio(null, sinHonorarios: true))->toBe(2)
         ->and(elCopiadorDeBases()->cuantosTienenPrecio(null))->toBe(2);
-})->note('Mauricio: el HONORARIO MÉDICO se cobra con lo que se escribe al cargarlo; la consulta de una especialidad se ve en «Todos» para ponerle precio de lista si se quiere, pero sin él no queda pendiente (8-nov-2026).');
+})->note('Mauricio, 5-dic-2026: «en lista no me aparece para poder colocarle precio o cambiárselo». Se ve en «Todos» y en la ficha HONORARIOS; sin precio no queda pendiente (8-nov-2026).');
 
 it('🔴 lo que no se le cobra al paciente no pide precio: el oxigeno por litros y los kits de reactivos', function (): void {
     $servicio = Item::factory()->create();
@@ -519,9 +519,9 @@ it('🔴 el honorario del personal va en la lista: tiene precio de particular co
     Tarifario::factory()->delItem($turno)->a('600.0000')->create();
     Tarifario::factory()->delItem($delMedico)->a('800.0000')->create();
 
-    expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 0, 'reales' => 1, 'todos' => 1])
-        ->and(elCopiadorDeBases()->cuantosTienenPrecio(null, sinHonorarios: true))->toBe(1);
-})->note('Mauricio, 11-nov-2026: el turno de enfermería no es de nadie. Su precio no depende de quién lo cubre, así que se le puede poner uno de lista; el del médico sigue afuera.');
+    expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 0, 'reales' => 2, 'todos' => 2])
+        ->and(elCopiadorDeBases()->cuantosTienenPrecio(null, sinHonorarios: true))->toBe(2);
+})->note('Mauricio, 11-nov-2026: el turno de enfermería no es de nadie. Su precio no depende de quién lo cubre, así que se le puede poner uno de lista; desde el 5-dic-2026 también el HONORARIO MÉDICO genérico.');
 
 it('🔴 el honorario de una persona con precio propio va en la lista: el tecnico instrumentista', function (): void {
     $instrumentista = Item::factory()->create(['tipo' => TipoItem::Honorario, 'nombre' => 'HONORARIOS TECNICO INSTRUMENTISTA 2H']);
@@ -529,8 +529,8 @@ it('🔴 el honorario de una persona con precio propio va en la lista: el tecnic
 
     Tarifario::factory()->delItem($instrumentista)->a('1000.0000')->create();
 
-    expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 0, 'reales' => 1, 'todos' => 1]);
-})->note('Mauricio, 4-dic-2026: «acá no aparece en Bases de precios». Se elige a la persona al cargarlo, pero su precio de lista se pone acá; afuera queda solo el HONORARIO MÉDICO genérico.');
+    expect(lasVistas(new BasesDePrecios))->toBe(['pendientes' => 0, 'reales' => 1, 'todos' => 2]);
+})->note('Mauricio, 4-dic-2026: «acá no aparece en Bases de precios». Se elige a la persona al cargarlo, pero su precio de lista se pone acá.');
 
 it('la ficha HONORARIOS junta los de todas las hojas y en pendientes los muestra sin alarmar', function (): void {
     $consultas = CategoriaItem::factory()->create(['nombre' => 'CONSULTA EXTERNA']);
@@ -557,8 +557,8 @@ it('la ficha HONORARIOS junta los de todas las hojas y en pendientes los muestra
         $alerta[$vista['clave']] = $vista['alerta'];
     }
 
-    expect(lasVistas($todas))->toBe(['pendientes' => 1, 'reales' => 1, 'todos' => 3])
-        ->and($todas->honorarios())->toBe(1)
-        ->and(lasVistas($honorarios))->toBe(['pendientes' => 1, 'reales' => 1, 'todos' => 2])
+    expect(lasVistas($todas))->toBe(['pendientes' => 1, 'reales' => 1, 'todos' => 4])
+        ->and($todas->honorarios())->toBe(2)
+        ->and(lasVistas($honorarios))->toBe(['pendientes' => 2, 'reales' => 1, 'todos' => 3])
         ->and($alerta['pendientes'])->toBeFalse();
-})->note('Mauricio, 11-nov-2026: «debería haber una que diga honorario, así como aparece medicamentos». Junta por tipo sin sacarlos de su categoría; el HONORARIO MÉDICO genérico sigue afuera de la lista.');
+})->note('Mauricio, 11-nov-2026: «debería haber una que diga honorario, así como aparece medicamentos». Junta por tipo sin sacarlos de su categoría; desde el 5-dic-2026 el HONORARIO MÉDICO genérico también está.');

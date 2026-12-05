@@ -212,6 +212,20 @@ final readonly class RenglonDeCuenta
     }
 
     /**
+     * ¿El seguro de la cuenta dejó este renglón afuera? (Mauricio,
+     * 5-dic-2026: «así saben qué cosas sí y qué cosas no cubre el seguro
+     * al agregarlas y al facturarlas»). Es el «elegible» congelado en el
+     * cargo; quien lo pregunta tiene que saber que la cuenta es de un
+     * seguro: de contado nada es elegible.
+     */
+    public function noLoCubreElSeguro(): bool
+    {
+        $cargo = $this->ultimaEntrega();
+
+        return $cargo instanceof Cargo && ! $cargo->elegible;
+    }
+
+    /**
      * El descuento como parte de lo que valía: «30 %». Nulo sin descuento.
      */
     public function porcentajeDeDescuento(): ?string

@@ -87,43 +87,25 @@ class Item extends Model
      * Lo que va en la lista del particular, en Bases de precios: el SQL
      * para un `whereRaw`.
      *
-     * Afuera queda el HONORARIO MÉDICO genérico
-     * (`sihla.facturacion.item_del_honorario_medico`): se le cobra al
-     * particular con lo que se escribe al cargarlo —lo que cobra ESE
-     * médico— y no tiene precio de lista que ponerle. Los demás
-     * honorarios sí van: los de una especialidad («consulta externa
-     * según el doctor que tenga esa especialidad», 6-nov-2026), los del
-     * personal (el turno de enfermería, 11-nov-2026) y los de una persona
-     * con precio propio, como el técnico instrumentista de 2 horas y por
-     * hora (Mauricio, 4-dic-2026: «acá no aparece en Bases de precios»).
-     * Un honorario sin precio de lista no queda pendiente: eso lo decide
-     * la pantalla.
+     * Todo lo que se le cobra al paciente, honorarios incluidos: los de
+     * una especialidad (6-nov-2026), los del personal (11-nov-2026), los
+     * de una persona con precio propio como el instrumentista, y también
+     * el HONORARIO MÉDICO genérico (Mauricio, 5-dic-2026: «en lista no me
+     * aparece para poder colocarle precio o cambiárselo»): su precio de
+     * lista es lo que se propone al cargarlo si el médico no tiene uno
+     * propio. Un honorario sin precio de lista no queda pendiente: eso lo
+     * decide la pantalla.
      *
-     * Afuera también lo que NUNCA se le cobra al paciente (Mauricio,
-     * 4-dic-2026): el OXIGENO MEDICO se gasta por litros desde los
-     * servicios de oxígeno, y cada KIT de reactivos según las pruebas que
-     * se corren. Su política es «gasto del servicio» (o «incluido en la
-     * tarifa»): no hay a quién ponerle precio, y en «Pendientes» quedaban
-     * pidiendo uno para siempre.
+     * Afuera lo que NUNCA se le cobra al paciente (Mauricio, 4-dic-2026):
+     * el OXIGENO MEDICO se gasta por litros desde los servicios de
+     * oxígeno, y cada KIT de reactivos según las pruebas que se corren. Su
+     * política es «gasto del servicio» (o «incluido en la tarifa»): no hay
+     * a quién ponerle precio.
      *
      * SQL y no un scope: se usa también adentro de un `whereHas`, y ahí el
-     * analizador no sabe que la consulta es de ítems. El código del
-     * genérico va como parámetro: `whereRaw(Item::VA_EN_LA_LISTA,
-     * Item::enLaLista())`.
+     * analizador no sabe que la consulta es de ítems.
      */
-    public const VA_EN_LA_LISTA = "(items.politica_cargo = '".PoliticaCargo::Cobrable->value."'"
-        ." AND (items.tipo <> '".TipoItem::Honorario->value."' OR items.codigo <> ?))";
-
-    /**
-     * Los parámetros de `VA_EN_LA_LISTA`: el código del HONORARIO MÉDICO
-     * genérico.
-     *
-     * @return list<string>
-     */
-    public static function enLaLista(): array
-    {
-        return [(string) config('sihla.facturacion.item_del_honorario_medico', 'HON-MED')];
-    }
+    public const VA_EN_LA_LISTA = "items.politica_cargo = '".PoliticaCargo::Cobrable->value."'";
 
     protected $table = 'items';
 

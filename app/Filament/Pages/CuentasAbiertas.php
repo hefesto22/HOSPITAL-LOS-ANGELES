@@ -72,6 +72,7 @@ use App\Services\AgregadorDePresupuestoALaCuenta;
 use App\Services\AnuladorDeCargo;
 use App\Services\AnuladorDeCuenta;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
+use App\Services\CalculadoraDeCobertura;
 use App\Services\ConsultorDeExistencias;
 use App\Services\EmisorDeFactura;
 use App\Services\FormasDeCobro;
@@ -8924,6 +8925,25 @@ class CuentasAbiertas extends Page
         );
 
         /*
+         * El nombre o el código EXACTO muestra solo ese (Mauricio,
+         * 5-dic-2026: «si se coloca un nombre exacto, ¿por qué me muestra
+         * otros también?»). Escribir «CONSULTA EXTERNA MEDICINA GENERAL
+         * HORA INHABIL» traía siete consultas ordenadas por nombre, y la
+         * buscada quedaba entre las demás. Sin una exacta, sigue igual.
+         */
+        $buscado = NormalizadorDeTexto::clave($texto);
+        $codigo = mb_strtoupper(trim($texto));
+
+        $exactos = $items->filter(fn (Item $item): bool => ($buscado !== '' && NormalizadorDeTexto::clave($item->nombre) === $buscado)
+            || mb_strtoupper((string) $item->codigo) === $codigo);
+
+        if ($exactos->isNotEmpty()) {
+            $this->restantesDelBuscador[$clave] = 0;
+
+            return $this->resultadosDelBuscador[$clave] = $this->conFichas($exactos->values());
+        }
+
+        /*
          * «Y 8 más» (2-dic-2026): se cuenta solo cuando la lista se llenó.
          * Con menos de las que caben, ya está todo a la vista y la
          * consulta sobra.
@@ -9819,7 +9839,35 @@ class CuentasAbiertas extends Page
                 .' = <strong>'.e($total->formateado()).'</strong>';
         }
 
-        return $this->seLeDescuentaAlgo($cuenta, $item) ? $texto.' antes de descuentos' : $texto;
+        $texto = $this->seLeDescuentaAlgo($cuenta, $item) ? $texto.' antes de descuentos' : $texto;
+
+        $noCubre = $this->seguroQueNoLoCubre($cuenta, $precio);
+
+        return $noCubre === null
+            ? $texto
+            : $texto.' · <strong style="color:rgb(220 38 38)">NO LO CUBRE '.e($noCubre).': lo paga el paciente</strong>';
+    }
+
+    /**
+     * El seguro de la cuenta, si NO cubre este ítem (Mauricio,
+     * 5-dic-2026: «cuando algo no esté en el catálogo de un paciente de
+     * seguro, que diga que no lo cubre el seguro»). Lo decide la misma
+     * `CalculadoraDeCobertura` que va a usar el cargo: lo que el seguro
+     * tiene en su base, con su «elegible», y lo demás según «Cubre lo que
+     * no tiene precio propio» del convenio. Nulo si lo cubre o si la
+     * cuenta no tiene seguro.
+     */
+    private function seguroQueNoLoCubre(Cuenta $cuenta, ?PrecioResuelto $precio): ?string
+    {
+        $cuenta->loadMissing('convenio');
+
+        if (! $cuenta->convenio->tipo->pagaUnTercero()) {
+            return null;
+        }
+
+        return app(CalculadoraDeCobertura::class)->para($cuenta, $precio?->fila)->elegible
+            ? null
+            : $cuenta->convenio->nombre;
     }
 
     /**

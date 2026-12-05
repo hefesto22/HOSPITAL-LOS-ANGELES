@@ -272,11 +272,10 @@ final class CopiadorDeBaseDePrecios
      * Cuántos ítems tienen precio para este pagador hoy. Lo usa la
      * pantalla para el número que va al lado de cada pestaña.
      *
-     * `sinHonorarios` es para la pestaña de la lista: ahí no se muestran
-     * los honorarios que se escriben al cobrar —sí los de una
-     * especialidad— (`Item::VA_EN_LA_LISTA`), así que tampoco se
-     * cuentan: un número que no coincide con lo que se ve hace desconfiar
-     * de los dos.
+     * `sinHonorarios` es para la pestaña de la lista: cuenta solo lo que
+     * la lista muestra (`Item::VA_EN_LA_LISTA`, lo que se le cobra al
+     * paciente): un número que no coincide con lo que se ve hace
+     * desconfiar de los dos.
      */
     public function cuantosTienenPrecio(?Convenio $convenio, ?CarbonInterface $dia = null, bool $sinHonorarios = false): int
     {
@@ -287,7 +286,7 @@ final class CopiadorDeBaseDePrecios
                 $sinHonorarios,
                 fn ($consulta) => $consulta->whereHas(
                     'item',
-                    fn (Builder $item): Builder => $item->whereRaw(Item::VA_EN_LA_LISTA, Item::enLaLista()),
+                    fn (Builder $item): Builder => $item->whereRaw(Item::VA_EN_LA_LISTA),
                 ),
             )
             ->when(

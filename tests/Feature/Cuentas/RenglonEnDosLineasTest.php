@@ -69,3 +69,8 @@ it('el régimen de ISV se dice solo cuando no es exento, y el cargo tardío siem
         ->and($exento->esTardio())->toBeFalse()
         ->and($tardio->esTardio())->toBeTrue();
 })->note('Casi todo lo de un hospital es exento (Art. 15, Ley del ISV): un «Exento» debajo de cada renglón no decía nada. Lo raro es lo que hay que ver. El pie sigue separando exento, gravado e ISV.');
+
+it('el renglon sabe si el seguro lo dejo afuera: es el elegible congelado en el cargo', function (): void {
+    expect(renglonParaLeer('SERVICIO', ['elegible' => false])->noLoCubreElSeguro())->toBeTrue()
+        ->and(renglonParaLeer('SERVICIO', ['elegible' => true])->noLoCubreElSeguro())->toBeFalse();
+})->note('Mauricio, 5-dic-2026: «así saben qué cosas sí y qué cosas no cubre el seguro al agregarlas y al facturarlas». La pantalla lo muestra solo si la cuenta es de un seguro.');
