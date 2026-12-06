@@ -627,6 +627,7 @@ class Cuenta extends Model
                  COALESCE(SUM(total), 0) AS total,
                  COALESCE(SUM(porcion_paciente), 0) AS paciente,
                  COALESCE(SUM(porcion_aseguradora), 0) AS aseguradora,
+                 COALESCE(SUM(total) FILTER (WHERE elegible = false), 0) AS no_cubierto,
                  '.$vivos
             )
             ->first();
@@ -641,9 +642,12 @@ class Cuenta extends Model
 
         $total = Monto::de((string) $suma->getAttribute('total'));
 
+        $noCubierto = $suma->getAttribute('no_cubierto');
+
         $reparto = $this->repartir(
             $total,
             Monto::de((string) $suma->getAttribute('aseguradora')),
+            self::loQueSePuedeCubrir($total, is_numeric($noCubierto) ? (string) $noCubierto : '0'),
         );
 
         return [
@@ -677,18 +681,25 @@ class Cuenta extends Model
      * propósito. Lo que la autorización cambia no es ningún asiento —el
      * total es el mismo— sino a quién se le cobra. Eso vive en la cuenta.
      *
-     * ⚠️ El monto autorizado se RECORTA al total: si el seguro aprobó
-     * L 5,000 y la cuenta terminó en L 3,000, cubre 3,000 y no queda un
-     * paciente con saldo a favor de 2,000 que nadie le debe.
+     * ⚠️ El monto autorizado se RECORTA a lo que el seguro puede cubrir:
+     * si aprobó L 5,000 y la cuenta terminó en L 3,000, cubre 3,000 y no
+     * queda un paciente con saldo a favor de 2,000 que nadie le debe.
+     *
+     * 🔴 LO QUE EL SEGURO NO CUBRE LO PAGA EL PACIENTE (Mauricio,
+     * 6-dic-2026). El porcentaje o el monto autorizado se aplican solo
+     * sobre los renglones que el seguro cubre; los que no están en su
+     * base —o la póliza excluye— van enteros al paciente, aunque se
+     * escriba «cubre 100 %». Hasta el 6-dic el 100 % escrito cubría la
+     * cuenta entera (decisión del 6-nov-2026, que esta reemplaza).
      *
      * @return array{paciente: Monto, aseguradora: Monto}
      */
-    private function repartir(Monto $total, Monto $segunLosCargos): array
+    private function repartir(Monto $total, Monto $segunLosCargos, Monto $cubrible): array
     {
-        $aseguradora = $this->loQueAutorizoElSeguro($total) ?? $segunLosCargos;
+        $aseguradora = $this->loQueAutorizoElSeguro($cubrible) ?? $segunLosCargos;
 
-        if ($aseguradora->mayorQue($total)) {
-            $aseguradora = $total;
+        if ($aseguradora->mayorQue($cubrible)) {
+            $aseguradora = $cubrible;
         }
 
         return [
@@ -732,15 +743,16 @@ class Cuenta extends Model
     public function repartoConLaAutorizacion(?Decimal $fraccion, ?Monto $monto): array
     {
         $total = Monto::de($this->total);
+        $cubrible = self::loQueSePuedeCubrir($total, $this->totalQueElSeguroNoCubre()->valor());
 
         $aseguradora = self::loQueCubre(
-            $total,
+            $cubrible,
             $fraccion instanceof Decimal ? Decimal::de($fraccion->redondeado(4)) : null,
             $monto instanceof Monto ? Monto::de($monto->valor()) : null,
         ) ?? $this->saldoDeLaAseguradora();
 
-        if ($aseguradora->mayorQue($total)) {
-            $aseguradora = $total;
+        if ($aseguradora->mayorQue($cubrible)) {
+            $aseguradora = $cubrible;
         }
 
         return [
@@ -764,6 +776,48 @@ class Cuenta extends Model
         }
 
         return null;
+    }
+
+    /**
+     * Sobre cuánto se aplica lo que autorizó el seguro: el total menos lo
+     * que el seguro no cubre (6-dic-2026). Nunca menos de cero ni más que
+     * el total.
+     */
+    private static function loQueSePuedeCubrir(Monto $total, string $noCubierto): Monto
+    {
+        $afuera = Decimal::de($noCubierto);
+
+        if ($afuera->esNegativo() || $afuera->esCero()) {
+            return $total;
+        }
+
+        if ($afuera->mayorQue($total->cantidad())) {
+            return Monto::cero();
+        }
+
+        return Monto::de($total->cantidad()->restar($afuera)->redondeado(2));
+    }
+
+    /**
+     * Lo que el seguro NO cubre en esta cuenta: la suma de los renglones
+     * cobrables que no están en su base o que la póliza excluye. Lo paga
+     * el paciente entero (6-dic-2026).
+     *
+     * La misma suma que hace `recalcular()` —con las reversas, que se
+     * cancelan con su original—, para que la pantalla y el reparto
+     * guardado digan lo mismo al centavo.
+     */
+    public function totalQueElSeguroNoCubre(): Monto
+    {
+        $suma = $this->cargos()
+            ->where('estado', '<>', EstadoCargo::Trasladado->value)
+            ->where('politica_cargo', PoliticaCargo::Cobrable->value)
+            ->where('elegible', false)
+            ->sum('total');
+
+        $suma = Decimal::de(is_numeric($suma) ? (string) $suma : '0');
+
+        return $suma->esNegativo() ? Monto::cero() : Monto::de($suma->redondeado(2));
     }
 
     /**

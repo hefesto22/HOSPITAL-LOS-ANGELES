@@ -467,12 +467,13 @@ class CuentasAbiertas extends Page
     private Item|false|null $honorarioDelMedicoLeido = null;
 
     /**
-     * Memoria por pintada: ¿la cuenta que se factura tiene renglones que
-     * el seguro no cubre?
+     * Memoria por pintada: lo que el seguro no cubre en la cuenta que se
+     * factura (6-dic-2026). El modal lo pregunta en cada campo que se
+     * mueve.
      *
-     * @var array<int, bool>
+     * @var array<int, Monto>
      */
-    private array $renglonesSinCubrirPorCuenta = [];
+    private array $noCubiertoPorCuenta = [];
 
     /**
      * La especialidad de cada médico ofrecido en el buscador, para el
@@ -4425,6 +4426,7 @@ class CuentasAbiertas extends Page
     {
         $this->cuentaFacturandoLeida = null;
         $this->abonadoAlFacturar = [];
+        $this->noCubiertoPorCuenta = [];
     }
 
     /**
@@ -4517,12 +4519,19 @@ class CuentasAbiertas extends Page
 
         $renglones = [];
 
+        /*
+         * Con seguro, cada renglón que el seguro no cubre lo dice
+         * (Mauricio, 6-dic-2026): lo paga el paciente entero.
+         */
+        $conSeguro = $cuenta->convenio->tipo->pagaUnTercero();
+
         foreach ($cuenta->renglonesVivos() as $renglon) {
             $renglones[] = [
                 'cantidad' => rtrim(rtrim($renglon->cantidad->redondeado(4), '0'), '.'),
                 'unidad'   => $renglon->unidad,
                 'texto'    => $renglon->texto,
                 'importe'  => number_format((float) $renglon->total->redondeado(2), 2),
+                'noCubre'  => $conSeguro && $renglon->noLoCubreElSeguro(),
             ];
         }
 
@@ -4539,10 +4548,14 @@ class CuentasAbiertas extends Page
             $totales[] = ['etiqueta' => 'ISV', 'valor' => number_format((float) $cuenta->total_isv, 2)];
         }
 
+        $noCubierto = $this->noCubiertoDe($cuenta);
+
         return new HtmlString(view('filament.pages.partials.lo-que-dice-la-factura', [
-            'renglones' => $renglones,
-            'totales'   => $totales,
-            'total'     => $cuenta->saldo()->formateado(),
+            'renglones'  => $renglones,
+            'totales'    => $totales,
+            'total'      => $cuenta->saldo()->formateado(),
+            'seguro'     => $conSeguro ? $cuenta->convenio->nombre : null,
+            'noCubierto' => $noCubierto->esCero() ? null : self::enLempiras($noCubierto),
         ])->render());
     }
 
@@ -4598,7 +4611,18 @@ class CuentasAbiertas extends Page
          * seguro cubre todo.
          */
         if ($reparto['por_decidir']) {
-            $cajas[] = self::cajaDeResumen('Cobrar hoy', '—', null, 'Depende de lo que autorice el seguro');
+            /*
+             * Lo que el seguro no cubre ya se sabe que es del paciente,
+             * aunque el copago todavía no (6-dic-2026).
+             */
+            $cajas[] = $reparto['no_cubierto']->esCero()
+                ? self::cajaDeResumen('Cobrar hoy', '—', null, 'Depende de lo que autorice el seguro')
+                : self::cajaDeResumen(
+                    'Cobrar hoy',
+                    'Desde '.self::enLempiras($reparto['no_cubierto']),
+                    'rgb(220 38 38)',
+                    'Lo que no cubre el seguro, más el copago',
+                );
         } elseif ($reparto['falta']->mayorQue('0')) {
             $cajas[] = self::cajaDeResumen(
                 'Cobrar hoy',
@@ -5040,10 +5064,11 @@ class CuentasAbiertas extends Page
      *     tope del evento. Anotarlo como autorización lo aplicaría parejo
      *     sobre el total y se llevaría puesto el tope.
      *
-     *     🔴 Si hay renglones que el seguro no cubre, SÍ se anota (Mauricio,
-     *     6-nov-2026): con «cubre 100 %» escrito el seguro ponía L 0.00 y
-     *     con 99.99 % ponía L 769.92. Lo que se escribe es lo que autorizó
-     *     el seguro, y es lo que se aplica.
+     *     Aunque haya renglones que el seguro no cubre (6-dic-2026): lo
+     *     escrito se aplica solo a lo que cubre, y lo que no cubre lo paga
+     *     el paciente —ver `Cuenta::repartir()`—. Los cargos ya dicen eso
+     *     mismo. (Del 6-nov al 6-dic se anotaba, para que «cubre 100 %»
+     *     cubriera la cuenta entera; Mauricio lo cambió.)
      *   · Lo mismo que la cuenta ya tiene anotado: volver a anotarlo solo
      *     cambiaría quién figura como el que lo autorizó.
      *   · El campo vacío. Si el convenio decide la cobertura al facturar,
@@ -5098,8 +5123,7 @@ class CuentasAbiertas extends Page
 
         $general = $cuenta->convenio->coberturaGeneral();
 
-        if (! $cuenta->tieneAutorizacionPropia() && $general instanceof Decimal && $general->igualA($fraccion)
-            && ! $this->tieneRenglonesSinCubrir($cuenta)) {
+        if (! $cuenta->tieneAutorizacionPropia() && $general instanceof Decimal && $general->igualA($fraccion)) {
             return $nada;
         }
 
@@ -5107,12 +5131,16 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * `Cuenta::tieneRenglonesQueElSeguroNoCubre()` con memoria por
-     * pintada: el modal lo pregunta en cada campo que se mueve.
+     * `Cuenta::totalQueElSeguroNoCubre()` con memoria por pintada. De
+     * contado no hay seguro: nada queda «sin cubrir».
      */
-    private function tieneRenglonesSinCubrir(Cuenta $cuenta): bool
+    private function noCubiertoDe(Cuenta $cuenta): Monto
     {
-        return $this->renglonesSinCubrirPorCuenta[$cuenta->id] ??= $cuenta->tieneRenglonesQueElSeguroNoCubre();
+        if (! $cuenta->convenio->tipo->pagaUnTercero()) {
+            return Monto::cero();
+        }
+
+        return $this->noCubiertoPorCuenta[$cuenta->id] ??= $cuenta->totalQueElSeguroNoCubre();
     }
 
     /**
@@ -5137,7 +5165,11 @@ class CuentasAbiertas extends Page
      *
      * @param array<string, mixed> $estado
      *
-     * @return array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool}
+     * `no_cubierto`: lo que el seguro no cubre —va entero al paciente,
+     * 6-dic-2026—. Ya está adentro de `paciente`; se da aparte para
+     * decirlo.
+     *
+     * @return array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool, no_cubierto: Monto}
      */
     private function repartoEnVivo(Cuenta $cuenta, array $estado): array
     {
@@ -5158,6 +5190,7 @@ class CuentasAbiertas extends Page
             'por_decidir' => $cuenta->convenio->decideLaCoberturaAlFacturar()
                 && ! $autorizacion['anotar']
                 && ! $cuenta->tieneAutorizacionPropia(),
+            'no_cubierto' => $this->noCubiertoDe($cuenta),
         ];
     }
 
@@ -5165,7 +5198,7 @@ class CuentasAbiertas extends Page
      * El reparto en vivo de la cuenta que se está facturando, o nulo sin
      * cuenta. Para los `visible()` y las descripciones del modal.
      *
-     * @return array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool}|null
+     * @return array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool, no_cubierto: Monto}|null
      */
     private function repartoDelFormulario(Get $get): ?array
     {
@@ -5209,10 +5242,12 @@ class CuentasAbiertas extends Page
          * dice: si no, quien escribió L 5,000 ve L 3,000 y no entiende.
          */
         $notaDelSeguro = match (true) {
-            $reparto['seguro']->esCero()                              => 'No pone nada en esta cuenta.',
-            $aprobado instanceof Monto && $aprobado->mayorQue($total) => 'Aprobó '.self::enLempiras($aprobado).': cubre la cuenta entera.',
-            default                                                   => 'Se le factura; '.self::plazoCorto($cuenta->convenio).'.',
+            $reparto['seguro']->esCero()                                          => 'No pone nada en esta cuenta.',
+            $aprobado instanceof Monto && $aprobado->mayorQue($reparto['seguro']) => 'Aprobó '.self::enLempiras($aprobado).': cubre todo lo que le toca.',
+            default                                                               => 'Se le factura; '.self::plazoCorto($cuenta->convenio).'.',
         };
+
+        $noCubierto = $reparto['no_cubierto']->esCero() ? null : self::enLempiras($reparto['no_cubierto']);
 
         $notaDelPaciente = match (true) {
             $reparto['paciente']->esCero()     => 'No le toca pagar nada.',
@@ -5220,6 +5255,10 @@ class CuentasAbiertas extends Page
             $reparto['abonado']->mayorQue('0') => 'Ya abonó '.self::enLempiras($reparto['abonado']).': hoy '.self::enLempiras($reparto['falta']).'.',
             default                            => 'Se cobra hoy, antes de emitir.',
         };
+
+        if ($noCubierto !== null && ! $reparto['paciente']->esCero()) {
+            $notaDelPaciente = 'Incluye '.$noCubierto.' que no cubre el seguro. '.$notaDelPaciente;
+        }
 
         return new HtmlString(view('filament.pages.partials.quien-paga-que', [
             'porDecidir'       => $reparto['por_decidir'],
@@ -5231,6 +5270,7 @@ class CuentasAbiertas extends Page
             'anchoDelSeguro'   => self::parteDe($reparto['seguro'], $total)->por('100')->redondeado(2),
             'notaDelSeguro'    => $notaDelSeguro,
             'notaDelPaciente'  => $notaDelPaciente,
+            'noCubierto'       => $noCubierto,
         ])->render());
     }
 

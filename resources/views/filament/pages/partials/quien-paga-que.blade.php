@@ -15,6 +15,9 @@
 
     Con la cobertura del convenio vacía y nada escrito todavía, en vez de
     números dice qué falta.
+
+    Lo que el seguro no cubre (6-dic-2026) lo paga el paciente entero: se
+    dice aunque el copago todavía no se sepa.
 --}}
 <div class="qpq">
     @if ($porDecidir)
@@ -22,6 +25,12 @@
             <strong>Falta lo que autorizó el seguro.</strong>
             Escribilo arriba y acá aparece cuánto le toca al paciente.
         </p>
+        @if ($noCubierto !== null)
+            <p class="qpq-nocubre">
+                <strong>No lo cubre {{ $seguro }}: {{ $noCubierto }}.</strong>
+                Lo paga el paciente, además del copago.
+            </p>
+        @endif
     @else
         <div class="qpq-barra" role="img" aria-label="{{ $seguro }} {{ $parteDelSeguro }}, paciente {{ $parteDelPaciente }}">
             <span class="qpq-barra-seguro" style="width: {{ $anchoDelSeguro }}%"></span>
@@ -69,6 +78,14 @@
         border: 1px dashed rgb(217 119 6 / .55); background: rgb(217 119 6 / .06);
     }
     .qpq-pendiente strong { color: rgb(180 83 9); }
+
+    .qpq-nocubre {
+        padding: .45rem .7rem; border-radius: .6rem; font-size: .8rem; color: rgb(82 82 91);
+        border: 1px solid rgb(239 68 68 / .35); background: rgb(239 68 68 / .06);
+    }
+    .qpq-nocubre strong { color: rgb(185 28 28); }
+    .dark .qpq-nocubre { color: rgb(212 212 216); }
+    .dark .qpq-nocubre strong { color: rgb(248 113 113); }
 
     .dark .qpq-del-seguro { --qpq-color: rgb(147 197 253); --qpq-borde: rgb(96 165 250 / .3); --qpq-fondo: rgb(59 130 246 / .1); }
     .dark .qpq-del-paciente { --qpq-color: rgb(252 211 77); --qpq-borde: rgb(251 191 36 / .3); --qpq-fondo: rgb(245 158 11 / .1); }

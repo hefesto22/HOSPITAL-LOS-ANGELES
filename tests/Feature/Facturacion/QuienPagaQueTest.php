@@ -5,14 +5,18 @@ declare(strict_types=1);
 use App\Domain\Enums\BaseDelDescuentoLegal;
 use App\Domain\Enums\TipoConvenio;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\Monto;
 use App\Filament\Pages\CuentasAbiertas;
 use App\Models\Cargo;
 use App\Models\Convenio;
 use App\Models\Cuenta;
+use App\Models\Tarifario;
 use App\Services\RegistradorDeAutorizacion;
+use App\Services\RegistradorDeCargo;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /*
  * ¿QUIÉN PAGA QUÉ? — EL SEGURO A CRÉDITO, EL PACIENTE HOY (13-oct-2026).
@@ -61,14 +65,14 @@ function seguroQueDecideAlFacturar(): Convenio
  *
  * @param array<string, mixed> $estado
  *
- * @return array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool}
+ * @return array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool, no_cubierto: Monto}
  */
 function repartoQueVeLaCaja(Cuenta $cuenta, array $estado): array
 {
     $pagina = app(CuentasAbiertas::class);
     $pagina->cuentaAFacturar = $cuenta->id;
 
-    /** @var array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool} $reparto */
+    /** @var array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool, no_cubierto: Monto} $reparto */
     $reparto = (new ReflectionMethod(CuentasAbiertas::class, 'repartoEnVivo'))->invoke($pagina, $cuenta->refresh(), $estado);
 
     return $reparto;
@@ -216,7 +220,7 @@ it('🔴 el porcentaje general sin tocar no se anota y respeta el tope del event
         ->and($otro['fraccion']?->redondeado(4))->toBe('0.7000');
 })->note('Antes el 80 % que venía escrito se anotaba igual como autorización, y aplicado parejo sobre el total se llevaba puesto el tope: el seguro terminaba poniendo L 110.80 de un tope de L 50.');
 
-it('🔴 con renglones que el seguro no cubre, el 100 % escrito se aplica a toda la cuenta', function (): void {
+it('🔴 lo que el seguro no cubre lo paga el paciente, aunque se escriba 100 %', function (): void {
     $seguro = unSeguroQueCubre('1.0000');
     $seguro->update(['cubre_por_defecto' => false]);
 
@@ -228,11 +232,52 @@ it('🔴 con renglones que el seguro no cubre, el 100 % escrito se aplica a toda
 
     $autorizacion = autorizacionQueLeeLaCaja($cuenta, ['forma_autorizacion' => 'porcentaje', 'cobertura_autorizada' => '100']);
     $reparto = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'porcentaje', 'cobertura_autorizada' => '100']);
+    $conMonto = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'monto', 'monto_autorizado' => '500']);
 
-    expect($autorizacion['anotar'])->toBeTrue()
-        ->and($reparto['seguro']->valor())->toBe('138.50')
-        ->and($reparto['paciente']->valor())->toBe('0.00');
-})->note('Mauricio, 6-nov-2026: con 100 % el seguro ponía L 0.00 y con 99.99 % ponía L 769.92. Lo escrito es lo que autorizó el seguro.');
+    expect($autorizacion['anotar'])->toBeFalse()
+        ->and($reparto['seguro']->valor())->toBe('0.00')
+        ->and($reparto['paciente']->valor())->toBe('138.50')
+        ->and($reparto['no_cubierto']->valor())->toBe('138.50')
+        ->and($conMonto['seguro']->valor())->toBe('0.00');
+})->note('Mauricio, 6-dic-2026: lo que el seguro no cubre lo paga el cliente. Reemplaza la del 6-nov, cuando el 100 % escrito cubría la cuenta entera.');
+
+it('🔴 lo autorizado se aplica solo a lo que el seguro cubre; lo demás va entero al paciente', function (): void {
+    $militar = seguroQueDecideAlFacturar();
+    $militar->update(['cubre_por_defecto' => false]);
+
+    $cuenta = unaCuentaCon($militar);
+
+    /* Uno en la base del seguro (L 100) y otro que no (L 38.50). */
+    $cubierto = unServicioDe('100.0000');
+    Tarifario::factory()->delItem($cubierto)->paraElConvenio($militar)->a('100.0000')->create();
+
+    foreach ([$cubierto, unServicioDe('38.5000')] as $item) {
+        app(RegistradorDeCargo::class)->registrar($cuenta->refresh(), new LineaDeCargo(
+            item: $item,
+            cantidad: Decimal::de('1'),
+            claveIdempotencia: (string) Str::uuid(),
+        ));
+    }
+
+    $todo = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'porcentaje', 'cobertura_autorizada' => '100']);
+    $mitad = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'porcentaje', 'cobertura_autorizada' => '50']);
+    $unMonto = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'monto', 'monto_autorizado' => '500']);
+
+    expect($todo['total']->valor())->toBe('138.50')
+        ->and($todo['no_cubierto']->valor())->toBe('38.50')
+        ->and($todo['seguro']->valor())->toBe('100.00')
+        ->and($todo['paciente']->valor())->toBe('38.50')
+        ->and($mitad['seguro']->valor())->toBe('50.00')
+        ->and($mitad['paciente']->valor())->toBe('88.50')
+        ->and($unMonto['seguro']->valor())->toBe('100.00')
+        ->and($unMonto['paciente']->valor())->toBe('38.50');
+
+    /* Y anotada, la cuenta guarda lo mismo que vio la caja, al centavo. */
+    app(RegistradorDeAutorizacion::class)->registrar($cuenta->refresh(), Decimal::de('1'), null);
+
+    expect($cuenta->refresh()->total_aseguradora)->toBe('100.00')
+        ->and($cuenta->total_paciente)->toBe('38.50');
+})->note('El monto aprobado se recorta a lo que el seguro cubre: L 500 aprobados sobre L 100 cubiertos pone L 100.');
 
 it('volver a escribir lo que la cuenta ya tiene anotado no se anota de nuevo', function (): void {
     $cuenta = unaCuentaCon(seguroQueDecideAlFacturar());

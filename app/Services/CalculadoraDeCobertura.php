@@ -76,10 +76,18 @@ final class CalculadoraDeCobertura
             return CoberturaAplicada::seDecideAlFacturar($convenio);
         }
 
+        /*
+         * Cero por ciento general es lo mismo que la cobertura vacía: el
+         * seguro cubre el renglón, pero lo que pone se anota cuenta por
+         * cuenta al facturar —el Militar aprobaba un MONTO por caso—.
+         *
+         * ⚠️ Elegible, no «ninguna» (6-dic-2026). Desde que lo que el
+         * seguro no cubre va entero al paciente, un renglón «ninguna» ya
+         * no recibe nada de lo autorizado: con «ninguna», un seguro al
+         * 0 % que aprobaba L 6,000 terminaba poniendo L 0.00.
+         */
         if ($fraccion->esCero()) {
-            return CoberturaAplicada::ninguna(
-                'El convenio '.$convenio->nombre.' no tiene porcentaje de cobertura cargado.'
-            );
+            return CoberturaAplicada::seDecideAlFacturar($convenio);
         }
 
         $disponible = $cuenta->disponibleDelTope();
