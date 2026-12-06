@@ -364,6 +364,20 @@ class Item extends Model
     }
 
     /**
+     * ¿Es un honorario de médico que se puede cargar sin médico, porque a
+     * veces atienden varios? (Mauricio, 5-dic-2026: el de medicina
+     * general.)
+     *
+     * Con médico, cuenta en su reporte. Sin médico, cuenta para el
+     * honorario —por ítem—, como un turno del personal.
+     */
+    public function aceptaSinMedico(): bool
+    {
+        return $this->tipo === TipoItem::Honorario
+            && $this->cobra_el_honorario === QuienCobraElHonorario::MedicoOVarios;
+    }
+
+    /**
      * ¿Este servicio lo presta alguien de afuera?
      *
      * Se deriva del costo de referencia y no de una bandera aparte: si

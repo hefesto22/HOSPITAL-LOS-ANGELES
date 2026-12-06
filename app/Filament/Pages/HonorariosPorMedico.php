@@ -396,7 +396,7 @@ class HonorariosPorMedico extends Page implements HasTable
                 'id'        => $turno,
                 'nombre'    => is_array($tarjeta) ? $tarjeta['nombre'] : '',
                 'iniciales' => '',
-                'subtitulo' => 'Enfermería y personal',
+                'subtitulo' => 'Turno, área o varios médicos',
                 'renglones' => $suyo['cuantos'],
                 'total'     => ReporteDeHonorarios::formatear($suyo['importe']),
                 'parte'     => ReporteDeHonorarios::parte($suyo['importe'], $this->totalDelTodo()),
@@ -851,7 +851,14 @@ class HonorariosPorMedico extends Page implements HasTable
      */
     private static function aQuienVa(Cargo $cargo): string
     {
-        if ($cargo->getAttribute('item_cobra') === QuienCobraElHonorario::Personal->value) {
+        $cobra = $cargo->getAttribute('item_cobra');
+
+        /*
+         * El de «un médico o varios» sin médico va al grupo de su ítem,
+         * como un turno: lo atendieron varios (5-dic-2026).
+         */
+        if ($cobra === QuienCobraElHonorario::Personal->value
+            || ($cobra === QuienCobraElHonorario::MedicoOVarios->value && $cargo->medico_id === null)) {
             return ReporteDeHonorarios::nombreDelGrupo((string) $cargo->getAttribute('item_nombre'));
         }
 

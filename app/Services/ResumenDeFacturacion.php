@@ -475,7 +475,15 @@ final class ResumenDeFacturacion
             ->where('factura_lineas.encabezado', false)
             ->whereBetween('facturas.fecha_operacion', [$desde, $hasta])
             ->when($sedeId !== null, fn (Builder $consulta): Builder => $consulta->where('facturas.sede_id', $sedeId))
-            ->where('items.cobra_el_honorario', QuienCobraElHonorario::Medico->value)
+            /*
+             * El de «un médico o varios» también es de médicos, con o sin
+             * médico elegido: sin médico es que atendieron varios
+             * (5-dic-2026).
+             */
+            ->whereIn('items.cobra_el_honorario', [
+                QuienCobraElHonorario::Medico->value,
+                QuienCobraElHonorario::MedicoOVarios->value,
+            ])
             ->where(function (Builder $deMedico): void {
                 $deMedico->whereNotNull('cargos.medico_id')
                     ->orWhere('items.tipo', TipoItem::Honorario->value);

@@ -298,3 +298,42 @@ it('al particular sin precio, el honorario del personal no pide lo que cobra «e
     expect($propuesto->precio)->toBeNull()
         ->and($propuesto->explicacion)->toBe('Escribí cuánto se cobra por este honorario.');
 });
+
+/*
+ * ─────────────────────────────────────────────────────────────────────
+ * UN MÉDICO O VARIOS (Mauricio, 5-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * «Que pueda ser sin seleccionar médico en honorario de médico general,
+ * ya que a veces son varios médicos los que atienden.» Con médico cuenta
+ * para él; sin médico, para el honorario —por ítem, como un turno—.
+ */
+
+it('🔴 el de «un médico o varios»: con médico cuenta para él, sin médico para el honorario, y el total cuadra', function (): void {
+    $general = Item::factory()
+        ->de(TipoItem::Honorario, CategoriaLegalDeDescuento::ConsultaGeneral)
+        ->create(['nombre' => 'HONORARIOS MEDICO GENERAL', 'cobra_el_honorario' => QuienCobraElHonorario::MedicoOVarios]);
+    Tarifario::factory()->delItem($general)->a('1000.0000')->create();
+
+    $medico = Medico::factory()->create(['nombre' => 'MELISSA GARAY']);
+
+    facturarLaCuentaDeHonorarios(cuentaConElHonorario($general, $medico->id));
+    facturarLaCuentaDeHonorarios(cuentaConElHonorario($general));
+
+    $pantalla = app(HonorariosPorMedico::class);
+
+    expect($general->refresh()->aceptaSinMedico())->toBeTrue()
+        ->and($general->esHonorarioDelPersonal())->toBeFalse()
+        ->and($pantalla->medicos())->toHaveCount(1)
+        ->and($pantalla->medicos()[0]['total'])->toBe('L. 1,000.00')
+        ->and(array_column($pantalla->personal(), 'nombre'))->toBe(['MEDICO GENERAL'])
+        ->and($pantalla->personal()[0]['total'])->toBe('L. 1,000.00')
+        ->and($pantalla->sinMedicoDelPeriodo())->toBeNull()
+        ->and($pantalla->totalDelPeriodo())->toBe('L. 2,000.00');
+})->note('Sin médico no es un olvido: no sale en el aviso de «sin médico», sale en su grupo para repartirlo.');
+
+it('🔴 «un médico o varios» solo vale en un honorario', function (): void {
+    $servicio = Item::factory()->create();
+
+    DB::table('items')->where('id', $servicio->id)->update(['cobra_el_honorario' => 'medico_o_varios']);
+})->throws(QueryException::class, 'items_cobra_el_honorario_check');

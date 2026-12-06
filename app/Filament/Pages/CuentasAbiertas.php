@@ -1504,8 +1504,17 @@ class CuentasAbiertas extends Page
                              * dice su nombre, y nadie se registra.
                              */
                             ->visible(fn (Get $get): bool => $this->esHonorarioDeMedico($this->itemDe($get('item_id'))))
-                            ->placeholder('Escribí el apellido')
-                            ->required(fn (Get $get): bool => $this->esHonorarioDeMedico($this->itemDe($get('item_id'))))
+                            /*
+                             * Salvo el de «un médico o varios» (Mauricio,
+                             * 5-dic-2026: el de medicina general, que a
+                             * veces lo atienden varios): ahí el médico se
+                             * elige si fue uno y se deja vacío si fueron
+                             * varios.
+                             */
+                            ->placeholder(fn (Get $get): string => $this->itemDe($get('item_id'))?->aceptaSinMedico() === true
+                                ? 'Escribí el apellido, o dejalo vacío si atendieron varios'
+                                : 'Escribí el apellido')
+                            ->required(fn (Get $get): bool => $this->exigeMedico($this->itemDe($get('item_id'))))
                             ->options(fn (): array => $this->medicosVigentes())
                             ->getSearchResultsUsing(fn (string $search): array => $this->medicosVigentes($search))
                             ->getOptionLabelUsing(fn (mixed $value): ?string => $this->medicoDe($value)?->etiqueta())
@@ -2205,7 +2214,7 @@ class CuentasAbiertas extends Page
              * obligatorio se salta desde el navegador (§9.M30): sin médico,
              * ese honorario no entra en la liquidación de nadie.
              */
-            if ($this->esHonorarioDeMedico($item) && ! $this->medicoDe($data['medico_id'] ?? null) instanceof Medico) {
+            if ($this->exigeMedico($item) && ! $this->medicoDe($data['medico_id'] ?? null) instanceof Medico) {
                 throw CargoException::honorarioSinMedico();
             }
 
@@ -3737,6 +3746,16 @@ class CuentasAbiertas extends Page
     private function esHonorarioDeMedico(?Item $item): bool
     {
         return $this->esHonorario($item) && $item instanceof Item && ! $item->esHonorarioDelPersonal();
+    }
+
+    /**
+     * ¿Hay que elegir al médico sí o sí? En todo honorario de médico, salvo
+     * el de «un médico o varios», que se deja vacío cuando atendieron
+     * varios (Mauricio, 5-dic-2026).
+     */
+    private function exigeMedico(?Item $item): bool
+    {
+        return $this->esHonorarioDeMedico($item) && $item instanceof Item && ! $item->aceptaSinMedico();
     }
 
     /**
@@ -10157,9 +10176,11 @@ class CuentasAbiertas extends Page
          * dónde va: quien cobra no tiene que preguntarse si se le olvidó
          * elegir a alguien (Mauricio, 11-nov-2026).
          */
-        $aDonde = $item->esHonorarioDelPersonal()
-            ? '<div style="opacity:.75">Del personal: cuenta para este turno o área, sin elegir a nadie.</div>'
-            : '';
+        $aDonde = match (true) {
+            $item->esHonorarioDelPersonal()                                                    => '<div style="opacity:.75">Del personal: cuenta para este turno o área, sin elegir a nadie.</div>',
+            $item->aceptaSinMedico() && ! $this->medicoDe($get('medico_id')) instanceof Medico => '<div style="opacity:.75">Sin médico: atendieron varios, cuenta para este honorario.</div>',
+            default                                                                            => '',
+        };
 
         return new HtmlString(
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;'

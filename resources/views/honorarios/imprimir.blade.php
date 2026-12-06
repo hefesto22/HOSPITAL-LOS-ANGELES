@@ -303,7 +303,7 @@
             @endif
 
             @if ($reporte['personal'] !== [])
-                <h2 class="grupo">Enfermería y personal <span>por turno o área</span></h2>
+                <h2 class="grupo">Enfermería, personal y varios médicos <span>por turno, área o servicio</span></h2>
 
                 <table class="tabla">
                     <colgroup>
@@ -316,7 +316,7 @@
                     <thead>
                         <tr>
                             <th class="num">#</th>
-                            <th>Turno o área</th>
+                            <th>Turno, área o servicio</th>
                             <th class="num">Honorarios</th>
                             <th class="num">Importe</th>
                             <th class="num">Parte</th>

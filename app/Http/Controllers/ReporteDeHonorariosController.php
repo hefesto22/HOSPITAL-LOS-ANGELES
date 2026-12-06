@@ -88,7 +88,11 @@ final class ReporteDeHonorariosController extends Controller
 
         $turno = Item::withTrashed()->find((int) $item);
 
-        abort_unless($turno instanceof Item && $turno->esHonorarioDelPersonal(), 404);
+        /*
+         * También el de «un médico o varios»: sin médico, lo que cobró
+         * cuenta para el honorario, como un turno (5-dic-2026).
+         */
+        abort_unless($turno instanceof Item && ($turno->esHonorarioDelPersonal() || $turno->aceptaSinMedico()), 404);
 
         BitacoraDeLectura::registrar(
             recursoTipo: Item::class,

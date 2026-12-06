@@ -133,7 +133,7 @@
                         <span class="sh-etiqueta">
                             {{ match ($ficha['tipo']) {
                                 'medico'   => 'Le toca en el período',
-                                'personal' => 'Le toca al turno en el período',
+                                'personal' => 'Le toca al grupo en el período',
                                 default    => 'Facturado sin médico',
                             } }}
                         </span>
@@ -174,7 +174,7 @@
                     <h3 class="sh-detalle-titulo">
                         {{ match ($ficha['tipo']) {
                             'medico'   => 'Sus honorarios',
-                            'personal' => 'Los honorarios del turno',
+                            'personal' => 'Los honorarios del grupo',
                             default    => 'Los renglones sin médico',
                         } }}
                     </h3>
@@ -207,7 +207,7 @@
                         <span class="hm-cifra-valor">{{ $resumen['totalMedicos'] }}</span>
                     </div>
                     <div class="hm-cifra">
-                        <span class="sh-etiqueta">Enfermería y personal</span>
+                        <span class="sh-etiqueta">Personal y varios médicos</span>
                         <span class="hm-cifra-valor">{{ $resumen['totalPersonal'] }}</span>
                     </div>
 
@@ -347,9 +347,9 @@
 
                     @if ($personal !== [])
                         <h3 class="hm-seccion">
-                            Enfermería y personal
+                            Enfermería, personal y varios médicos
                             <span class="hm-seccion-cuenta">{{ count($personal) }}</span>
-                            <span class="hm-seccion-nota">por turno o área, sin personas registradas</span>
+                            <span class="hm-seccion-nota">por turno, área o servicio, sin una persona elegida</span>
                         </h3>
 
                         <div class="hm-tarjetas">

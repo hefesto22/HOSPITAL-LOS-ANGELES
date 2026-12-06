@@ -134,7 +134,8 @@ final class ReporteDeHonorarios
     }
 
     /**
-     * Los de un médico: tienen médico y su ítem no es del personal.
+     * Los de un médico: tienen médico y su ítem no es del personal. El de
+     * «un médico o varios» con médico elegido también (5-dic-2026).
      *
      * @param Builder<Cargo> $consulta
      *
@@ -144,12 +145,16 @@ final class ReporteDeHonorarios
     {
         return $consulta
             ->whereNotNull('cargos.medico_id')
-            ->where('items.cobra_el_honorario', QuienCobraElHonorario::Medico->value);
+            ->whereIn('items.cobra_el_honorario', [
+                QuienCobraElHonorario::Medico->value,
+                QuienCobraElHonorario::MedicoOVarios->value,
+            ]);
     }
 
     /**
      * Los de un turno o área: el ítem es un honorario del personal, con o
-     * sin médico puesto.
+     * sin médico puesto. Y los de «un médico o varios» cargados sin médico
+     * —atendieron varios—, que se juntan igual, por ítem (5-dic-2026).
      *
      * @param Builder<Cargo> $consulta
      *
@@ -159,7 +164,13 @@ final class ReporteDeHonorarios
     {
         return $consulta
             ->where('items.tipo', TipoItem::Honorario->value)
-            ->where('items.cobra_el_honorario', QuienCobraElHonorario::Personal->value);
+            ->where(function ($grupo): void {
+                $grupo->where('items.cobra_el_honorario', QuienCobraElHonorario::Personal->value)
+                    ->orWhere(function ($varios): void {
+                        $varios->where('items.cobra_el_honorario', QuienCobraElHonorario::MedicoOVarios->value)
+                            ->whereNull('cargos.medico_id');
+                    });
+            });
     }
 
     /**
