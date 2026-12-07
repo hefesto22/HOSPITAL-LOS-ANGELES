@@ -570,6 +570,21 @@ return [
         ],
 
         /*
+         * CON EL PRECIO REAL, EL DESCUENTO DEL HOSPITAL ENTERO (7-dic-2026)
+         *
+         * Con «Márgenes y recargos» en 0 % lo escrito en farmacia es el
+         * precio real, y el descuento del hospital en farmacia quedaba en
+         * cero. La dirección lo quiere igual (Angela, por Mauricio): con
+         * 0 % rigen los números de arriba enteros —hasta 30 % a quien no
+         * tiene de ley, +10 % a la tercera edad—, aunque eso deje el
+         * precio por debajo de lo escrito. En `false`, con 0 % no hay
+         * descuento del hospital en farmacia. Con un porcentaje entre 0 y
+         * el de ley sigue la regla proporcional de
+         * `PoliticaDeDescuentoComercial`.
+         */
+        'descuento_en_farmacia_con_precio_real' => true,
+
+        /*
          * EN SERVICIOS, CUÁNTO MÁS ABAJO DE LA TERCERA EDAD (11-oct-2026)
          *
          * Los números de arriba son de medicamentos. En los servicios del
@@ -632,16 +647,16 @@ return [
         'resultados_de_busqueda' => 12,
 
         /*
-         * El ítem al que va el honorario cuando en el buscador se escribe
-         * el nombre del doctor (Mauricio, 6-nov-2026): uno solo para
-         * todos, con el médico y su especialidad en el renglón de la
-         * factura. Lo crea `HonorarioMedicoSeeder`; sin él, el buscador no
-         * ofrece médicos.
+         * El «HONORARIO MÉDICO» genérico (Mauricio, 6-nov-2026): uno solo
+         * para todos, con el médico y su especialidad en el renglón de la
+         * factura. Lo crea `HonorarioMedicoSeeder`.
          */
         'item_del_honorario_medico' => 'HON-MED',
 
         /*
-         * Cuántos médicos ofrece el buscador debajo de los productos.
+         * Cuántos médicos nombra el aviso del buscador cuando lo escrito
+         * es un médico. Desde el 7-dic-2026 el buscador no los ofrece para
+         * elegir: el honorario se busca por el ítem (Angela).
          */
         'medicos_en_la_busqueda' => 6,
     ],

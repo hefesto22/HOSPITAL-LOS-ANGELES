@@ -61,6 +61,17 @@ final class NormalizadorDeTexto
     }
 
     /**
+     * Orden alfabético para leer, no para la base (7-dic-2026): sin tildes
+     * —«ÁCIDO» va con la A y no después de la Z— y natural en los números,
+     * «JERINGA 3CC» antes que «JERINGA 10CC». Lo usan la cuenta y la
+     * factura, para que la lista y el papel salgan en el mismo orden.
+     */
+    public static function compararAlfabetico(string $uno, string $otro): int
+    {
+        return strnatcmp(self::clave($uno), self::clave($otro));
+    }
+
+    /**
      * Clave de búsqueda de un nombre armado por partes.
      *
      * Los nulos y los vacíos se descartan antes de unir: una persona sin

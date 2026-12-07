@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\MargenesObjetivo\Tables;
 
+use App\Domain\Enums\CategoriaLegalDeDescuento;
+use App\Domain\Enums\RangoEdad;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Resources\MargenesObjetivo\Actions\FijarMargenAction;
 use App\Models\MargenObjetivo;
 use App\Services\FijadorDeMargenObjetivo;
+use App\Services\PoliticaDeDescuentoComercial;
 use App\Support\LoQueCubreElPrecio;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -70,11 +73,33 @@ final class MargenesObjetivoTable
                             default                     => 'El resto es descuento real',
                         };
                     }),
+
+                /*
+                 * Cuánto puede rebajar el hospital en farmacia con lo que
+                 * cubre el precio hoy (7-dic-2026): se decide acá, así
+                 * que se lee acá. Lo calcula la misma política que usan
+                 * la cuenta y el cargo.
+                 */
+                TextColumn::make('descuento_del_hospital')
+                    ->label('Descuento del hospital')
+                    ->state(fn (): string => 'Hasta '.self::topeEnFarmacia(null)->comoPorcentaje())
+                    ->badge()
+                    ->color(fn (): string => self::topeEnFarmacia(null)->esCero() ? 'gray' : 'info')
+                    ->description(fn (): string => self::topeEnFarmacia(null)->esCero()
+                        ? 'Sin descuento del hospital en farmacia'
+                        : 'Tercera edad: hasta '.self::topeEnFarmacia(RangoEdad::Tercera)->comoPorcentaje()
+                            .' encima del de ley'),
             ])
             ->paginated(false)
             ->recordActions([FijarMargenAction::cambiar()])
             ->toolbarActions([])
             ->emptyStateHeading('Todavía no hay ningún margen definido')
             ->emptyStateDescription('Con «Fijar un margen nuevo» se define el de la farmacia.');
+    }
+
+    private static function topeEnFarmacia(?RangoEdad $rango): Decimal
+    {
+        return app(PoliticaDeDescuentoComercial::class)
+            ->topeDeLaCategoria($rango, CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico, now());
     }
 }

@@ -374,8 +374,24 @@ it('🔴 el descuento del hospital en farmacia se achica en la misma proporción
     'todo el de ley' => [null, '0.3000', '0.1000', '0.0000'],
     'cubre 40 %'     => ['0.4000', '0.3000', '0.1000', '0.0000'],
     'cubre 20 %'     => ['0.2000', '0.1500', '0.0500', '0.0000'],
-    'cubre 0 %'      => ['0.0000', '0.0000', '0.0000', '0.0000'],
-])->note('Mauricio: «que los descuentos de farmacia cambien en consecuencia». Con 20 % de 40 % queda la mitad del espacio: 15 % al joven, +5 % a la tercera edad. El joven nunca paga menos que lo escrito: 10.00 − 15 % = 8.50.');
+    'cubre 0 %'      => ['0.0000', '0.3000', '0.1000', '0.0000'],
+])->note('Mauricio: «que los descuentos de farmacia cambien en consecuencia». Con 20 % de 40 % queda la mitad del espacio: 15 % al joven, +5 % a la tercera edad. Con 0 % el precio es el real y rige el descuento entero (7-dic-2026).');
+
+it('🔴 con el precio real se puede dar hasta 30 %, y apagado no hay descuento del hospital', function (): void {
+    margenDelCubre('0.0000');
+    $politica = app(PoliticaDeDescuentoComercial::class);
+    $farmacia = CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico;
+
+    $encendido = $politica->topeDeLaCategoria(null, $farmacia, now(), TipoItem::Insumo)->paraBase(4);
+    $conEspacio = $politica->farmaciaSinEspacio(now(), TipoItem::Insumo);
+
+    config(['sihla.facturacion.descuento_en_farmacia_con_precio_real' => false]);
+
+    expect($encendido)->toBe('0.3000')
+        ->and($conEspacio)->toBeFalse()
+        ->and($politica->topeDeLaCategoria(null, $farmacia, now(), TipoItem::Insumo)->paraBase(4))->toBe('0.0000')
+        ->and($politica->farmaciaSinEspacio(now(), TipoItem::Insumo))->toBeTrue();
+})->note('Angela, por Mauricio (7-dic-2026): «farmacia, cuando sea 0 en márgenes objetivo, que se pueda dar hasta 30 % de descuento».');
 
 it('sin tipo, la banda de la cuenta usa el que cubre menos de medicamentos e insumos', function (): void {
     margenDelCubre('0.2000');
@@ -398,8 +414,8 @@ it('lo que la ley no le dio a un adulto mayor se le sigue sumando entero', funct
         TipoItem::Insumo,
     );
 
-    expect($tope->paraBase(4))->toBe('0.2500');
-})->note('Un seguro que no aplica el Art. 30: el 25 % que le tocaba por ley se lo puede dar el hospital, aunque el precio no cubra nada.');
+    expect($tope->paraBase(4))->toBe('0.3500');
+})->note('Un seguro que no aplica el Art. 30: el 25 % que le tocaba por ley se lo puede dar el hospital, más el +10 % de la tercera edad, aunque el precio no cubra nada.');
 
 it('los servicios y la cafetería no se mueven con lo que cubre farmacia', function (): void {
     $politica = app(PoliticaDeDescuentoComercial::class);

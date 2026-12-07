@@ -105,7 +105,7 @@ it('«Todos los cargos» ya no existe: los cargos se ven en cada cuenta', functi
 })->note('Mauricio, 11-nov-2026: «no tiene sentido ya que en cada cuenta habrá historial de todo lo que se hace».');
 
 it('🔴 los permisos de cargos siguen en la pantalla de roles y en una instalación nueva', function (): void {
-    expect(MatrizDePermisosSeeder::permisosSinPantalla())->toBe(['ViewAny:Cargo', 'View:Cargo', 'Create:Cargo'])
+    expect(MatrizDePermisosSeeder::permisosSinPantalla())->toBe(['ViewAny:Cargo', 'View:Cargo', 'Create:Cargo', 'DescontarHonorarios:Cuenta'])
         ->and(config('filament-shield.shield_resource.tabs.custom_permissions'))->toBeTrue();
 
     foreach (MatrizDePermisosSeeder::permisosSinPantalla() as $permiso) {

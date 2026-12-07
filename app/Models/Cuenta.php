@@ -15,6 +15,7 @@ use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\RenglonDeCuenta;
 use App\Models\Concerns\BelongsToSede;
+use App\Support\NormalizadorDeTexto;
 use App\Traits\HasAuditFields;
 use Carbon\CarbonInterface;
 use Database\Factories\CuentaFactory;
@@ -192,11 +193,13 @@ class Cuenta extends Model
      * hace en el cambio de turno, y un renglón de treinta y cinco la
      * borra.
      *
-     * ⚠️ Se ordena por el PRIMER cargo de cada grupo, no por el último:
-     * así el renglón del turno A se queda donde nació aunque el turno A
-     * agregue otra dosis después de que el turno B ya cargó lo suyo. Una
-     * cuenta que se reordena sola mientras alguien la revisa es una cuenta
-     * que nadie termina de revisar.
+     * ⚠️ En orden ALFABÉTICO (dirección, 7-dic-2026: «que se listen en
+     * orden alfabético, en la lista y al imprimir»), igual que la factura
+     * (`NormalizadorDeTexto::compararAlfabetico`). Lo mismo con dos
+     * renglones del mismo producto: van por el PRIMER cargo de cada
+     * grupo, no por el último, así el del turno A queda antes que el del
+     * turno B aunque el A agregue otra dosis después. Lo nuevo entra en
+     * su letra y lo demás no se mueve.
      *
      * 🔴 Se muestran las líneas VIVAS. Rehacer una línea para aplicarle el
      * descuento deja tres filas que suman cero entre ellas; esto es el
@@ -261,6 +264,8 @@ class Cuenta extends Model
                         ->redondeado(4),
             ]))
             ->map(fn (Collection $grupo): RenglonDeCuenta => RenglonDeCuenta::de($grupo))
+            ->sort(fn (RenglonDeCuenta $uno, RenglonDeCuenta $otro): int => NormalizadorDeTexto::compararAlfabetico($uno->texto, $otro->texto)
+                ?: $uno->entregas[0]->id <=> $otro->entregas[0]->id)
             ->values();
     }
 

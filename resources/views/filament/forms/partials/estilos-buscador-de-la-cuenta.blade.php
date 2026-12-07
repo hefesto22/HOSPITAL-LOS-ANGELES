@@ -74,7 +74,6 @@
     .sihla-resultado[data-tipo='estancia'] { --tipo: 217 119 6; }
     .sihla-resultado[data-tipo='paquete'] { --tipo: 234 88 12; }
     .sihla-resultado[data-tipo='honorario'],
-    .sihla-resultado[data-tipo='medico'] { --tipo: 124 58 237; }
 
     .sihla-resultado-icono {
         flex: none; display: inline-flex; align-items: center; justify-content: center;

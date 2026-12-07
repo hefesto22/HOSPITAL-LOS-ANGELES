@@ -212,6 +212,7 @@
                             <button
                                 type="button"
                                 wire:click="cambiarModoDelDescuento('{{ $clave }}', 'porcentaje')"
+                                @disabled(! $rubro['datos']['puede'])
                                 @class(['activo' => $rubro['datos']['modo'] === 'porcentaje'])
                                 aria-pressed="{{ $rubro['datos']['modo'] === 'porcentaje' ? 'true' : 'false' }}"
                                 title="En porcentaje: cada renglón hasta su tope"
@@ -219,6 +220,7 @@
                             <button
                                 type="button"
                                 wire:click="cambiarModoDelDescuento('{{ $clave }}', 'monto')"
+                                @disabled(! $rubro['datos']['puede'])
                                 @class(['activo' => $rubro['datos']['modo'] === 'monto'])
                                 aria-pressed="{{ $rubro['datos']['modo'] === 'monto' ? 'true' : 'false' }}"
                                 title="En lempiras: se reparte entre lo cargado"
@@ -347,6 +349,7 @@
         .dsc-modo button:hover { color: rgb(24 24 27); }
         .dsc-modo button:focus-visible { outline: 2px solid rgb(217 119 6); outline-offset: 1px; }
         .dsc-modo button.activo { background: rgb(217 119 6); color: rgb(255 255 255); }
+        .dsc-modo button:disabled { cursor: not-allowed; opacity: .45; }
 
         .dsc-tope {
             display: flex; align-items: center; gap: .35rem; margin-top: .3rem;

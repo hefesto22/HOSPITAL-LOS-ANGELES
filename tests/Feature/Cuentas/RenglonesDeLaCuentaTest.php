@@ -129,3 +129,16 @@ it('🔴 cada area ve la equis solo en lo que ella carga', function (): void {
         ->and($renglones['CONSULTA EXTERNA']->esDeLosTipos($soloLaboratorio))->toBeFalse()
         ->and($renglones['CONSULTA EXTERNA']->esDeLosTipos(null))->toBeTrue();
 })->note('Mauricio, 21-oct-2026: laboratorio veía la ✕ en el honorario y en la tableta que había puesto caja, y al apretarla le salía «Esa línea es de otra área». El servidor ya lo rechazaba; ahora la ✕ ni se dibuja. `null` es un rol sin restricción, como caja.');
+
+it('🔴 la cuenta se lee en orden alfabetico, sin tildes y con los numeros en orden', function (): void {
+    $cuenta = unaCuentaConCargos();
+    $quien = User::factory()->create();
+
+    entrega($cuenta, $quien, '1.0000', 'SUERO FISIOLOGICO');
+    entrega($cuenta, $quien, '1.0000', 'JERINGA 10CC');
+    entrega($cuenta, $quien, '1.0000', 'ÁCIDO TRANEXAMICO');
+    entrega($cuenta, $quien, '1.0000', 'JERINGA 3CC');
+
+    expect($cuenta->renglonesVivos()->map(fn (RenglonDeCuenta $renglon): string => $renglon->texto)->all())
+        ->toBe(['ÁCIDO TRANEXAMICO', 'JERINGA 3CC', 'JERINGA 10CC', 'SUERO FISIOLOGICO']);
+})->note('Dirección, 7-dic-2026: «que se listen en orden alfabético, en la lista y al imprimir». El mismo producto de dos turnos sigue en el orden en que entró.');

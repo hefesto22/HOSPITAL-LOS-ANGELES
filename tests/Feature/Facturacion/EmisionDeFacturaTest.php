@@ -122,6 +122,31 @@ function facturar(
 
 /*
 |--------------------------------------------------------------------------
+| El papel en orden alfabético (7-dic-2026)
+|--------------------------------------------------------------------------
+*/
+
+it('🔴 la factura sale en orden alfabetico, como la lista de la cuenta', function (): void {
+    $cuenta = unaCuentaCon(elContado());
+    unRangoPara($cuenta);
+
+    foreach (['SUERO FISIOLOGICO', 'JERINGA 10CC', 'ACETAMINOFEN', 'JERINGA 3CC'] as $nombre) {
+        $item = unItemFacturable('100.0000');
+        $item->forceFill(['nombre' => $nombre])->save();
+        cargarle($cuenta, $item);
+    }
+
+    saldar($cuenta);
+
+    $factura = facturar($cuenta);
+
+    expect($factura->detalle->pluck('descripcion')->all())
+        ->toBe(['ACETAMINOFEN', 'JERINGA 3CC', 'JERINGA 10CC', 'SUERO FISIOLOGICO'])
+        ->and($factura->detalle->pluck('orden')->all())->toBe([1, 2, 3, 4]);
+})->note('Dirección, 7-dic-2026: «que se listen en orden alfabético, en la lista y al imprimir». Una factura ya emitida no cambia: su orden quedó guardado.');
+
+/*
+|--------------------------------------------------------------------------
 | El correlativo
 |--------------------------------------------------------------------------
 */

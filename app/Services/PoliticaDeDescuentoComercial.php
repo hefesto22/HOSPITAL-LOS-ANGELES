@@ -72,11 +72,17 @@ use Carbon\CarbonInterface;
  *
  *   cubre todo (o 40 %)  → joven 30 %   · tercera +10 %  · cuarta 0
  *   cubre 20 %           → joven 15 %   · tercera  +5 %  · cuarta 0
- *   cubre 0 %            → sin descuento del hospital en farmacia
+ *   cubre 0 %            → joven 30 %   · tercera +10 %  · cuarta 0 (*)
  *
- * Así, a quien no tiene descuento de ley, el del hospital nunca lo deja
- * por debajo del precio escrito, y el orden joven < tercera < cuarta se
- * mantiene con cualquier número. Lo que la ley no le dio a un adulto
+ * (*) Con 0 % lo escrito es el precio real, y hasta el 7-dic-2026 no
+ * había descuento del hospital en farmacia. La dirección lo quiso igual:
+ * con el precio real rigen los números enteros
+ * (`descuento_en_farmacia_con_precio_real`), aunque el precio quede por
+ * debajo de lo escrito. Apagada esa clave, con 0 % vuelve a ser cero.
+ *
+ * Fuera de ese caso, a quien no tiene descuento de ley el del hospital
+ * nunca lo deja por debajo del precio escrito. El orden joven < tercera
+ * < cuarta se mantiene con cualquier número. Lo que la ley no le dio a un adulto
  * mayor (un seguro sin Art. 30) se le sigue sumando entero.
  *
  * ─────────────────────────────────────────────────────────────────────
@@ -167,7 +173,17 @@ final class PoliticaDeDescuentoComercial
         ?TipoItem $tipo = null,
     ): Decimal {
         if ($categoria === CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico) {
-            return $this->achicado($this->topePara($rango), $this->factorDeFarmacia($fecha, $tipo));
+            $factor = $this->factorDeFarmacia($fecha, $tipo);
+
+            /*
+             * Con el precio real, el descuento entero (7-dic-2026): ver
+             * `descuento_en_farmacia_con_precio_real`.
+             */
+            if ($factor->esCero() && self::conElPrecioRealDaElDescuento()) {
+                return $this->topePara($rango);
+            }
+
+            return $this->achicado($this->topePara($rango), $factor);
         }
 
         if (! $this->esDeServicios($categoria)) {
@@ -255,6 +271,25 @@ final class PoliticaDeDescuentoComercial
         }
 
         return Decimal::de($tope->por($factor)->redondeado(4));
+    }
+
+    /**
+     * ¿El precio de farmacia no deja descuento del hospital porque ya es
+     * el precio real? Para decir el porqué de un cero en pantalla y en el
+     * error del cargo: con `descuento_en_farmacia_con_precio_real`
+     * encendida nunca lo es, y un cero viene de la edad del paciente.
+     */
+    public function farmaciaSinEspacio(CarbonInterface $fecha, ?TipoItem $tipo = null): bool
+    {
+        return $this->factorDeFarmacia($fecha, $tipo)->esCero() && ! self::conElPrecioRealDaElDescuento();
+    }
+
+    /**
+     * Falla cerrado como el resto: solo un `true` escrito la enciende.
+     */
+    private static function conElPrecioRealDaElDescuento(): bool
+    {
+        return config('sihla.facturacion.descuento_en_farmacia_con_precio_real') === true;
     }
 
     /**

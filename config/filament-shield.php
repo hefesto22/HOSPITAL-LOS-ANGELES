@@ -291,11 +291,17 @@ return [
      * Acá vuelven a verse (pestaña de permisos personalizados), y
      * `MatrizDePermisosSeeder` los crea en una instalación nueva, donde
      * `shield:generate` ya no los generaría.
+     *
+     * `DescontarHonorarios:Cuenta` (7-dic-2026) nunca tuvo pantalla:
+     * rebajar el honorario es rebajarle al médico, y la dirección no
+     * quiere que lo haga caja (`CuentaPolicy::descontarHonorarios`).
+     * Dirección lo tiene por el comodín de la matriz.
      */
     'custom_permissions' => [
-        'ViewAny:Cargo' => 'Ver los cargos (Consumo de productos)',
-        'View:Cargo'    => 'Ver un cargo',
-        'Create:Cargo'  => 'Cargarle a una cuenta',
+        'ViewAny:Cargo'              => 'Ver los cargos (Consumo de productos)',
+        'View:Cargo'                 => 'Ver un cargo',
+        'Create:Cargo'               => 'Cargarle a una cuenta',
+        'DescontarHonorarios:Cuenta' => 'Rebajar los honorarios de una cuenta',
     ],
 
     /*

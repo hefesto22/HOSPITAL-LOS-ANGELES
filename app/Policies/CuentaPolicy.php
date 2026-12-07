@@ -77,6 +77,21 @@ class CuentaPolicy
     }
 
     /**
+     * ¿Puede rebajarle los honorarios a ESTA cuenta? (7-dic-2026)
+     *
+     * Rebajar el honorario es rebajarle al médico (`RubroDeDescuento`), y
+     * la dirección pidió que caja no lo pueda hacer: la cajera sigue
+     * rebajando farmacia y servicios con `update`, y los honorarios le
+     * salen bloqueados. Es un permiso aparte y no una pregunta por el
+     * rol, para que la matriz de roles lo siga diciendo todo
+     * (`MatrizDePermisosSeeder`): hoy lo tiene dirección.
+     */
+    public function descontarHonorarios(AuthUser $authUser, Cuenta $cuenta): bool
+    {
+        return $this->update($authUser, $cuenta) && $authUser->can('DescontarHonorarios:Cuenta');
+    }
+
+    /**
      * ¿Puede anular ESTA cuenta? (Mauricio, 21-oct-2026)
      *
      * Quien tiene `Update:Cuenta` —caja, admisión, enfermería y

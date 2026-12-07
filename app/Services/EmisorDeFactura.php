@@ -27,6 +27,7 @@ use App\Models\Persona;
 use App\Models\PersonaIdentificador;
 use App\Models\RangoCai;
 use App\Models\User;
+use App\Support\NormalizadorDeTexto;
 use App\Support\TextoCanonico;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection as ColeccionDeModelos;
@@ -883,7 +884,16 @@ final class EmisorDeFactura
             ->orderBy('id')
             ->get();
 
-        return $cargos;
+        /*
+         * En orden alfabético, como la lista de la cuenta (dirección,
+         * 7-dic-2026). Se ordena el cargo y no el renglón del papel: un
+         * paquete desglosado sigue saliendo entero bajo su título.
+         * `orden` lo guarda así, y una factura ya emitida no cambia.
+         */
+        return $cargos
+            ->sort(fn (Cargo $uno, Cargo $otro): int => NormalizadorDeTexto::compararAlfabetico($uno->texto, $otro->texto)
+                ?: $uno->id <=> $otro->id)
+            ->values();
     }
 
     /**

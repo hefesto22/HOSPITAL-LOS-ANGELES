@@ -351,7 +351,7 @@ final class CalculadoraDeCargo
 
         if ($tope->esCero()) {
             $farmaciaSinEspacio = $categoria === CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico
-                && $this->politicaDelHospital->factorDeFarmacia($fechaServicio, $linea->item->tipo)->esCero();
+                && $this->politicaDelHospital->farmaciaSinEspacio($fechaServicio, $linea->item->tipo);
 
             throw match (true) {
                 $deServicios        => CargoException::sinDescuentoDelHospitalEnServicios($linea->item->nombre, $aQuien),

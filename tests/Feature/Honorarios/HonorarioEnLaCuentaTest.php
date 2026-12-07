@@ -331,37 +331,46 @@ function cirujanoConSuConsulta(): array
     return [$consulta, $cirujano];
 }
 
-function honorarioQueCargaElMedico(Medico $medico): ?Item
-{
-    /** @var Item|null $item */
-    $item = (new ReflectionMethod(CuentasAbiertas::class, 'honorarioParaElMedico'))
-        ->invoke(app(CuentasAbiertas::class), $medico->id);
-
-    return $item;
-}
-
-it('🔴 el medico tocado carga el honorario de su especialidad, con lo que el seguro pacto para ella', function (): void {
+it('🔴 el honorario de la especialidad sale con lo que el seguro pacto para el', function (): void {
     $this->seed(HonorarioMedicoSeeder::class);
 
     [$consulta, $cirujano] = cirujanoConSuConsulta();
     $militar = Convenio::factory()->create(['nombre' => 'HOSPITAL MILITAR']);
     Tarifario::factory()->delItem($consulta)->paraElConvenio($militar)->a('1000.0000')->create();
 
-    $item = honorarioQueCargaElMedico($cirujano);
     $propuesto = propuestaDelHonorario($consulta, unaCuentaCon($militar), $cirujano);
 
-    expect($item?->id)->toBe($consulta->id)
-        ->and($propuesto->valor())->toBe('1000.00')
+    expect($propuesto->valor())->toBe('1000.00')
         ->and($propuesto->fijo)->toBeFalse();
 });
 
-it('sin honorario en su especialidad, el medico va al HONORARIO MEDICO', function (): void {
+/*
+|--------------------------------------------------------------------------
+| El médico ya no se elige en el buscador (Angela, 7-dic-2026)
+|--------------------------------------------------------------------------
+|
+| «Buscan el ítem y luego seleccionan el nombre». Escribir el nombre de un
+| médico ponía sola la consulta de su especialidad, y el ítem salía
+| equivocado. Ahora lo escrito busca qué se cobra; si es un médico, se avisa.
+*/
+
+it('🔴 escribir el nombre de un medico no lo ofrece: avisa que se busca por el item', function (): void {
     $this->seed(HonorarioMedicoSeeder::class);
+    laDoctoraAlejandra();
 
-    $item = honorarioQueCargaElMedico(laDoctoraAlejandra());
+    $pantalla = app(CuentasAbiertas::class);
 
-    expect($item?->codigo)->toBe('HON-MED');
-});
+    /** @var array<int, string> $medicos */
+    $medicos = (new ReflectionMethod(CuentasAbiertas::class, 'buscarMedicos'))->invoke($pantalla, 'alejandra');
+    /** @var string|null $aviso */
+    $aviso = (new ReflectionMethod(CuentasAbiertas::class, 'avisoDeMedicos'))->invoke($pantalla, $medicos);
+    /** @var string|null $sinMedico */
+    $sinMedico = (new ReflectionMethod(CuentasAbiertas::class, 'avisoDeMedicos'))->invoke($pantalla, []);
+
+    expect($aviso)->toContain('ALEJANDRA BAQUEDANO FIGUEROA es médico')
+        ->toContain('¿De quién es el honorario?')
+        ->and($sinMedico)->toBeNull();
+})->note('Angela, 7-dic-2026: «cuando agreguemos honorarios no coloquemos el nombre en el buscador sino la categoría».');
 
 it('el seeder enlaza cada especialidad con su consulta externa y no pisa la que ya eligio el hospital', function (): void {
     $cirugia = Item::factory()

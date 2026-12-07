@@ -476,14 +476,6 @@ class CuentasAbiertas extends Page
     private array $noCubiertoPorCuenta = [];
 
     /**
-     * La especialidad de cada médico ofrecido en el buscador, para el
-     * globito de su botón. Se llena junto con la búsqueda.
-     *
-     * @var array<int, string>
-     */
-    private array $especialidadDelBuscador = [];
-
-    /**
      * Memoria por pintada de los médicos ya leídos.
      *
      * @var array<int, Medico|null>
@@ -7586,6 +7578,32 @@ class CuentasAbiertas extends Page
             return [...$enPantalla, 'ayuda' => '', 'detalle' => '', 'maximo' => null, 'puede' => false, 'aplicado' => null];
         }
 
+        $monto = AplicadorDeDescuentoDeLaCuenta::montoDe($cuenta, $rubro);
+        $fraccion = AplicadorDeDescuentoDeLaCuenta::fraccionDe($cuenta, $rubro);
+
+        $aplicado = match (true) {
+            $monto instanceof Decimal    => 'L '.number_format((float) $monto->redondeado(2), 2),
+            $fraccion instanceof Decimal => self::comoPorcentajeCorto($fraccion),
+            default                      => null,
+        };
+
+        /*
+         * Los honorarios, bloqueados para quien no tiene el permiso
+         * (7-dic-2026): rebajarlos es rebajarle al médico, y eso lo
+         * decide dirección, no caja (`CuentaPolicy::descontarHonorarios`).
+         * Lo que ya puso dirección se sigue viendo, con su «aplicado».
+         */
+        if ($rubro === RubroDeDescuento::Honorarios && ! Gate::allows('descontarHonorarios', $cuenta)) {
+            return [
+                ...$enPantalla,
+                'ayuda'    => 'Bloqueado: solo dirección rebaja honorarios.',
+                'detalle'  => 'Rebajar un honorario es rebajarle al médico: lo decide dirección.',
+                'maximo'   => null,
+                'puede'    => false,
+                'aplicado' => $aplicado,
+            ];
+        }
+
         /*
          * ─────────────────────────────────────────────────────────────
          * EN PORCENTAJE HASTA 20 %, EN LEMPIRAS LIBRE (12-oct-2026)
@@ -7599,25 +7617,15 @@ class CuentasAbiertas extends Page
         $aplicador = app(AplicadorDeDescuentoDeLaCuenta::class);
         $tope = app(PoliticaDeDescuentoComercial::class)->topeDelDescuentoDeLaCuenta();
 
-        $ayuda = 'Hasta '.$tope->comoPorcentaje().', encima del de ley.';
-        $detalle = 'En porcentaje, hasta '.$tope->comoPorcentaje().' en cada '.$rubro->enSingular()
-            .', además del descuento de ley. En lempiras, el monto que haga falta, repartido entre lo '
-            .'cargado sin que ningún renglón quede en negativo.';
-
-        $monto = AplicadorDeDescuentoDeLaCuenta::montoDe($cuenta, $rubro);
-        $fraccion = AplicadorDeDescuentoDeLaCuenta::fraccionDe($cuenta, $rubro);
-
         return [
             ...$enPantalla,
-            'ayuda'    => $ayuda,
-            'detalle'  => $detalle,
+            'ayuda'   => 'Hasta '.$tope->comoPorcentaje().', encima del de ley.',
+            'detalle' => 'En porcentaje, hasta '.$tope->comoPorcentaje().' en cada '.$rubro->enSingular()
+                .', además del descuento de ley. En lempiras, el monto que haga falta, repartido entre lo '
+                .'cargado sin que ningún renglón quede en negativo.',
             'maximo'   => $aplicador->maximoEnLempiras($cuenta, $rubro)->redondeado(2),
             'puede'    => true,
-            'aplicado' => match (true) {
-                $monto instanceof Decimal    => 'L '.number_format((float) $monto->redondeado(2), 2),
-                $fraccion instanceof Decimal => self::comoPorcentajeCorto($fraccion),
-                default                      => null,
-            },
+            'aplicado' => $aplicado,
         ];
     }
 
@@ -7740,6 +7748,14 @@ class CuentasAbiertas extends Page
             : Cuenta::query()->find($this->cuentaDelDescuento);
 
         if (! $cuenta instanceof Cuenta || ! Gate::allows('update', $cuenta)) {
+            return;
+        }
+
+        /*
+         * El campo bloqueado es cortesía; esto es el control (7-dic-2026).
+         * Un `$wire.set` armado a mano no le rebaja nada al médico.
+         */
+        if ($rubro === RubroDeDescuento::Honorarios && ! Gate::allows('descontarHonorarios', $cuenta)) {
             return;
         }
 
@@ -8230,7 +8246,7 @@ class CuentasAbiertas extends Page
              * paciente ya recibe el descuento de ley más alto, o el precio
              * de farmacia no cubre nada del de ley y no deja espacio.
              */
-            return app(PoliticaDeDescuentoComercial::class)->factorDeFarmacia(now())->esCero()
+            return app(PoliticaDeDescuentoComercial::class)->farmaciaSinEspacio(now())
                 ? 'No aplica: los precios de farmacia ya son el precio real.'
                 : 'No aplica: ya recibe el descuento de ley más alto.';
         }
@@ -8917,25 +8933,33 @@ class CuentasAbiertas extends Page
         $encontrados = $this->buscarEnElCatalogo($texto);
 
         /*
-         * 🔴 Y LOS MÉDICOS (Mauricio, 6-nov-2026): «alejandra» encuentra a
-         * la doctora, y tocarla deja puesto su honorario con el monto
-         * listo para escribir.
+         * ─────────────────────────────────────────────────────────────
+         * 🔴 EL MÉDICO YA NO SE ELIGE DESDE ACÁ (Angela, 7-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * Desde el 6-nov, «alejandra» encontraba a la doctora y tocarla
+         * ponía sola la consulta de su especialidad. Se escribía el nombre
+         * del médico para todo y el ítem salía equivocado: a la pediatra le
+         * quedaba una consulta donde iba un honorario, y en la cesárea el
+         * instrumentista salió como honorario médico. Angela: «buscan el
+         * ítem y luego seleccionan el nombre». Lo escrito busca QUÉ se
+         * cobra; el médico se elige después, en «¿De quién es el
+         * honorario?».
+         *
+         * Si lo escrito es un médico, se dice cómo se hace, y nada se
+         * elige solo: «pole» no carga el HILO POLIPROPYLENE.
          */
-        $medicos = $this->buscarMedicos($texto);
+        $this->avisoDelBuscador = $this->avisoDeMedicos($this->buscarMedicos($texto));
 
-        if ($encontrados === [] && $medicos === []) {
-            $this->avisoDelBuscador = 'No hay nada con «'.$texto.'», ni como código, ni como nombre, ni como médico. '
+        if ($encontrados === []) {
+            $this->avisoDelBuscador ??= 'No hay nada con «'.$texto.'», ni como código ni como nombre. '
                 .'Si el producto existe, falta cargarle el código de barras en su ficha, en Identificación.';
 
             return;
         }
 
-        if (count($encontrados) + count($medicos) === 1) {
-            if ($encontrados === []) {
-                $this->elegirMedico((int) array_key_first($medicos), $set);
-            } else {
-                $this->elegir((int) array_key_first($encontrados), $set);
-            }
+        if (count($encontrados) === 1 && $this->avisoDelBuscador === null) {
+            $this->elegir((int) array_key_first($encontrados), $set);
 
             return;
         }
@@ -9179,10 +9203,11 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * Los médicos cuyo nombre lleva lo escrito, para el buscador.
+     * Los médicos que se llaman como lo escrito: no para elegirlos, para
+     * avisar que el honorario se busca por el ítem (`avisoDeMedicos`).
      *
-     * Solo si existe el ítem al que va su honorario y quien cobra lo
-     * puede cargar: farmacia no ve médicos en su buscador.
+     * Solo si quien cobra puede cargar honorarios: a farmacia no se le
+     * habla de médicos.
      *
      * @return array<int, string>
      */
@@ -9199,25 +9224,11 @@ class CuentasAbiertas extends Page
         }
 
         $medicos = Medico::query()
-            ->with('especialidad')
             ->vigentes()
             ->conNombre($texto)
             ->orderBy('nombre')
             ->limit(self::medicosALaVista())
-            ->get();
-
-        /*
-         * El botón lleva el nombre solo —«NOMBRE · ESPECIALIDAD» partía
-         * la fila de botones en tres renglones— y la especialidad va en
-         * el globito. Elegido, el selector de abajo dice las dos cosas.
-         */
-        foreach ($medicos as $medico) {
-            $especialidad = $medico->especialidad;
-            $this->especialidadDelBuscador[(int) $medico->getKey()] = $especialidad instanceof Especialidad
-                ? $especialidad->nombre
-                : 'Sin especialidad';
-            $this->medicosPorId[(int) $medico->getKey()] = $medico;
-        }
+            ->get(['id', 'nombre']);
 
         return $this->resultadosDelBuscador[$clave] = $medicos
             ->mapWithKeys(fn (Medico $medico): array => [(int) $medico->getKey() => $medico->nombre])
@@ -9225,20 +9236,26 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * Los médicos que se ofrecen debajo del campo.
+     * Lo que se le dice a quien escribió el nombre de un médico, o nulo
+     * si lo escrito no es ningún médico.
      *
-     * @return array<int, string>
+     * @param array<int, string> $medicos
      */
-    private function medicosDelBuscador(): array
+    private function avisoDeMedicos(array $medicos): ?string
     {
-        return $this->busquedaEscrita === null || $this->principioEscaneado !== null
-            ? []
-            : $this->buscarMedicos($this->busquedaEscrita);
+        if ($medicos === []) {
+            return null;
+        }
+
+        $quien = implode(', ', $medicos).(count($medicos) === 1 ? ' es médico' : ' son médicos');
+
+        return $quien.': buscá primero qué se cobra —la consulta, el honorario, el instrumentista— y elegí al '
+            .'médico después, en «¿De quién es el honorario?».';
     }
 
     private function hayResultadosALaVista(): bool
     {
-        return $this->resultadosDelBuscador() !== [] || $this->medicosDelBuscador() !== [];
+        return $this->resultadosDelBuscador() !== [];
     }
 
     /**
@@ -9269,84 +9286,9 @@ class CuentasAbiertas extends Page
         return $item instanceof Item && $delMedico instanceof Item && $item->id === $delMedico->id;
     }
 
-    /**
-     * Deja puesto el honorario del médico tocado, con su precio propuesto
-     * —o el campo vacío para escribirlo—.
-     */
-    private function elegirMedico(int $medicoId, Set $set): void
-    {
-        $item = $this->honorarioParaElMedico($medicoId);
-
-        if (! $item instanceof Item) {
-            return;
-        }
-
-        /*
-         * `elegir()` limpia el médico —cambiar de producto es cambiar de
-         * honorario—, así que el médico va DESPUÉS, y con él su precio.
-         */
-        $this->elegir($item->id, $set);
-
-        $set('medico_id', $medicoId);
-        $set('precio_acordado', $this->precioPropuesto($item, $medicoId));
-    }
-
-    /**
-     * 🔴 A QUÉ HONORARIO VA EL MÉDICO TOCADO (Mauricio, 6-nov-2026).
-     *
-     * Al de su especialidad, si la especialidad tiene uno: «cirugía
-     * general es de L 1,000, entonces todos los doctores de cirugía
-     * general». Así el precio sale de lo que cada seguro ya tiene pactado
-     * para ese ítem, sin una fila por doctor.
-     *
-     * Si no, o si quien cobra no puede cargar ese ítem, al «HONORARIO
-     * MÉDICO» con el monto escrito.
-     */
-    private function honorarioParaElMedico(int $medicoId): ?Item
-    {
-        $especialidad = $this->medicoDe($medicoId)?->especialidad;
-
-        if ($especialidad instanceof Especialidad && $especialidad->item_id !== null) {
-            $consulta = Item::query()
-                ->whereKey($especialidad->item_id)
-                ->where('tipo', TipoItem::Honorario->value)
-                ->vigentesEn(now());
-
-            CatalogoDelRol::filtrar($consulta);
-
-            $item = $consulta->first();
-
-            if ($item instanceof Item) {
-                return $item;
-            }
-        }
-
-        return $this->honorarioDelMedico();
-    }
-
     private static function medicosALaVista(): int
     {
         return max(1, (int) config('sihla.facturacion.medicos_en_la_busqueda', 6));
-    }
-
-    /**
-     * @return array{id: int, nombre: string}|null
-     */
-    private function medicoEn(int $casillero): ?array
-    {
-        $medicos = $this->medicosDelBuscador();
-        $id = array_keys($medicos)[$casillero] ?? null;
-
-        return $id === null ? null : ['id' => $id, 'nombre' => $medicos[$id]];
-    }
-
-    private function esElMedicoElegido(int $casillero, Get $get): bool
-    {
-        $medico = $this->medicoEn($casillero);
-
-        return $medico !== null
-            && $this->esHonorario($this->itemDe($get('item_id')))
-            && $this->idDelMedico($get('medico_id')) === $medico['id'];
     }
 
     /**
@@ -9422,30 +9364,6 @@ class CuentasAbiertas extends Page
             ->disabled()
             ->extraAttributes(['class' => 'sihla-resultado sihla-resultado-mas']);
 
-        /*
-         * Los médicos, después de los productos, con la especialidad en el
-         * renglón chico. Mismo criterio de casilleros fijos que arriba.
-         */
-        for ($casillero = 0; $casillero < self::medicosALaVista(); $casillero++) {
-            $botones[] = Action::make('elegir_medico_'.$casillero)
-                ->label(fn (): HtmlString => $this->tarjetaDelMedico($casillero))
-                ->visible(fn (): bool => $this->medicoEn($casillero) !== null)
-                ->size(Size::Small)
-                ->color('gray')
-                ->extraAttributes(fn (Get $get): array => [
-                    'class'        => 'sihla-resultado',
-                    'data-tipo'    => 'medico',
-                    'data-elegido' => $this->esElMedicoElegido($casillero, $get) ? 'si' : 'no',
-                ])
-                ->action(function (Set $set) use ($casillero): void {
-                    $medico = $this->medicoEn($casillero);
-
-                    if ($medico !== null) {
-                        $this->elegirMedico($medico['id'], $set);
-                    }
-                });
-        }
-
         return $botones;
     }
 
@@ -9473,21 +9391,6 @@ class CuentasAbiertas extends Page
             icono: $ficha['icono'] ?? TipoItem::Otro->icono(),
             nombre: $resultado['nombre'],
             detalle: $ficha['detalle'] ?? '',
-        );
-    }
-
-    private function tarjetaDelMedico(int $casillero): HtmlString
-    {
-        $medico = $this->medicoEn($casillero);
-
-        if ($medico === null) {
-            return new HtmlString('');
-        }
-
-        return self::tarjeta(
-            icono: 'heroicon-o-user-circle',
-            nombre: $medico['nombre'],
-            detalle: e($this->especialidadDelBuscador[$medico['id']] ?? 'Médico'),
         );
     }
 
