@@ -293,6 +293,7 @@ final class RecepcionForm
                      */
                     ->extraInputAttributes(fn (BarcodeInput $component): array => [
                         'x-on:keydown.enter.prevent' => '$wire.set('.Js::from($component->getStatePath()).', $event.target.value)',
+                        'class'                      => 'sihla-mayusculas',
                     ])
                     ->autofocus()
                     ->placeholder('Disparale a la caja, o escribí el nombre y apretá Enter')

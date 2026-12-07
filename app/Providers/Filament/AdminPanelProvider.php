@@ -154,6 +154,13 @@ class AdminPanelProvider extends PanelProvider
      * actualización la renombra, esto deja de aplicar —se ve minúscula
      * otra vez— y no rompe nada más.
      *
+     * Desde el 6-dic-2026 también el buscador de cada tabla, el buscador
+     * de arriba y los campos de «Escaneá el código o escribí el nombre»
+     * (clase `sihla-mayusculas`). Mauricio: «cuando se busca cosas como
+     * "te" lo busca en minúscula; todo debe de ser en mayúscula». El
+     * texto de ayuda (placeholder) queda como está: es una instrucción,
+     * no algo tecleado.
+     *
      * Viaja también el candado ámbar de «Cerrar turno» (11-nov-2026): el
      * botón es gris para no pelear con «Abrir cuenta», y el candado es lo
      * que avisa, en Cuentas abiertas y en Caja, que hay un turno abierto.
@@ -161,7 +168,11 @@ class AdminPanelProvider extends PanelProvider
     private static function hojaDeEstilos(): HtmlString
     {
         return new HtmlString(
-            '<style>.fi-select-input-search-ctn input{text-transform:uppercase}'
+            '<style>.fi-select-input-search-ctn input,.fi-ta-search-field input,'
+            .'.fi-global-search-field input,input.sihla-mayusculas{text-transform:uppercase}'
+            .'.fi-select-input-search-ctn input::placeholder,.fi-ta-search-field input::placeholder,'
+            .'.fi-global-search-field input::placeholder,input.sihla-mayusculas::placeholder'
+            .'{text-transform:none}'
             .'.sihla-boton-turno .fi-icon{color:var(--warning-500)}</style>'
         );
     }

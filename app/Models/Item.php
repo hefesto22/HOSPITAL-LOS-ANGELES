@@ -107,6 +107,17 @@ class Item extends Model
      */
     public const VA_EN_LA_LISTA = "items.politica_cargo = '".PoliticaCargo::Cobrable->value."'";
 
+    /**
+     * Desde cuántas letras busca el buscador de la cuenta y del presupuesto.
+     *
+     * Eran tres (Mauricio, 6-dic-2026: «si coloco solo te no muestra nada,
+     * debo de colocar un punto»). Con dos ya alcanza: los trigramas de dos
+     * letras encuentran las palabras que EMPIEZAN así —«te» trae TEGADERM,
+     * TELA, TESTIGO— y no las que solo las llevan adentro. Con una letra no
+     * se busca: «a» no es una pregunta.
+     */
+    public const LETRAS_PARA_BUSCAR = 2;
+
     protected $table = 'items';
 
     /** @var list<string> */
@@ -593,6 +604,15 @@ class Item extends Model
     // ── Búsqueda ──────────────────────────────────────────────────────
 
     /**
+     * Si lo escrito ya alcanza para buscar por nombre. Ver
+     * `LETRAS_PARA_BUSCAR`.
+     */
+    public static function alcanzaParaBuscar(string $texto): bool
+    {
+        return mb_strlen(trim($texto)) >= self::LETRAS_PARA_BUSCAR;
+    }
+
+    /**
      * Filtro tolerante por código, nombre o principio activo.
      *
      * `%>` es word_similarity: compara el término contra las PALABRAS del
@@ -620,9 +640,34 @@ class Item extends Model
         $escaneado = trim($termino);
 
         return $consulta->where(function (Builder $sub) use ($clave, $escaneado): void {
-            $sub->whereRaw('nombre_busqueda %> ?', [$clave])
-                ->orWhereRaw('nombre_busqueda % ?', [$clave])
-                ->orWhere('codigo', 'ilike', '%'.$clave.'%');
+            /*
+             * ─────────────────────────────────────────────────────────
+             * CON DOS LETRAS (6-dic-2026)
+             * ─────────────────────────────────────────────────────────
+             *
+             * Las palabras del nombre (o del principio activo) que
+             * EMPIEZAN así: «te» trae TEGADERM y ESPARADRAPO DE TELA, no
+             * CATETER. Sin el código: `nombre_busqueda` empieza con él, y
+             * «de» traía todos los DES- y «me» todos los MED- por el
+             * prefijo y no por el nombre. Un código se teclea entero o
+             * casi, y el exacto ya lo resuelve `porCodigo()`.
+             *
+             * Expresión regular y no trigramas: con dos letras los
+             * trigramas no tienen de dónde agarrarse y el código se
+             * colaba igual. `[^ ]* ?` quita esa primera palabra, que es
+             * siempre el código (la columna junta código, nombre y
+             * principio activo, en ese orden).
+             */
+            if (mb_strlen($clave) < 3) {
+                $sub->whereRaw(
+                    "regexp_replace(nombre_busqueda, '^[^ ]* ?', '') ~ ?",
+                    ['\m'.(preg_replace('/[^\p{L}\p{N}]/u', '\\\\$0', $clave) ?? $clave)],
+                );
+            } else {
+                $sub->whereRaw('nombre_busqueda %> ?', [$clave])
+                    ->orWhereRaw('nombre_busqueda % ?', [$clave])
+                    ->orWhere('codigo', 'ilike', '%'.$clave.'%');
+            }
 
             /*
              * ─────────────────────────────────────────────────────────

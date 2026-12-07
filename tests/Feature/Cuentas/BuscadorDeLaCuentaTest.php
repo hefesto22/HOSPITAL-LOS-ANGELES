@@ -11,6 +11,7 @@ use App\Domain\ValueObjects\Monto;
 use App\Filament\Pages\CuentasAbiertas;
 use App\Models\ConsumoDeServicio;
 use App\Models\Item;
+use App\Models\Medico;
 use App\Models\Tarifario;
 use App\Models\Unidad;
 use App\Services\FormasDeCobro;
@@ -235,4 +236,59 @@ it('en una cuenta de contado no dice nada de seguros', function (): void {
 
     expect(enElBuscador($pantalla, 'cuantoSeCobra', unServicioDe('100.0000'), FormasDeCobro::SUELTA, '1', null))
         ->not->toContain('NO LO CUBRE');
+});
+
+/*
+|--------------------------------------------------------------------------
+| Con dos letras ya busca (6-dic-2026)
+|--------------------------------------------------------------------------
+|
+| Mauricio: «si coloco solo te no muestra nada, debo de colocar un punto o
+| algo». Eran tres letras; ahora dos, y con dos se buscan las palabras que
+| EMPIEZAN así.
+*/
+
+it('🔴 con dos letras ya busca, y con una no', function (): void {
+    expect(Item::alcanzaParaBuscar('te'))->toBeTrue()
+        ->and(Item::alcanzaParaBuscar('t'))->toBeFalse()
+        ->and(Item::alcanzaParaBuscar(' t '))->toBeFalse();
+})->note('Mauricio, 6-dic-2026: «si coloco solo te no muestra nada».');
+
+it('con dos letras trae lo que empieza así, no lo que solo las lleva adentro', function (): void {
+    $tegaderm = Item::factory()->create(['nombre' => 'TEGADERM GRANDE CON APOSITO']);
+    $tela = Item::factory()->create(['nombre' => 'ESPARADRAPO DE TELA']);
+    $cateter = Item::factory()->create(['nombre' => 'CATETER URINARIO']);
+
+    /** @var array<int, string> $encontrados */
+    $encontrados = enElBuscador(laPantallaDelBuscador(), 'buscarEnElCatalogo', 'te');
+
+    expect($encontrados)->toHaveKey($tegaderm->id)
+        ->toHaveKey($tela->id)
+        ->and($encontrados)->not->toHaveKey($cateter->id);
+});
+
+it('con dos letras no trae todo lo que tiene ese prefijo en el código', function (): void {
+    $gasa = Item::factory()->create(['codigo' => 'DES-0999', 'nombre' => 'GASA ESTERIL']);
+
+    /** @var array<int, string> $encontrados */
+    $encontrados = enElBuscador(laPantallaDelBuscador(), 'buscarEnElCatalogo', 'de');
+    /** @var array<int, string> $porCodigo */
+    $porCodigo = enElBuscador(laPantallaDelBuscador(), 'buscarEnElCatalogo', 'des-0999');
+
+    expect($encontrados)->not->toHaveKey($gasa->id)
+        ->and($porCodigo)->toHaveKey($gasa->id);
+})->note('«de» traía todos los DES- y «me» todos los MED-: por el código, no por el nombre.');
+
+it('con dos letras el médico sale por el principio de su nombre; desde tres, por adentro', function (): void {
+    $teresa = Medico::factory()->create(['nombre' => 'TERESA LOPEZ']);
+    $benitez = Medico::factory()->create(['nombre' => 'JUAN BENITEZ']);
+    $tellez = Medico::factory()->create(['nombre' => 'ANA TÉLLEZ']);
+
+    $conDos = Medico::query()->conNombre('te')->pluck('id')->all();
+    $conTres = Medico::query()->conNombre('tez')->pluck('id')->all();
+
+    expect($conDos)->toContain($teresa->id)
+        ->toContain($tellez->id)
+        ->and($conDos)->not->toContain($benitez->id)
+        ->and($conTres)->toContain($benitez->id);
 });

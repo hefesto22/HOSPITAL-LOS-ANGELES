@@ -1323,7 +1323,15 @@ class CuentasAbiertas extends Page
                             ->live(debounce: 400)
                             ->autofocus()
                             ->columnSpanFull()
-                            ->placeholder('Pistola, cámara, o escribí tres letras del nombre')
+                            ->placeholder('Pistola, cámara, o escribí dos letras del nombre')
+                            /*
+                             * Se ve en MAYÚSCULAS mientras se escribe
+                             * (6-dic-2026), como el catálogo que busca.
+                             * Solo se ve: viaja lo tecleado, y el código
+                             * de barras del fabricante se compara tal
+                             * cual lo leyó la pistola.
+                             */
+                            ->extraInputAttributes(['class' => 'sihla-mayusculas'])
                             ->afterStateUpdated(fn (mixed $state, Set $set) => $this->resolverEscaneo($state, $set)),
 
                         /*
@@ -8898,11 +8906,11 @@ class CuentasAbiertas extends Page
         $this->soltarLoElegido($set);
 
         /*
-         * Con menos de tres letras no se busca: «ac» trae medio catálogo
-         * y nadie lo va a leer. Tres letras es lo que pide el texto del
-         * campo.
+         * Con una letra no se busca. Desde dos sí (Mauricio, 6-dic-2026:
+         * «si coloco solo te no muestra nada»): ver
+         * `Item::LETRAS_PARA_BUSCAR`.
          */
-        if (mb_strlen($texto) < 3) {
+        if (! Item::alcanzaParaBuscar($texto)) {
             return;
         }
 
@@ -9190,18 +9198,10 @@ class CuentasAbiertas extends Page
             return $this->resultadosDelBuscador[$clave];
         }
 
-        /*
-         * Sin tildes de los dos lados: el nombre se guarda «ORDOÑEZ» y
-         * quien cobra escribe «ordonez». `translate` y no `lower`: con la
-         * base en un locale C, `lower` no toca la Ñ — y el nombre ya está
-         * en mayúsculas (`GuardaEnMayusculas`).
-         */
-        $buscado = '%'.mb_strtoupper(NormalizadorDeTexto::clave($texto)).'%';
-
         $medicos = Medico::query()
             ->with('especialidad')
             ->vigentes()
-            ->whereRaw("translate(nombre, 'ÁÉÍÓÚÜÑ', 'AEIOUUN') like ?", [$buscado])
+            ->conNombre($texto)
             ->orderBy('nombre')
             ->limit(self::medicosALaVista())
             ->get();

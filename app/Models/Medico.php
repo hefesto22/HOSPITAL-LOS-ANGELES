@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Domain\ValueObjects\Monto;
 use App\Models\Concerns\GuardaEnMayusculas;
+use App\Support\NormalizadorDeTexto;
 use App\Traits\HasAuditFields;
 use Carbon\CarbonInterface;
 use Database\Factories\MedicoFactory;
@@ -129,6 +130,37 @@ class Medico extends Model
             ->where(fn (Builder $consulta): Builder => $consulta
                 ->whereNull('vigencia_hasta')
                 ->orWhereDate('vigencia_hasta', '>=', $dia));
+    }
+
+    /**
+     * Los médicos que se llaman como lo escrito, para el buscador de la
+     * cuenta: «alejandra» encuentra a la doctora.
+     *
+     * Sin tildes de los dos lados: el nombre se guarda «ORDOÑEZ» y quien
+     * cobra escribe «ordonez». `translate` y no `lower`: con la base en un
+     * locale C, `lower` no toca la Ñ — y el nombre ya está en mayúsculas
+     * (`GuardaEnMayusculas`).
+     *
+     * Con dos letras, solo los nombres que tienen una palabra que EMPIEZA
+     * así (6-dic-2026): «te» por adentro traía a todo BENITEZ y CORTES,
+     * mezclados con los productos. Desde tres, por adentro, como siempre.
+     *
+     * @param Builder<Medico> $query
+     *
+     * @return Builder<Medico>
+     */
+    public function scopeConNombre(Builder $query, string $texto): Builder
+    {
+        $buscado = mb_strtoupper(NormalizadorDeTexto::clave($texto));
+        $sinTildes = "translate(nombre, 'ÁÉÍÓÚÜÑ', 'AEIOUUN')";
+
+        if (mb_strlen($buscado) >= 3) {
+            return $query->whereRaw($sinTildes.' like ?', ['%'.$buscado.'%']);
+        }
+
+        return $query->where(fn (Builder $consulta): Builder => $consulta
+            ->whereRaw($sinTildes.' like ?', [$buscado.'%'])
+            ->orWhereRaw($sinTildes.' like ?', ['% '.$buscado.'%']));
     }
 
     /**

@@ -226,7 +226,7 @@ class RenglonesRelationManager extends RelationManager
      * Ahora es el buscador de la cuenta:
      *
      *   · UN campo. La pistola escribe un código y elige; una persona
-     *     escribe tres letras y los resultados aparecen debajo, en las
+     *     escribe dos letras y los resultados aparecen debajo, en las
      *     mismas tarjetas de la cuenta —el dibujo y el color del tipo, el
      *     código, en qué se cobra, cuánto hay—. Con un solo resultado se
      *     elige solo: «hemogr» + Enter agrega el hemograma.
@@ -277,8 +277,12 @@ class RenglonesRelationManager extends RelationManager
                     ->label('Escaneá el código o escribí el nombre')
                     ->live(debounce: 400)
                     ->autofocus()
-                    ->placeholder('Pistola, cámara, o escribí tres letras del nombre')
-                    ->extraInputAttributes(['data-buscador-del-renglon' => 'si'])
+                    ->placeholder('Pistola, cámara, o escribí dos letras del nombre')
+                    /*
+                     * En MAYÚSCULAS mientras se escribe, como en la
+                     * cuenta (6-dic-2026). Solo se ve: viaja lo tecleado.
+                     */
+                    ->extraInputAttributes(['data-buscador-del-renglon' => 'si', 'class' => 'sihla-mayusculas'])
                     ->afterStateUpdated(fn (mixed $state, Set $set) => $this->resolverLoEscrito($state, $set)),
 
                 Placeholder::make('aviso_del_buscador')
@@ -380,7 +384,7 @@ class RenglonesRelationManager extends RelationManager
                     Notification::make()
                         ->warning()
                         ->title('Elegí qué se agrega')
-                        ->body('Escaneá el código, o escribí tres letras del nombre y tocá el resultado.')
+                        ->body('Escaneá el código, o escribí dos letras del nombre y tocá el resultado.')
                         ->send();
 
                     $action->halt();
@@ -508,7 +512,7 @@ class RenglonesRelationManager extends RelationManager
 
         $this->soltarLoElegido($set);
 
-        if (mb_strlen($texto) < 3) {
+        if (! Item::alcanzaParaBuscar($texto)) {
             return;
         }
 
@@ -565,7 +569,7 @@ class RenglonesRelationManager extends RelationManager
             return $porCodigo;
         }
 
-        if (mb_strlen($texto) < 3) {
+        if (! Item::alcanzaParaBuscar($texto)) {
             return null;
         }
 
