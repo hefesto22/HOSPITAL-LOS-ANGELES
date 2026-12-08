@@ -25,6 +25,7 @@ use App\Models\RangoCai;
 use App\Models\User;
 use App\Services\ReporteDeHonorarios;
 use App\Services\ResumenDeFacturacion;
+use App\Support\PagadorDelReporte;
 
 /*
  * EL REPORTE DEL MES (Mauricio, 6-nov-2026; 11-nov-2026) — al centavo.
@@ -545,4 +546,169 @@ it('🔴 los honorarios que resta son los mismos que dice «Honorarios por médi
         'renglones' => $cuantos,
         'total'     => $total->redondeado(2),
     ]);
+});
+
+/*
+ * ─────────────────────────────────────────────────────────────────────
+ * DE QUIÉN (Mauricio, 7-dic-2026)
+ * ─────────────────────────────────────────────────────────────────────
+ *
+ * «Que se pueda sacar por paciente particular o por seguro, y qué
+ * seguro.» Con el mismo mes de arriba:
+ *
+ *   Particulares       345.50  (la de sin convenio)
+ *   Todos los seguros  4,100.00 = PALIG 1,500.00 + MILITAR 2,000.00
+ *                               + REEMBOLSO 600.00
+ *                      a crédito 2,700.00, pacientes 1,400.00
+ *   Solo PALIG         1,500.00, a crédito 1,200.00, pacientes 300.00
+ *
+ *   Particulares + seguros = el mes entero, 4,445.50.
+ */
+
+/**
+ * @return array{
+ *     facturado: array{cuantas: int, total: string, exento: string, gravado: string, isv: string, descuentos: string, seguros: string, pacientes: string},
+ *     anuladas: array{cuantas: int, total: string},
+ *     cobrado: array{total: string, recibos: int, pendiente: string, formas: list<array{forma: string, etiqueta: string, monto: string, recibos: int, bancos: list<array{banco: string, monto: string}>}>},
+ *     seguros: list<array{convenio_id: int, nombre: string, facturas: int, facturado: string, a_credito: string, copago: string, plazo: string}>,
+ *     resultado: array{ingresos: string, isv: string, medicamentos: array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}, honorarios: array{renglones: int, total: string}, despues_de_medicamentos: string, despues_de_honorarios: string},
+ *     dinero: array{entro: string, por_cobrar_seguros: string, por_cobrar_pacientes: string, queda_de_lo_que_entro: string, queda_por_cobrar: string}
+ * }
+ */
+function elReporteDeEsteMesDe(mixed $pagador): array
+{
+    return app(ResumenDeFacturacion::class)->delPeriodo(
+        now()->startOfMonth()->toDateString(),
+        now()->endOfMonth()->toDateString(),
+        null,
+        PagadorDelReporte::de($pagador),
+    );
+}
+
+it('🔴 de los particulares: solo las de contado, con convenio o sin él', function (): void {
+    unMesParaElReporte();
+
+    $contado = Convenio::query()->where('codigo', Convenio::CODIGO_CONTADO)->firstOrFail();
+    facturaParaElReporte(RangoCai::factory()->create(), 30, '100.00', convenio: $contado);
+
+    $reporte = elReporteDeEsteMesDe(PagadorDelReporte::PARTICULARES);
+
+    expect($reporte['facturado'])->toBe([
+        'cuantas'    => 2,
+        'total'      => '445.50',
+        'exento'     => '445.50',
+        'gravado'    => '0.00',
+        'isv'        => '0.00',
+        'descuentos' => '0.00',
+        'seguros'    => '0.00',
+        'pacientes'  => '445.50',
+    ])
+        ->and($reporte['anuladas'])->toBe(['cuantas' => 0, 'total' => '0.00'])
+        ->and($reporte['cobrado']['total'])->toBe('345.50')
+        ->and($reporte['cobrado']['pendiente'])->toBe('100.00')
+        ->and($reporte['seguros'])->toBe([]);
+})->note('La de 100.00 es del convenio CONTADO y no tiene recibo: entra a particulares y dice lo que falta cobrar. Ninguna de seguro entra.');
+
+it('🔴 de todos los seguros: las de cada convenio que no es contado, el reembolso incluido', function (): void {
+    unMesParaElReporte();
+
+    $reporte = elReporteDeEsteMesDe(PagadorDelReporte::SEGUROS);
+
+    expect($reporte['facturado']['cuantas'])->toBe(4)
+        ->and($reporte['facturado']['total'])->toBe('4100.00')
+        ->and($reporte['facturado']['seguros'])->toBe('2700.00')
+        ->and($reporte['facturado']['pacientes'])->toBe('1400.00')
+        ->and($reporte['anuladas'])->toBe(['cuantas' => 1, 'total' => '999.00'])
+        ->and($reporte['cobrado']['total'])->toBe('1400.00')
+        ->and($reporte['cobrado']['pendiente'])->toBe('0.00')
+        ->and(array_column($reporte['seguros'], 'nombre'))->toBe(['HOSPITAL MILITAR', 'PAN-AMERICAN LIFE']);
+})->note('El reembolso sale a nombre de la aseguradora aunque lo pague el paciente: es de seguros, y no deja nada a crédito.');
+
+it('🔴 particulares más seguros es el mes entero, al centavo', function (): void {
+    unMesParaElReporte();
+
+    $particulares = elReporteDeEsteMesDe(PagadorDelReporte::PARTICULARES);
+    $seguros = elReporteDeEsteMesDe(PagadorDelReporte::SEGUROS);
+    $todos = elReporteDeEsteMes();
+
+    foreach (['total', 'seguros', 'pacientes'] as $cifra) {
+        expect(Decimal::de($particulares['facturado'][$cifra])->sumar($seguros['facturado'][$cifra])->redondeado(2))
+            ->toBe($todos['facturado'][$cifra]);
+    }
+
+    expect(Decimal::de($particulares['cobrado']['total'])->sumar($seguros['cobrado']['total'])->redondeado(2))
+        ->toBe($todos['cobrado']['total']);
+});
+
+it('🔴 de un seguro: solo sus facturas, lo que pagaron sus pacientes y lo que debe', function (): void {
+    ['palig' => $palig] = unMesParaElReporte();
+
+    $reporte = elReporteDeEsteMesDe((string) $palig->id);
+
+    expect($reporte['facturado']['cuantas'])->toBe(2)
+        ->and($reporte['facturado']['total'])->toBe('1500.00')
+        ->and($reporte['facturado']['seguros'])->toBe('1200.00')
+        ->and($reporte['facturado']['pacientes'])->toBe('300.00')
+        ->and($reporte['anuladas'])->toBe(['cuantas' => 1, 'total' => '999.00'])
+        ->and($reporte['cobrado']['total'])->toBe('300.00')
+        ->and(array_column($reporte['seguros'], 'nombre'))->toBe(['PAN-AMERICAN LIFE'])
+        ->and($reporte['dinero']['por_cobrar_seguros'])->toBe('1200.00');
+})->note('Efectivo 200.00 de la primera y el anticipo de 100.00 de la segunda.');
+
+it('🔴 el costo de medicamentos y los honorarios también son solo de las facturas elegidas', function (): void {
+    elResultadoDelMes();
+
+    $particulares = elReporteDeEsteMesDe(PagadorDelReporte::PARTICULARES)['resultado'];
+    $seguros = elReporteDeEsteMesDe(PagadorDelReporte::SEGUROS)['resultado'];
+
+    expect($particulares)->toBe(elReporteDeEsteMes()['resultado'])
+        ->and($seguros['ingresos'])->toBe('0.00')
+        ->and($seguros['medicamentos']['renglones'])->toBe(0)
+        ->and($seguros['medicamentos']['costo'])->toBe('0.00')
+        ->and($seguros['honorarios'])->toBe(['renglones' => 0, 'total' => '0.00'])
+        ->and($seguros['despues_de_honorarios'])->toBe('0.00');
+})->note('En ese mes todo es de contado: la de ANA con el convenio CONTADO y la de piso sin convenio. Con «Seguros» no queda nada que restar.');
+
+it('lo que no se entiende es «todos»; el contado es particulares; un dado de baja se puede elegir', function (): void {
+    ['palig' => $palig] = unMesParaElReporte();
+
+    $contado = Convenio::query()->where('codigo', Convenio::CODIGO_CONTADO)->firstOrFail();
+
+    foreach ([null, '', 'todos', 'basura', '0', '-3', '99999999', ['x'], 4.5] as $raro) {
+        expect(PagadorDelReporte::de($raro)->esTodos())->toBeTrue();
+    }
+
+    expect(PagadorDelReporte::de((string) $contado->id)->esDeParticulares())->toBeTrue()
+        ->and(PagadorDelReporte::de($contado->id)->valor())->toBe(PagadorDelReporte::PARTICULARES);
+
+    $palig->delete();
+
+    $elegido = PagadorDelReporte::de((string) $palig->id);
+
+    expect($elegido->esDeSeguros())->toBeTrue()
+        ->and($elegido->valor())->toBe((string) $palig->id)
+        ->and($elegido->etiqueta())->toBe('PAN-AMERICAN LIFE')
+        ->and(elReporteDeEsteMesDe((string) $palig->id)['facturado']['total'])->toBe('1500.00');
+})->note('Un seguro dado de baja sigue teniendo sus facturas del período (§9.M33).');
+
+it('la lista de seguros: sin el contado, con el reembolso marcado, y los dados de baja solo si tienen facturas', function (): void {
+    ['palig' => $palig] = unMesParaElReporte();
+
+    $sinFacturas = Convenio::factory()->create([
+        'codigo' => 'VIEJO',
+        'nombre' => 'SEGURO QUE YA NO ESTA',
+        'tipo'   => TipoConvenio::AseguradoraPrivada,
+    ]);
+    $sinFacturas->delete();
+    $palig->delete();
+
+    $lista = PagadorDelReporte::seguros();
+    $contado = Convenio::query()->where('codigo', Convenio::CODIGO_CONTADO)->firstOrFail();
+    $reembolso = Convenio::query()->where('codigo', 'REEMB')->firstOrFail();
+
+    expect($lista)->toHaveKey($palig->id)
+        ->and($lista[$palig->id])->toBe('PAN-AMERICAN LIFE')
+        ->and($lista[$reembolso->id])->toEndWith(' · reembolso')
+        ->and($lista)->not->toHaveKey($contado->id)
+        ->and($lista)->not->toHaveKey($sinFacturas->id);
 });

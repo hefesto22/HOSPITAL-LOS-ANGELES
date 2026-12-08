@@ -35,7 +35,9 @@
     $dinero = $resumen['dinero'];
     $repartoDelDinero = \App\Services\ResumenDeFacturacion::repartoDeLoFacturado($resumen);
 
-    $alPie = str_replace(['"', '\\', '<', '>', "\n", "\r"], '', 'Reporte del mes · '.$etiqueta);
+    $deQuien ??= null;
+    $cabecera = $etiqueta.($deQuien === null ? '' : ' · '.$deQuien);
+    $alPie = str_replace(['"', '\\', '<', '>', "\n", "\r"], '', 'Reporte del mes · '.$cabecera);
     $conFacturas = $facturas !== null;
 @endphp
 <!DOCTYPE html>
@@ -43,7 +45,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="robots" content="noindex, nofollow">
-    <title>Reporte del mes · {{ $etiqueta }}</title>
+    <title>Reporte del mes · {{ $cabecera }}</title>
     <style>
         @page {
             size: letter;
@@ -248,7 +250,7 @@
 <body @class(['incrustada' => $incrustada])>
     @unless ($incrustada)
         <div class="barra no-imprime">
-            <span class="barra-titulo">Reporte del mes · {{ $etiqueta }}</span>
+            <span class="barra-titulo">Reporte del mes · {{ $cabecera }}</span>
             <a href="{{ $otraVersion }}">{{ $conFacturas ? 'Solo el resumen' : 'Con las facturas' }}</a>
             <a href="{{ $volver }}">Volver a la pantalla</a>
             <button type="button" class="principal" onclick="window.print()">Imprimir</button>
@@ -263,6 +265,7 @@
             'tipo'       => 'REPORTE',
             'titulo'     => 'Facturación del período',
             'etiqueta'   => $etiqueta,
+            'deQuien'    => $deQuien,
             'impresoEl'  => $impresoEl,
             'impresoPor' => $impresoPor,
         ])

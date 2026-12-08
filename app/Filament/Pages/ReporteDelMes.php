@@ -9,9 +9,9 @@ use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Navegacion\GrupoDelMenu;
 use App\Filament\Pages\Concerns\ElijePeriodo;
-use App\Models\Convenio;
 use App\Models\Factura;
 use App\Services\ResumenDeFacturacion;
+use App\Support\PagadorDelReporte;
 use App\Support\Periodo;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -36,7 +36,8 @@ use Illuminate\Support\HtmlString;
  *
  * Los números los arma `ResumenDeFacturacion` —ahí está por qué todo sale
  * de las facturas y no de la caja del día—. Esta página solo elige el
- * período y dibuja.
+ * período y de quién (todos, particulares, los seguros o uno: 7-dic-2026,
+ * ver `PagadorDelReporte`) y dibuja.
  *
  * Solo dirección y auditoría, con permiso propio como Honorarios por
  * médico: dice cuánto vende el hospital y cuánto le deben los seguros, y
@@ -59,6 +60,13 @@ class ReporteDelMes extends Page implements HasTable
     protected static ?int $navigationSort = 1;
 
     protected string $view = 'filament.pages.reporte-del-mes';
+
+    /**
+     * De quién es el reporte: vacío es todos; «particulares», «seguros» o
+     * el id de un seguro. Lo escribe el navegador: se lee siempre con
+     * `PagadorDelReporte::de()`, que lo que no entiende lo toma por todos.
+     */
+    public string $pagador = '';
 
     public static function getNavigationLabel(): string
     {
@@ -90,6 +98,34 @@ class ReporteDelMes extends Page implements HasTable
         abort_unless(static::canAccess(), 403);
 
         $this->leerElPeriodoDeLaUrl();
+
+        $this->pagador = PagadorDelReporte::de(request()->query('pagador'))->valor();
+    }
+
+    /**
+     * Los tres botones de arriba: todos, particulares o seguros. «Seguros»
+     * abre la lista para elegir uno; apretarlo otra vez vuelve a todos los
+     * seguros.
+     */
+    public function usarPagador(string $clave): void
+    {
+        $this->pagador = match ($clave) {
+            PagadorDelReporte::PARTICULARES, PagadorDelReporte::SEGUROS => $clave,
+            default                                                     => '',
+        };
+
+        $this->resetPage();
+    }
+
+    /**
+     * La lista de seguros: lo que llegue se vuelve a leer, y si no es un
+     * seguro que exista queda en todos.
+     */
+    public function updatedPagador(): void
+    {
+        $this->pagador = PagadorDelReporte::de($this->pagador)->valor();
+
+        $this->resetPage();
     }
 
     /**
@@ -113,13 +149,33 @@ class ReporteDelMes extends Page implements HasTable
      */
     protected function getViewData(): array
     {
+        $pagador = $this->pagadorElegido();
+        $seguros = PagadorDelReporte::seguros();
+
+        /*
+         * Un seguro dado de baja y sin facturas no está en la lista, pero
+         * se puede haber pedido por la URL: que la lista lo muestre elegido.
+         */
+        if ($pagador->esDeSeguros() && ctype_digit($pagador->valor())) {
+            $seguros += [(int) $pagador->valor() => $pagador->etiqueta()];
+        }
+
         return [
             'resumen' => app(ResumenDeFacturacion::class)->delPeriodo(
                 $this->desdeEfectivo(),
                 $this->hastaEfectivo(),
                 $this->sede(),
+                $pagador,
             ),
-            'lempiras' => fn (string $monto): string => self::lempiras($monto),
+            /*
+             * «elegido» y no «pagador»: la propiedad pública `$pagador`
+             * (la cadena) también llega a la vista y le gana a esta. Y la
+             * lista no se llama «seguros»: así se llama en la vista lo que
+             * debe cada seguro.
+             */
+            'elegido'           => $pagador,
+            'segurosParaElegir' => $seguros,
+            'lempiras'          => fn (string $monto): string => self::lempiras($monto),
         ];
     }
 
@@ -139,7 +195,7 @@ class ReporteDelMes extends Page implements HasTable
             Action::make('imprimir')
                 ->label('Imprimir')
                 ->icon(Heroicon::OutlinedPrinter)
-                ->modalHeading(fn (): string => 'Reporte del mes · '.$this->periodo())
+                ->modalHeading(fn (): string => 'Reporte del mes · '.$this->deQuien())
                 ->modalDescription('La ventana de imprimir se abre sola. Si la cerrás, «Imprimir» la vuelve a abrir.')
                 ->modalWidth('7xl')
                 ->modalContent(fn (): View|HtmlString => $this->sePuedeImprimir()
@@ -147,7 +203,7 @@ class ReporteDelMes extends Page implements HasTable
                         'enlace'             => $this->enlaceDelReporte(incrustada: true),
                         'enlaceConDetalle'   => $this->enlaceDelReporte(incrustada: true, conFacturas: true),
                         'etiquetaConDetalle' => 'Con las facturas',
-                        'titulo'             => 'Reporte del mes · '.$this->periodo(),
+                        'titulo'             => 'Reporte del mes · '.$this->deQuien(),
                     ])
                     : new HtmlString('<p>El reporte impreso cubre como máximo un año: elegí un período más corto.</p>'))
                 ->modalSubmitAction(false)
@@ -161,9 +217,23 @@ class ReporteDelMes extends Page implements HasTable
      */
     public function enlaceDelReporte(bool $incrustada = false, bool $conFacturas = false): string
     {
+        $pagador = $this->pagadorElegido();
+
         return route('reportes.mes', ['desde' => $this->desdeEfectivo(), 'hasta' => $this->hastaEfectivo()]
+            + ($pagador->esTodos() ? [] : ['pagador' => $pagador->valor()])
             + ($conFacturas ? ['facturas' => 1] : [])
             + ($incrustada ? ['incrustada' => 1] : []));
+    }
+
+    /**
+     * «Diciembre 2026», o «Diciembre 2026 · PAN-AMERICAN LIFE» si se eligió
+     * de quién.
+     */
+    private function deQuien(): string
+    {
+        $pagador = $this->pagadorElegido();
+
+        return $this->periodo().($pagador->esTodos() ? '' : ' · '.$pagador->etiqueta());
     }
 
     public function sePuedeImprimir(): bool
@@ -232,11 +302,11 @@ class ReporteDelMes extends Page implements HasTable
                     ->formatStateUsing(fn (EstadoFactura $state): string => $state->etiqueta())
                     ->color(fn (EstadoFactura $state): string => $state->color()),
             ])
+            /*
+             * El pagador ya no es un filtro de la tabla: lo elige el control
+             * de arriba, y la tabla, las cifras y el papel van con él.
+             */
             ->filters([
-                SelectFilter::make('convenio_id')
-                    ->label('Pagador')
-                    ->options(fn (): array => Convenio::query()->orderBy('nombre')->pluck('nombre', 'id')->all()),
-
                 SelectFilter::make('estado')
                     ->label('Estado')
                     ->options(collect(EstadoFactura::cases())
@@ -252,11 +322,24 @@ class ReporteDelMes extends Page implements HasTable
     {
         $sede = $this->sede();
 
-        return Factura::query()
+        $facturas = Factura::query()
             ->with('convenio:id,nombre')
             ->where('tipo', TipoDocumentoDeVenta::Factura->value)
             ->whereBetween('fecha_operacion', [$this->desdeEfectivo(), $this->hastaEfectivo()])
             ->when($sede !== null, fn (Builder $consulta): Builder => $consulta->where('sede_id', $sede));
+
+        $this->pagadorElegido()->filtrar($facturas->getQuery());
+
+        return $facturas;
+    }
+
+    /**
+     * El pagador del control de arriba, ya leído. Privado: un método público
+     * de Livewire se llama desde el navegador (§9.M30).
+     */
+    private function pagadorElegido(): PagadorDelReporte
+    {
+        return PagadorDelReporte::de($this->pagador);
     }
 
     /**

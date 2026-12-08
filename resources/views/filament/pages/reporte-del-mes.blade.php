@@ -20,6 +20,11 @@
     «Imprimir» va arriba a la derecha (acción de la página): el papel es
     `reportes.mes`, con los mismos números.
 
+    Debajo del período, de quién (Mauricio, 7-dic-2026: «por paciente
+    particular o por seguro, y qué seguro»): Todos · Particulares · Seguros,
+    y con Seguros la lista para elegir uno. Todo lo de abajo —cifras,
+    paneles, facturas y el papel— va con lo elegido (`PagadorDelReporte`).
+
     Los números llegan en `$resumen` desde `getViewData()`, no por un
     método público de la página (§9.M30). Los colores de la barra son los
     tres primeros de la paleta validada (contraste y daltonismo), con su
@@ -51,24 +56,60 @@
 @endphp
 <x-filament-panels::page>
     <div class="sh rm">
-        <div class="sh-barra">
-            <div class="sh-seg" role="group" aria-label="Período">
-                @foreach ($this->periodos() as $atajo)
-                    <button
-                        type="button"
-                        wire:key="atajo-{{ $atajo['clave'] }}"
-                        wire:click="usarPeriodo('{{ $atajo['clave'] }}')"
-                        title="{{ $atajo['rango'] }}"
-                        @class(['sh-seg-boton', 'sh-seg-activo' => $atajo['activo']])
-                        @if ($atajo['activo']) aria-pressed="true" @endif
-                    >{{ $atajo['etiqueta'] }}</button>
-                @endforeach
+        <div class="rm-controles">
+            <div class="sh-barra">
+                <div class="sh-seg" role="group" aria-label="Período">
+                    @foreach ($this->periodos() as $atajo)
+                        <button
+                            type="button"
+                            wire:key="atajo-{{ $atajo['clave'] }}"
+                            wire:click="usarPeriodo('{{ $atajo['clave'] }}')"
+                            title="{{ $atajo['rango'] }}"
+                            @class(['sh-seg-boton', 'sh-seg-activo' => $atajo['activo']])
+                            @if ($atajo['activo']) aria-pressed="true" @endif
+                        >{{ $atajo['etiqueta'] }}</button>
+                    @endforeach
+                </div>
+
+                <div class="sh-rango">
+                    <input type="date" wire:model.live.change="desde" aria-label="Desde">
+                    <span class="sh-rango-flecha" aria-hidden="true">→</span>
+                    <input type="date" wire:model.live.change="hasta" aria-label="Hasta">
+                </div>
             </div>
 
-            <div class="sh-rango">
-                <input type="date" wire:model.live.change="desde" aria-label="Desde">
-                <span class="sh-rango-flecha" aria-hidden="true">→</span>
-                <input type="date" wire:model.live.change="hasta" aria-label="Hasta">
+            <div class="rm-pagador">
+                <div class="sh-seg" role="group" aria-label="De quién">
+                    <button
+                        type="button"
+                        wire:click="usarPagador('todos')"
+                        @class(['sh-seg-boton', 'sh-seg-activo' => $elegido->esTodos()])
+                        @if ($elegido->esTodos()) aria-pressed="true" @endif
+                    >Todos</button>
+                    <button
+                        type="button"
+                        wire:click="usarPagador('particulares')"
+                        @class(['sh-seg-boton', 'sh-seg-activo' => $elegido->esDeParticulares()])
+                        @if ($elegido->esDeParticulares()) aria-pressed="true" @endif
+                    >Particulares</button>
+                    <button
+                        type="button"
+                        wire:click="usarPagador('seguros')"
+                        @class(['sh-seg-boton', 'sh-seg-activo' => $elegido->esDeSeguros()])
+                        @if ($elegido->esDeSeguros()) aria-pressed="true" @endif
+                    >Seguros</button>
+                </div>
+
+                @if ($elegido->esDeSeguros())
+                    <div class="rm-elige">
+                        <select wire:model.live="pagador" aria-label="¿Qué seguro?">
+                            <option value="seguros">Todos los seguros</option>
+                            @foreach ($segurosParaElegir as $id => $nombre)
+                                <option value="{{ $id }}" wire:key="seguro-elegible-{{ $id }}">{{ $nombre }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                @endif
             </div>
         </div>
 
@@ -124,7 +165,10 @@
             <div class="sh-panel">
                 <div class="rm-cabeza">
                     <span class="rm-titulo">Lo facturado</span>
-                    <span class="sh-nota">{{ $this->periodo() }} · descuentos dados {{ $lempiras($facturado['descuentos']) }}</span>
+                    <span class="sh-nota">
+                        {{ $this->periodo() }}@unless ($elegido->esTodos()) · {{ $elegido->etiqueta() }}@endunless
+                        · descuentos dados {{ $lempiras($facturado['descuentos']) }}
+                    </span>
                 </div>
 
                 <table class="sh-tabla">
@@ -424,6 +468,22 @@
             --rm-seguros: #c98500;
             --rm-pacientes: #d55181;
         }
+
+        /* El período y, debajo, de quién */
+        .rm-controles { display: flex; flex-direction: column; gap: .625rem; }
+        .rm-pagador { display: flex; flex-wrap: wrap; align-items: center; gap: .625rem; }
+        .rm-elige {
+            display: inline-flex; align-items: center; max-width: 100%; padding: .25rem .375rem;
+            border-radius: .75rem; background: var(--sh-fondo);
+            box-shadow: var(--sh-sombra), 0 0 0 1px var(--sh-anillo);
+        }
+        .rm-elige select {
+            height: 2rem; min-width: 15rem; max-width: 100%; padding: 0 .5rem; border: 0; border-radius: .375rem;
+            background-color: transparent; color: var(--sh-texto);
+            font-size: .875rem; font-weight: 500; color-scheme: light; cursor: pointer;
+        }
+        .dark .rm-elige select { color-scheme: dark; }
+        .rm-elige select:focus { outline: 2px solid var(--sh-acento); outline-offset: 0; box-shadow: none; }
 
         /* Las cuatro cifras */
         .rm-cifras { display: grid; gap: 1rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }

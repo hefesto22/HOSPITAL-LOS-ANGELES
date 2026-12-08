@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Domain\Enums\AccionDeLectura;
+use App\Domain\Enums\TipoConvenio;
 use App\Filament\Pages\ReporteDelMes;
 use App\Models\AccesoExpediente;
 use App\Models\Convenio;
@@ -13,6 +14,7 @@ use App\Models\User;
 use App\Services\ResumenDeFacturacion;
 use Database\Seeders\MatrizDePermisosSeeder;
 use Database\Seeders\RoleSeeder;
+use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
 
 /*
@@ -229,3 +231,79 @@ it('sin ingresos, o si lo que queda es negativo, no hay barra', function (): voi
     expect($sinIngresos)->toBe([])
         ->and($enRojo)->toBe([]);
 })->note('Una barra no puede dibujar más del todo; la cascada ya dice el número en negativo.');
+
+/*
+ * De quién (Mauricio, 7-dic-2026): particulares, los seguros o uno. Los
+ * números se prueban al centavo en `ResumenDeFacturacionTest`; acá, que la
+ * pantalla lo elija, que el enlace lo lleve y que el papel lo diga.
+ */
+
+it('el enlace del papel lleva de quién es el reporte', function (): void {
+    $pantalla = app(ReporteDelMes::class);
+    $pantalla->desde = '2026-10-01';
+    $pantalla->hasta = '2026-10-31';
+    $pantalla->pagador = 'particulares';
+
+    expect($pantalla->enlaceDelReporte(conFacturas: true))
+        ->toBe(route('reportes.mes', ['desde' => '2026-10-01', 'hasta' => '2026-10-31', 'pagador' => 'particulares', 'facturas' => 1]));
+
+    $pantalla->pagador = 'cualquier cosa';
+
+    expect($pantalla->enlaceDelReporte())->toBe(route('reportes.mes', ['desde' => '2026-10-01', 'hasta' => '2026-10-31']));
+});
+
+it('🔴 el papel de los seguros no trae las facturas de los particulares, y dice de quién es', function (): void {
+    $factura = facturaDelReporteImpreso(42, '1000.00', 'MARIA JOSE HERNANDEZ');
+
+    $usuario = imprimeElReporteDelMesComo('direccion', $factura->sede_id);
+
+    test()->get(route('reportes.mes', ['pagador' => 'seguros', 'facturas' => 1]))
+        ->assertOk()
+        ->assertSee('Todos los seguros')
+        ->assertDontSee('L. 1,000.00')
+        ->assertDontSee('MARIA JOSE HERNANDEZ');
+
+    test()->get(route('reportes.mes', ['pagador' => 'particulares', 'facturas' => 1]))
+        ->assertOk()
+        ->assertSee('Particulares')
+        ->assertSee('L. 1,000.00')
+        ->assertSee('MARIA JOSE HERNANDEZ');
+
+    $motivos = AccesoExpediente::query()
+        ->where('user_id', $usuario->id)
+        ->where('accion', AccionDeLectura::Imprimir->value)
+        ->orderBy('id')
+        ->pluck('motivo_texto')
+        ->all();
+
+    expect($motivos)->toHaveCount(2)
+        ->and($motivos[0])->toContain(' · TODOS LOS SEGUROS · CON LAS FACTURAS')
+        ->and($motivos[1])->toContain(' · PARTICULARES · CON LAS FACTURAS');
+});
+
+it('la pantalla elige particulares, seguros o uno, y lo que no entiende es todos', function (): void {
+    $seguro = Convenio::factory()->create([
+        'codigo' => 'PALIG',
+        'nombre' => 'PAN-AMERICAN LIFE',
+        'tipo'   => TipoConvenio::AseguradoraPrivada,
+    ]);
+
+    imprimeElReporteDelMesComo('direccion');
+
+    Livewire::test(ReporteDelMes::class)
+        ->assertOk()
+        ->assertSet('pagador', '')
+        ->assertDontSee('¿Qué seguro?')
+        ->call('usarPagador', 'particulares')
+        ->assertSet('pagador', 'particulares')
+        ->call('usarPagador', 'seguros')
+        ->assertSet('pagador', 'seguros')
+        ->assertSee('¿Qué seguro?')
+        ->assertSee('PAN-AMERICAN LIFE')
+        ->set('pagador', (string) $seguro->id)
+        ->assertSet('pagador', (string) $seguro->id)
+        ->set('pagador', 'basura')
+        ->assertSet('pagador', '')
+        ->call('usarPagador', 'otra cosa')
+        ->assertSet('pagador', '');
+});

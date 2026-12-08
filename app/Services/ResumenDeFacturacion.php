@@ -15,6 +15,7 @@ use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Domain\Enums\TipoItem;
 use App\Domain\ValueObjects\Decimal;
 use App\Models\User;
+use App\Support\PagadorDelReporte;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -89,11 +90,17 @@ final class ResumenDeFacturacion
      *     resultado: array{ingresos: string, isv: string, medicamentos: array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}, honorarios: array{renglones: int, total: string}, despues_de_medicamentos: string, despues_de_honorarios: string},
      *     dinero: array{entro: string, por_cobrar_seguros: string, por_cobrar_pacientes: string, queda_de_lo_que_entro: string, queda_por_cobrar: string}
      * }
+     *
+     * Con un pagador —particulares, los seguros o uno— todo el reporte es
+     * de esas facturas: lo cobrado, el costo y los honorarios salen de sus
+     * cuentas (Mauricio, 7-dic-2026). Ver `PagadorDelReporte`.
      */
-    public function delPeriodo(string $desde, string $hasta, ?int $sedeId = null): array
+    public function delPeriodo(string $desde, string $hasta, ?int $sedeId = null, ?PagadorDelReporte $pagador = null): array
     {
-        $facturado = $this->facturado($desde, $hasta, $sedeId);
-        $cobrado = $this->cobrado($desde, $hasta, $sedeId);
+        $pagador ??= PagadorDelReporte::todos();
+
+        $facturado = $this->facturado($desde, $hasta, $sedeId, $pagador);
+        $cobrado = $this->cobrado($desde, $hasta, $sedeId, $pagador);
 
         /*
          * Lo que de lo facturado a los pacientes todavía no entró. Con la
@@ -102,13 +109,13 @@ final class ResumenDeFacturacion
          */
         $cobrado['pendiente'] = Decimal::de($facturado['pacientes'])->restar($cobrado['total'])->redondeado(2);
 
-        $resultado = $this->resultado($desde, $hasta, $sedeId, $facturado['total'], $facturado['isv']);
+        $resultado = $this->resultado($desde, $hasta, $sedeId, $pagador, $facturado['total'], $facturado['isv']);
 
         return [
             'facturado' => $facturado,
-            'anuladas'  => $this->anuladas($desde, $hasta, $sedeId),
+            'anuladas'  => $this->anuladas($desde, $hasta, $sedeId, $pagador),
             'cobrado'   => $cobrado,
-            'seguros'   => $this->seguros($desde, $hasta, $sedeId),
+            'seguros'   => $this->seguros($desde, $hasta, $sedeId, $pagador),
             'resultado' => $resultado,
             'dinero'    => self::dineroQueEntro(
                 seguros: $facturado['seguros'],
@@ -183,9 +190,9 @@ final class ResumenDeFacturacion
     /**
      * @return array{cuantas: int, total: string, exento: string, gravado: string, isv: string, descuentos: string, seguros: string, pacientes: string}
      */
-    private function facturado(string $desde, string $hasta, ?int $sedeId): array
+    private function facturado(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): array
     {
-        $fila = (array) ($this->facturas($desde, $hasta, $sedeId)
+        $fila = (array) ($this->facturas($desde, $hasta, $sedeId, $pagador)
             ->where('facturas.estado', EstadoFactura::Emitida->value)
             ->selectRaw('count(*) as cuantas')
             ->selectRaw('coalesce(sum(facturas.total), 0) as total')
@@ -214,9 +221,9 @@ final class ResumenDeFacturacion
     /**
      * @return array{cuantas: int, total: string}
      */
-    private function anuladas(string $desde, string $hasta, ?int $sedeId): array
+    private function anuladas(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): array
     {
-        $fila = (array) ($this->facturas($desde, $hasta, $sedeId)
+        $fila = (array) ($this->facturas($desde, $hasta, $sedeId, $pagador)
             ->where('facturas.estado', EstadoFactura::Anulada->value)
             ->selectRaw('count(*) as cuantas')
             ->selectRaw('coalesce(sum(facturas.total), 0) as total')
@@ -240,9 +247,9 @@ final class ResumenDeFacturacion
      *
      * @return array{total: string, recibos: int, formas: list<array{forma: string, etiqueta: string, monto: string, recibos: int, bancos: list<array{banco: string, monto: string}>}>}
      */
-    private function cobrado(string $desde, string $hasta, ?int $sedeId): array
+    private function cobrado(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): array
     {
-        $porBanco = $this->medios($desde, $hasta, $sedeId)
+        $porBanco = $this->medios($desde, $hasta, $sedeId, $pagador)
             ->groupBy('abono_medios.forma', 'abono_medios.banco')
             ->orderBy('abono_medios.banco')
             ->select('abono_medios.forma', 'abono_medios.banco')
@@ -250,7 +257,7 @@ final class ResumenDeFacturacion
             ->get()
             ->map(fn (object $fila): array => (array) $fila);
 
-        $recibosPorForma = $this->medios($desde, $hasta, $sedeId)
+        $recibosPorForma = $this->medios($desde, $hasta, $sedeId, $pagador)
             ->groupBy('abono_medios.forma')
             ->select('abono_medios.forma')
             ->selectRaw('count(distinct abonos.id) as recibos')
@@ -288,7 +295,7 @@ final class ResumenDeFacturacion
             ];
         }
 
-        $recibos = (int) $this->medios($desde, $hasta, $sedeId)
+        $recibos = (int) $this->medios($desde, $hasta, $sedeId, $pagador)
             ->distinct()
             ->count('abonos.id');
 
@@ -307,14 +314,14 @@ final class ResumenDeFacturacion
      *
      * @return list<array{convenio_id: int, nombre: string, facturas: int, facturado: string, a_credito: string, copago: string, plazo: string}>
      */
-    private function seguros(string $desde, string $hasta, ?int $sedeId): array
+    private function seguros(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): array
     {
         $quienesNoPaganUnTercero = array_values(array_map(
             fn (TipoConvenio $tipo): string => $tipo->value,
             array_filter(TipoConvenio::cases(), fn (TipoConvenio $tipo): bool => ! $tipo->pagaUnTercero()),
         ));
 
-        $filas = $this->facturas($desde, $hasta, $sedeId)
+        $filas = $this->facturas($desde, $hasta, $sedeId, $pagador)
             ->join('convenios', 'convenios.id', '=', 'facturas.convenio_id')
             ->where('facturas.estado', EstadoFactura::Emitida->value)
             ->whereNotIn('convenios.tipo', $quienesNoPaganUnTercero)
@@ -389,11 +396,11 @@ final class ResumenDeFacturacion
      *
      * @return array{ingresos: string, isv: string, medicamentos: array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}, honorarios: array{renglones: int, total: string}, despues_de_medicamentos: string, despues_de_honorarios: string}
      */
-    private function resultado(string $desde, string $hasta, ?int $sedeId, string $facturado, string $isv): array
+    private function resultado(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador, string $facturado, string $isv): array
     {
         $ingresos = Decimal::de($facturado)->restar($isv);
-        $medicamentos = $this->medicamentos($desde, $hasta, $sedeId);
-        $honorarios = $this->honorariosDeMedicos($desde, $hasta, $sedeId);
+        $medicamentos = $this->medicamentos($desde, $hasta, $sedeId, $pagador);
+        $honorarios = $this->honorariosDeMedicos($desde, $hasta, $sedeId, $pagador);
 
         $despuesDeMedicamentos = $ingresos->restar($medicamentos['costo']);
         $despuesDeHonorarios = $despuesDeMedicamentos->restar($honorarios['total']);
@@ -420,7 +427,7 @@ final class ResumenDeFacturacion
      *
      * @return array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}
      */
-    private function medicamentos(string $desde, string $hasta, ?int $sedeId): array
+    private function medicamentos(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): array
     {
         $deFarmacia = array_values(array_map(
             fn (TipoItem $tipo): string => $tipo->value,
@@ -429,7 +436,7 @@ final class ResumenDeFacturacion
 
         $fila = (array) (DB::table('cargos')
             ->join('items', 'items.id', '=', 'cargos.item_id')
-            ->whereIn('cargos.cuenta_id', $this->cuentasFacturadas($desde, $hasta, $sedeId))
+            ->whereIn('cargos.cuenta_id', $this->cuentasFacturadas($desde, $hasta, $sedeId, $pagador))
             ->whereIn('items.tipo', $deFarmacia)
             ->where(function (Builder $vivos): void {
                 $vivos->where('cargos.estado', EstadoCargo::Facturado->value)
@@ -461,7 +468,7 @@ final class ResumenDeFacturacion
      *
      * @return array{renglones: int, total: string}
      */
-    private function honorariosDeMedicos(string $desde, string $hasta, ?int $sedeId): array
+    private function honorariosDeMedicos(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): array
     {
         $fila = (array) (DB::table('cargos')
             ->join('factura_lineas', 'factura_lineas.cargo_id', '=', 'cargos.id')
@@ -475,6 +482,7 @@ final class ResumenDeFacturacion
             ->where('factura_lineas.encabezado', false)
             ->whereBetween('facturas.fecha_operacion', [$desde, $hasta])
             ->when($sedeId !== null, fn (Builder $consulta): Builder => $consulta->where('facturas.sede_id', $sedeId))
+            ->tap(fn (Builder $consulta): Builder => $pagador->filtrar($consulta))
             /*
              * El de «un médico o varios» también es de médicos, con o sin
              * médico elegido: sin médico es que atendieron varios
@@ -584,9 +592,9 @@ final class ResumenDeFacturacion
      *
      * @return list<array{numero: string, fecha: string, cliente: string, paciente: string|null, pagador: string|null, total: string, seguro: string, paciente_paga: string, anulada: bool}>
      */
-    public function facturasDelPeriodo(string $desde, string $hasta, ?int $sedeId = null): array
+    public function facturasDelPeriodo(string $desde, string $hasta, ?int $sedeId = null, ?PagadorDelReporte $pagador = null): array
     {
-        $filas = $this->facturas($desde, $hasta, $sedeId)
+        $filas = $this->facturas($desde, $hasta, $sedeId, $pagador ?? PagadorDelReporte::todos())
             ->leftJoin('convenios', 'convenios.id', '=', 'facturas.convenio_id')
             ->orderBy('facturas.fecha_operacion')
             ->orderBy('facturas.numero')
@@ -611,14 +619,14 @@ final class ResumenDeFacturacion
             $seguro = self::dinero($fila['a_cargo_del_seguro'] ?? 0);
             $fecha = is_string($fila['fecha_operacion'] ?? null) ? $fila['fecha_operacion'] : '';
             $paciente = $fila['paciente_nombre'] ?? null;
-            $pagador = $fila['pagador'] ?? null;
+            $nombreDelPagador = $fila['pagador'] ?? null;
 
             $facturas[] = [
                 'numero'        => is_string($fila['numero'] ?? null) ? $fila['numero'] : '',
                 'fecha'         => $fecha === '' ? '' : CarbonImmutable::parse($fecha)->format('d/m/Y'),
                 'cliente'       => is_string($fila['cliente_nombre'] ?? null) ? $fila['cliente_nombre'] : '',
                 'paciente'      => is_string($paciente) && $paciente !== '' ? $paciente : null,
-                'pagador'       => is_string($pagador) && $pagador !== '' ? $pagador : null,
+                'pagador'       => is_string($nombreDelPagador) && $nombreDelPagador !== '' ? $nombreDelPagador : null,
                 'total'         => $total,
                 'seguro'        => $seguro,
                 'paciente_paga' => Decimal::de($total)->restar($seguro)->redondeado(2),
@@ -632,23 +640,24 @@ final class ResumenDeFacturacion
     // ── Las consultas base ────────────────────────────────────────────
 
     /**
-     * Las facturas (no notas) del período, de la sede si se pide una.
+     * Las facturas (no notas) del período, de la sede si se pide una y del
+     * pagador que se eligió.
      */
-    private function facturas(string $desde, string $hasta, ?int $sedeId): Builder
+    private function facturas(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): Builder
     {
-        return DB::table('facturas')
+        return $pagador->filtrar(DB::table('facturas')
             ->where('facturas.tipo', TipoDocumentoDeVenta::Factura->value)
             ->whereBetween('facturas.fecha_operacion', [$desde, $hasta])
-            ->when($sedeId !== null, fn (Builder $consulta): Builder => $consulta->where('facturas.sede_id', $sedeId));
+            ->when($sedeId !== null, fn (Builder $consulta): Builder => $consulta->where('facturas.sede_id', $sedeId)));
     }
 
     /**
      * Las cuentas de las facturas emitidas del período: de ellas salen lo
      * cobrado y el costo.
      */
-    private function cuentasFacturadas(string $desde, string $hasta, ?int $sedeId): Builder
+    private function cuentasFacturadas(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): Builder
     {
-        return $this->facturas($desde, $hasta, $sedeId)
+        return $this->facturas($desde, $hasta, $sedeId, $pagador)
             ->where('facturas.estado', EstadoFactura::Emitida->value)
             ->select('facturas.cuenta_id');
     }
@@ -657,12 +666,12 @@ final class ResumenDeFacturacion
      * Las formas de pago de los recibos vigentes de esas cuentas, sin
      * importar el día en que se recibieron.
      */
-    private function medios(string $desde, string $hasta, ?int $sedeId): Builder
+    private function medios(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): Builder
     {
         return DB::table('abono_medios')
             ->join('abonos', 'abonos.id', '=', 'abono_medios.abono_id')
             ->where('abonos.estado', EstadoAbono::Aplicado->value)
-            ->whereIn('abonos.cuenta_id', $this->cuentasFacturadas($desde, $hasta, $sedeId));
+            ->whereIn('abonos.cuenta_id', $this->cuentasFacturadas($desde, $hasta, $sedeId, $pagador));
     }
 
     /**

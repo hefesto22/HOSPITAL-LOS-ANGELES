@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\ResumenDeFacturacion;
 use App\Support\BitacoraDeLectura;
 use App\Support\ContextoSede;
+use App\Support\PagadorDelReporte;
 use App\Support\Periodo;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -22,6 +23,9 @@ use Illuminate\Support\Facades\Gate;
  * imprimir»). Lo mismo que la pantalla —lo facturado, cómo pagaron los
  * pacientes, lo que queda después de medicamentos y honorarios y lo que
  * deben los seguros— y, si se pide, las facturas una por una.
+ *
+ * Con `?pagador=` es de los particulares, de los seguros o de uno, como la
+ * pantalla, y el papel lo dice arriba (Mauricio, 7-dic-2026).
  *
  * Como la factura y los honorarios: una página que se imprime con Ctrl+P.
  * Nada de PDF armado en el servidor (§13.4).
@@ -49,27 +53,37 @@ final class ReporteDelMesController extends Controller
 
         $conFacturas = $peticion->boolean('facturas');
         $etiqueta = Periodo::etiqueta($desde, $hasta);
+        $pagador = PagadorDelReporte::de($peticion->query('pagador'));
+        $deQuien = $pagador->esTodos() ? null : $pagador->etiqueta();
         $usuario = $peticion->user();
         $sedeId = ResumenDeFacturacion::sedeDe($usuario);
 
         BitacoraDeLectura::registrar(
             recursoTipo: Factura::class,
             accion: AccionDeLectura::Imprimir,
-            motivoTexto: 'REPORTE DEL MES · '.mb_strtoupper($etiqueta).($conFacturas ? ' · CON LAS FACTURAS' : ''),
+            motivoTexto: 'REPORTE DEL MES · '.mb_strtoupper($etiqueta)
+                .($deQuien === null ? '' : ' · '.mb_strtoupper($deQuien))
+                .($conFacturas ? ' · CON LAS FACTURAS' : ''),
         );
 
         return view('reportes.mes', [
-            'resumen'     => $this->resumen->delPeriodo($desde, $hasta, $sedeId),
-            'facturas'    => $conFacturas ? $this->resumen->facturasDelPeriodo($desde, $hasta, $sedeId) : null,
-            'etiqueta'    => $etiqueta,
-            'sede'        => $this->membrete($sedeId),
-            'incrustada'  => $peticion->boolean('incrustada'),
-            'impresoPor'  => $usuario instanceof User ? (string) $usuario->name : '',
-            'impresoEl'   => now()->format('d/m/Y H:i'),
-            'volver'      => ReporteDelMes::getUrl(['desde' => $desde, 'hasta' => $hasta]),
+            'resumen'    => $this->resumen->delPeriodo($desde, $hasta, $sedeId, $pagador),
+            'facturas'   => $conFacturas ? $this->resumen->facturasDelPeriodo($desde, $hasta, $sedeId, $pagador) : null,
+            'etiqueta'   => $etiqueta,
+            'deQuien'    => $deQuien,
+            'sede'       => $this->membrete($sedeId),
+            'incrustada' => $peticion->boolean('incrustada'),
+            'impresoPor' => $usuario instanceof User ? (string) $usuario->name : '',
+            'impresoEl'  => now()->format('d/m/Y H:i'),
+            'volver'     => ReporteDelMes::getUrl(array_filter([
+                'desde'   => $desde,
+                'hasta'   => $hasta,
+                'pagador' => $pagador->valor(),
+            ])),
             'otraVersion' => route('reportes.mes', array_filter([
                 'desde'    => $desde,
                 'hasta'    => $hasta,
+                'pagador'  => $pagador->valor(),
                 'facturas' => $conFacturas ? null : '1',
             ])),
         ]);

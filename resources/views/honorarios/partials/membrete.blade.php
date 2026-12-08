@@ -12,6 +12,8 @@
     logo en base64 noventa veces era megas de más—, $titulo, $etiqueta,
     $impresoEl y $impresoPor. Y `$tipo`, la palabra grande de la derecha:
     «HONORARIOS» si no se dice otra (el Reporte del mes dice «REPORTE»).
+    Opcional, `$deQuien`: de quién es el reporte («PAN-AMERICAN LIFE»,
+    «Particulares»), debajo del período.
 --}}
 <header class="encabezado">
     <div @class(['membrete', 'sin-logo' => ! $logo])>
@@ -39,6 +41,12 @@
                 <td>Período</td>
                 <td>{{ $etiqueta }}</td>
             </tr>
+            @if (($deQuien ?? null) !== null)
+                <tr>
+                    <td>De</td>
+                    <td>{{ $deQuien }}</td>
+                </tr>
+            @endif
             <tr>
                 <td>Impreso</td>
                 <td>{{ $impresoEl }}</td>
