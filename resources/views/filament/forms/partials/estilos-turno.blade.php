@@ -156,6 +156,11 @@
     }
     .tc-espera svg { width: 1.75rem; height: 1.75rem; opacity: .6; }
 
+    /* ── El cierre del POS (8-dic-2026) ── */
+    .tc-pos input { padding: .5rem .875rem; font-size: 1.375rem; }
+    .tc-pos-sistema { display: flex; flex-direction: column; gap: .125rem; }
+    .tc-pos-monto { font-size: 1.375rem; font-weight: 700; letter-spacing: -.01em; }
+
     /* ── El resumen del turno, al cerrar (3-dic-2026) ── */
     .tc-resumen { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
     .tc-resumen-dato {

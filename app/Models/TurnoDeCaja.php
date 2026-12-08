@@ -15,6 +15,7 @@ use App\Models\Concerns\GuardaEnMayusculas;
 use App\Traits\HasAuditFields;
 use Carbon\CarbonInterface;
 use Database\Factories\TurnoDeCajaFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -51,6 +52,9 @@ use Illuminate\Support\Facades\DB;
  * @property numeric-string|null $efectivo_contado
  * @property numeric-string|null $diferencia
  * @property string|null $notas_cierre
+ * @property numeric-string|null $tarjeta_esperada
+ * @property numeric-string|null $tarjeta_pos
+ * @property numeric-string|null $tarjeta_diferencia
  * @property int|null $created_by
  * @property int|null $updated_by
  */
@@ -81,6 +85,9 @@ class TurnoDeCaja extends Model
         'efectivo_contado',
         'diferencia',
         'notas_cierre',
+        'tarjeta_esperada',
+        'tarjeta_pos',
+        'tarjeta_diferencia',
     ];
 
     /**
@@ -199,6 +206,33 @@ class TurnoDeCaja extends Model
 
         return Decimal::de($this->fondo_inicial)
             ->sumar($this->porFormaDePago()[FormaDePago::Efectivo->value] ?? Decimal::cero());
+    }
+
+    /**
+     * Lo cobrado con tarjeta en el turno: contra eso se compara el cierre
+     * del POS (Mauricio, 8-dic-2026). Cerrado el turno, el congelado,
+     * igual que el efectivo esperado.
+     */
+    public function tarjetaEsperada(): Decimal
+    {
+        if ($this->tarjeta_esperada !== null) {
+            return Decimal::de($this->tarjeta_esperada);
+        }
+
+        return $this->porFormaDePago()[FormaDePago::Tarjeta->value] ?? Decimal::cero();
+    }
+
+    /**
+     * Cuántos recibos vivos del turno llevan tarjeta: el papel del POS dice
+     * «Cantidad trx», y si no cuadra el monto, el número ayuda a encontrar
+     * cuál falta. Un recibo con dos pasadas de tarjeta cuenta una vez.
+     */
+    public function cobrosConTarjeta(): int
+    {
+        return $this->abonos()
+            ->where('estado', EstadoAbono::Aplicado->value)
+            ->whereHas('medios', fn (Builder $medio): Builder => $medio->where('forma', FormaDePago::Tarjeta->value))
+            ->count();
     }
 
     /**

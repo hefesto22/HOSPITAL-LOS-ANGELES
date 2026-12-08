@@ -151,6 +151,7 @@
         .veredicto.bien { background: var(--bien); }
         .veredicto.mal { background: var(--mal); }
         .veredicto.ojo { background: var(--ojo); }
+        .rotulo.pos { margin-top: 3mm; }
         .notas { margin-top: 2mm; font-size: 8.8px; color: var(--texto); white-space: pre-line; }
         .notas b { display: block; font-size: 7px; letter-spacing: .14em; text-transform: uppercase; color: var(--suave); }
 
@@ -282,6 +283,27 @@
                     <span>Total cobrado</span>
                     <b>{{ $dinero($arqueo['cobrado']) }}</b>
                 </div>
+
+                @if ($arqueo['pos'] !== null)
+                    <span class="rotulo pos">Cierre del POS</span>
+                    <div class="fila">
+                        <span>Tarjeta en el sistema<small>{{ $arqueo['cobrosConTarjeta'] }} {{ $arqueo['cobrosConTarjeta'] === 1 ? 'cobro' : 'cobros' }} con tarjeta</small></span>
+                        <b>{{ $dinero($arqueo['tarjeta']) }}</b>
+                    </div>
+                    <div class="fila">
+                        <span>Total del papel del POS</span>
+                        <b>{{ $dinero((string) $arqueo['pos']) }}</b>
+                    </div>
+                    <div @class([
+                        'veredicto',
+                        'bien' => $arqueo['posCuadra'] === true,
+                        'mal' => $arqueo['posCuadra'] === false && str_starts_with((string) $arqueo['posResultado'], 'FALTAN'),
+                        'ojo' => $arqueo['posCuadra'] === false && str_starts_with((string) $arqueo['posResultado'], 'SOBRAN'),
+                    ])>
+                        <span>POS</span>
+                        <strong>{{ $arqueo['posResultado'] }}</strong>
+                    </div>
+                @endif
             </div>
 
             <div class="cuadro">
@@ -318,7 +340,7 @@
                         <strong>{{ $arqueo['resultado'] }}</strong>
                     </div>
                     @if (filled($arqueo['notas']))
-                        <div class="notas"><b>Qué pasó con el efectivo</b>{{ $arqueo['notas'] }}</div>
+                        <div class="notas"><b>{{ $arqueo['pos'] !== null ? 'Qué pasó con el efectivo o el POS' : 'Qué pasó con el efectivo' }}</b>{{ $arqueo['notas'] }}</div>
                     @endif
                 @endif
             </div>

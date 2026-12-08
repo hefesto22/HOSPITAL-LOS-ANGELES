@@ -252,11 +252,23 @@ trait OperaElTurnoDeCaja
                     ->view('filament.forms.cerrar-turno')
                     ->viewData(fn (): array => $this->datosParaCerrar()),
 
+                /*
+                 * El cierre del POS (Mauricio, 8-dic-2026: «que marque con
+                 * cuánto cierra el POS, en cada turno»). Siempre: cero si
+                 * no hubo tarjeta.
+                 */
+                ViewField::make('cierre_del_pos')
+                    ->hiddenLabel()
+                    ->required()
+                    ->validationMessages(['required' => 'Escribí con cuánto cerró el POS. Si no hubo ventas con tarjeta, 0.'])
+                    ->view('filament.forms.cierre-del-pos')
+                    ->viewData(fn (): array => $this->datosDelPos()),
+
                 CampoMayusculas::area('notas_cierre')
-                    ->label('¿Pasó algo con el efectivo?')
+                    ->label('¿Pasó algo con el efectivo o con el POS?')
                     ->rows(2)
                     ->maxLength(300)
-                    ->helperText(fn (): string => 'Obligatorio si sobra o falta L '.self::topeSinExplicacion().' o más: diez caracteres mínimo. Los centavos no piden explicación.'),
+                    ->helperText(fn (): string => 'Obligatorio si la gaveta o el POS no cuadran por L '.self::topeSinExplicacion().' o más: diez caracteres mínimo. Los centavos no piden explicación.'),
             ])
             ->action(function (array $data): void {
                 $turno = $this->turno();
@@ -273,6 +285,14 @@ trait OperaElTurnoDeCaja
                     return;
                 }
 
+                $pos = NumeroDeFormulario::aDecimal($data['cierre_del_pos'] ?? null);
+
+                if (! $pos instanceof Decimal) {
+                    Notification::make()->warning()->title('Escribí con cuánto cerró el POS')->body('El TOTAL del papel del cierre. Si no hubo ventas con tarjeta, 0.')->send();
+
+                    return;
+                }
+
                 $this->olvidarElTurno();
 
                 try {
@@ -281,6 +301,7 @@ trait OperaElTurnoDeCaja
                         efectivoContado: $contado,
                         notas: is_string($data['notas_cierre'] ?? null) ? $data['notas_cierre'] : null,
                         cerradoPor: UsuarioAutenticado::id(),
+                        cierreDelPos: $pos,
                     );
                 } catch (SihlaException $e) {
                     Notification::make()->danger()->title('No se pudo cerrar')->body($e->getMessage())->persistent()->send();
@@ -289,14 +310,17 @@ trait OperaElTurnoDeCaja
                 }
 
                 $diferencia = Decimal::de($cerrado->diferencia ?? '0');
+                $delPos = Decimal::de($cerrado->tarjeta_diferencia ?? '0');
                 $sigue = app(AbridorDeTurnoDeCaja::class)->siguienteEn($cerrado->sede_id);
 
                 Notification::make()
                     ->success()
-                    ->title($diferencia->esCero() ? "{$cerrado->etiquetaCorta()} cerrado y cuadrado" : "{$cerrado->etiquetaCorta()} cerrado con diferencia")
+                    ->title($diferencia->esCero() && $delPos->esCero() ? "{$cerrado->etiquetaCorta()} cerrado y cuadrado" : "{$cerrado->etiquetaCorta()} cerrado con diferencia")
                     ->body(($diferencia->esCero()
                         ? 'La gaveta cuadró exacto.'
-                        : "Diferencia de L {$diferencia->redondeado(2)}. Quedó escrita con la explicación.")
+                        : "Gaveta: diferencia de L {$diferencia->redondeado(2)}.")
+                        .($delPos->esCero() ? ' El POS cuadró.' : " POS: diferencia de L {$delPos->redondeado(2)}.")
+                        .($diferencia->esCero() && $delPos->esCero() ? '' : ' Quedó escrito con la explicación.')
                         .($sigue === null ? '' : " Lo que sigue es el {$sigue}."))
                     ->send();
 
@@ -435,6 +459,27 @@ trait OperaElTurnoDeCaja
                 && ! $abridor->operaCualquierTurno($usuario)
                 && $abridor->esFinDeSemana(),
             'ultimo' => $ultimo instanceof TurnoDeCaja ? self::comoCerro($ultimo) : null,
+        ];
+    }
+
+    /**
+     * Lo que la ventana del POS necesita: lo cobrado con tarjeta en el
+     * turno y en cuántos recibos, para compararlo con el papel del cierre.
+     *
+     * @return array{tarjeta: string, cobros: int, sinExplicacion: string}|array{}
+     */
+    private function datosDelPos(): array
+    {
+        $turno = $this->turno();
+
+        if (! $turno instanceof TurnoDeCaja) {
+            return [];
+        }
+
+        return [
+            'tarjeta'        => $turno->tarjetaEsperada()->redondeado(2),
+            'cobros'         => $turno->cobrosConTarjeta(),
+            'sinExplicacion' => self::topeSinExplicacion(),
         ];
     }
 

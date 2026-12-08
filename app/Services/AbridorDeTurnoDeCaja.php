@@ -185,17 +185,39 @@ final class AbridorDeTurnoDeCaja
         });
     }
 
+    /**
+     * Cerrar el turno: el arqueo de la gaveta y el cierre del POS.
+     *
+     * El POS (Mauricio, 8-dic-2026: «que marque con cuánto cierra el POS,
+     * en cada turno»): el TOTAL del papel del cierre del lote, contra lo
+     * cobrado con tarjeta en el turno. Obligatorio siempre —cero si no
+     * hubo tarjeta— y, como el efectivo, si no cuadra pide explicación;
+     * los centavos no. Va al final y con nulo por defecto solo para no
+     * dejar un parámetro obligatorio detrás de uno opcional: nulo es «no
+     * lo escribieron» y no cierra.
+     *
+     * @throws CajaException
+     */
     public function cerrar(
         TurnoDeCaja $turno,
         Decimal $efectivoContado,
         ?string $notas = null,
         ?int $cerradoPor = null,
+        ?Decimal $cierreDelPos = null,
     ): TurnoDeCaja {
         if ($efectivoContado->esNegativo()) {
             throw CajaException::elEfectivoContadoEsInvalido();
         }
 
-        return DB::transaction(function () use ($turno, $efectivoContado, $notas, $cerradoPor): TurnoDeCaja {
+        if (! $cierreDelPos instanceof Decimal) {
+            throw CajaException::faltaElCierreDelPos();
+        }
+
+        if ($cierreDelPos->esNegativo()) {
+            throw CajaException::elCierreDelPosEsInvalido();
+        }
+
+        return DB::transaction(function () use ($turno, $efectivoContado, $notas, $cerradoPor, $cierreDelPos): TurnoDeCaja {
             /** @var TurnoDeCaja $bloqueado */
             $bloqueado = TurnoDeCaja::query()->whereKey($turno->id)->lockForUpdate()->firstOrFail();
 
@@ -228,8 +250,22 @@ final class AbridorDeTurnoDeCaja
              * `sihla.caja.diferencia_sin_explicacion` cierra sin nota. Se
              * guarda igual, al centavo.
              */
-            if (self::pideExplicacion($diferencia) && ($notas === null || mb_strlen(trim($notas)) < 10)) {
+            $sinNotas = $notas === null || mb_strlen(trim($notas)) < 10;
+
+            if (self::pideExplicacion($diferencia) && $sinNotas) {
                 throw CajaException::laDiferenciaExigeExplicacion($diferencia->redondeado(2));
+            }
+
+            /*
+             * El POS se cuadra igual: lo que dice su papel contra lo que
+             * se cobró con tarjeta, con la misma nota y la misma
+             * tolerancia de centavos.
+             */
+            $tarjeta = $bloqueado->tarjetaEsperada();
+            $diferenciaDelPos = $cierreDelPos->restar($tarjeta);
+
+            if (self::pideExplicacion($diferenciaDelPos) && $sinNotas) {
+                throw CajaException::elPosExigeExplicacion($diferenciaDelPos->redondeado(2));
             }
 
             $bloqueado->update([
@@ -240,6 +276,10 @@ final class AbridorDeTurnoDeCaja
                 'efectivo_contado'  => $efectivoContado->redondeado(2),
                 'diferencia'        => $diferencia->redondeado(2),
                 'notas_cierre'      => $notas === null || trim($notas) === '' ? null : trim($notas),
+
+                'tarjeta_esperada'   => $tarjeta->redondeado(2),
+                'tarjeta_pos'        => $cierreDelPos->redondeado(2),
+                'tarjeta_diferencia' => $diferenciaDelPos->redondeado(2),
             ]);
 
             return $bloqueado->refresh();

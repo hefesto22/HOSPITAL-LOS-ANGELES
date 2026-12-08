@@ -101,6 +101,18 @@ class TurnosDeCajaTable
                         : Str::limit($record->notas_cierre, 40))
                     ->tooltip(fn (TurnoDeCaja $record): ?string => $record->notas_cierre),
 
+                /*
+                 * El cierre del POS (8-dic-2026): el total del papel y,
+                 * debajo, si cuadró con lo cobrado con tarjeta. Los turnos
+                 * de antes no lo tienen.
+                 */
+                TextColumn::make('tarjeta_pos')
+                    ->label('POS')
+                    ->formatStateUsing(fn (mixed $state): string => self::lempiras($state))
+                    ->description(fn (TurnoDeCaja $record): ?string => self::resultadoDelPos($record))
+                    ->alignEnd()
+                    ->placeholder('—'),
+
                 TextColumn::make('estado')
                     ->label('Estado')
                     ->badge()
@@ -165,6 +177,23 @@ class TurnosDeCajaTable
         }
 
         $diferencia = Decimal::de($turno->diferencia);
+
+        if ($diferencia->esCero()) {
+            return 'Cuadró';
+        }
+
+        $monto = $diferencia->esNegativo() ? Decimal::cero()->restar($diferencia) : $diferencia;
+
+        return ($diferencia->esNegativo() ? 'Faltan ' : 'Sobran ').self::lempiras($monto->redondeado(2));
+    }
+
+    private static function resultadoDelPos(TurnoDeCaja $turno): ?string
+    {
+        if ($turno->tarjeta_diferencia === null) {
+            return null;
+        }
+
+        $diferencia = Decimal::de($turno->tarjeta_diferencia);
 
         if ($diferencia->esCero()) {
             return 'Cuadró';

@@ -92,6 +92,7 @@ it('🔴 si el turno del recibo ya cerro, no se corrige nada', function (): void
         Decimal::de('500.00'),
         notas: 'Cierre de prueba del turno de caja',
         cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::cero(),
     );
 
     expect(fn () => app(ReceptorDeAbono::class)->corregir(

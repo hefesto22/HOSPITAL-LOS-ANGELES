@@ -128,7 +128,7 @@ it('🔴 la administración abre el turno A y la cajera del turno A cobra en él
         quienRecibe: $rosa,
     );
 
-    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('350.00'), null, $rosa->id);
+    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('350.00'), null, $rosa->id, Decimal::cero());
 
     expect($turno->nombre)->toBe('TURNO A')
         ->and($recibo->turno_id)->toBe($turno->id)
@@ -144,7 +144,7 @@ it('y al revés: la cajera abre su turno y la administración lo cierra', functi
     $rosa = alguienDeCaja('caja', 'Turno A', $sede);
 
     $turno = abridorDeLaGaveta()->abrir($rosa, $sede, Decimal::de('300.00'));
-    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('300.00'), null, $administracion->id);
+    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('300.00'), null, $administracion->id, Decimal::cero());
 
     expect($cerrado->estaAbierto())->toBeFalse()
         ->and($cerrado->cerrado_por)->toBe($administracion->id);
@@ -171,7 +171,7 @@ it('🔴 la cajera de otro turno no cierra el turno abierto', function (): void 
 
     $turno = abridorDeLaGaveta()->abrir($administracion, $sede, Decimal::de('300.00'));
 
-    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('300.00'), null, $juan->id))
+    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('300.00'), null, $juan->id, Decimal::cero()))
         ->toThrow(CajaException::class, 'Tu turno es el TURNO B');
 
     expect($turno->refresh()->estaAbierto())->toBeTrue();
@@ -201,7 +201,7 @@ it('🔴 el turno que sigue viene solo, y después del último vuelve al primero
     foreach (range(1, 4) as $vuelta) {
         $turno = abridorDeLaGaveta()->abrir($administracion, $sede, Decimal::de('0'));
         $nombres[] = $turno->nombre;
-        abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $administracion->id);
+        abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $administracion->id, Decimal::cero());
     }
 
     expect($nombres)->toBe(['TURNO A', 'TURNO B', 'TURNO C', 'TURNO A']);
@@ -212,7 +212,7 @@ it('se puede saltar un turno eligiéndolo, y el que sigue cuenta desde ese', fun
     $administracion = alguienDeCaja('direccion', null, $sede);
 
     $turno = abridorDeLaGaveta()->abrir($administracion, $sede, Decimal::de('0'), 'Turno C');
-    abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $administracion->id);
+    abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $administracion->id, Decimal::cero());
 
     expect($turno->nombre)->toBe('TURNO C')
         ->and(abridorDeLaGaveta()->siguienteEn($sede))->toBe('TURNO A');
@@ -234,7 +234,7 @@ it('🔴 la cajera abre solo su turno: el de otra no, aunque sea el que sigue', 
     $aida = alguienDeCaja('caja', 'Turno A', $sede);
 
     $primero = abridorDeLaGaveta()->abrir($administracion, $sede, Decimal::de('0'));
-    abridorDeLaGaveta()->cerrar($primero, Decimal::de('0'), null, $administracion->id);
+    abridorDeLaGaveta()->cerrar($primero, Decimal::de('0'), null, $administracion->id, Decimal::cero());
 
     expect(abridorDeLaGaveta()->siguienteEn($sede))->toBe('TURNO B');
 
@@ -264,7 +264,7 @@ it('🔴 haberlo abierto no lo hace suyo: el C que abrió la cajera del A lo cie
         'fondo_inicial' => '500.00',
     ]);
 
-    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('500.00'), null, $aida->id))
+    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('500.00'), null, $aida->id, Decimal::cero()))
         ->toThrow(CajaException::class, 'Tu turno es el TURNO A');
 
     expect(fn () => app(ReceptorDeAbono::class)->recibir(
@@ -273,7 +273,7 @@ it('🔴 haberlo abierto no lo hace suyo: el C que abrió la cajera del A lo cie
         quienRecibe: $aida,
     ))->toThrow(CajaException::class, 'La gaveta está en el TURNO C');
 
-    $cerrado = abridorDeLaGaveta()->cerrar($turno->refresh(), Decimal::de('500.00'), null, $carmen->id);
+    $cerrado = abridorDeLaGaveta()->cerrar($turno->refresh(), Decimal::de('500.00'), null, $carmen->id, Decimal::cero());
 
     expect($cerrado->estaAbierto())->toBeFalse()
         ->and($cerrado->usuario_id)->toBe($aida->id)
@@ -285,7 +285,7 @@ it('la dirección abre y cierra cualquier turno, aunque tenga uno asignado', fun
     $direccion = alguienDeCaja('direccion', 'Turno C', $sede);
 
     $turno = abridorDeLaGaveta()->abrir($direccion, $sede, Decimal::de('0'));
-    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $direccion->id);
+    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $direccion->id, Decimal::cero());
 
     expect($turno->nombre)->toBe('TURNO A')
         ->and($cerrado->cerrado_por)->toBe($direccion->id);
@@ -309,7 +309,7 @@ it('en un hospital sin turnos configurados, lo trabaja quien lo abrió', functio
     expect($turno->nombre)->toBeNull()
         ->and($recibo->turno_id)->toBe($turno->id);
 
-    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('125.00'), null, $otra->id))
+    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('125.00'), null, $otra->id, Decimal::cero()))
         ->toThrow(CajaException::class);
 })->note('La clínica de una sola cajera: abrirle la caja no pide tocar código (§1.1). Ahí no hay a quién más asignarle el turno.');
 
@@ -404,7 +404,7 @@ it('🔴 el fin de semana cualquiera abre el turno que sigue, aunque no sea el s
     $berta = alguienDeCaja('caja', 'Turno B', $sede);
 
     $anterior = abridorDeLaGaveta()->abrir($administracion, $sede, Decimal::de('0'), 'Turno C');
-    abridorDeLaGaveta()->cerrar($anterior, Decimal::de('0'), null, $administracion->id);
+    abridorDeLaGaveta()->cerrar($anterior, Decimal::de('0'), null, $administracion->id, Decimal::cero());
 
     $turno = abridorDeLaGaveta()->abrir($berta, $sede, Decimal::de('300.00'));
 
@@ -414,7 +414,7 @@ it('🔴 el fin de semana cualquiera abre el turno que sigue, aunque no sea el s
         quienRecibe: $berta,
     );
 
-    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('350.00'), null, $berta->id);
+    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('350.00'), null, $berta->id, Decimal::cero());
 
     expect($turno->nombre)->toBe('TURNO A')
         ->and($recibo->turno_id)->toBe($turno->id)
@@ -450,7 +450,7 @@ it('el turno que se abrió el domingo en la noche lo cierra el lunes quien lo ab
 
     $this->travelTo(now()->addHours(8));
 
-    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $berta->id);
+    $cerrado = abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $berta->id, Decimal::cero());
 
     expect($cerrado->estaAbierto())->toBeFalse();
 })->note('El lunes ya no es fin de semana, pero el turno se abrió el domingo.');
@@ -467,6 +467,6 @@ it('🔴 entre semana sigue la regla: la del B abre el suyo y no cierra el de ot
 
     $turno = abridorDeLaGaveta()->abrir($administracion, $sede, Decimal::de('0'));
 
-    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $berta->id))
+    expect(fn () => abridorDeLaGaveta()->cerrar($turno, Decimal::de('0'), null, $berta->id, Decimal::cero()))
         ->toThrow(CajaException::class, 'Tu turno es el TURNO B');
 });

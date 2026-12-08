@@ -24,6 +24,10 @@ use App\Models\TurnoDeCaja;
  * del arqueo, y las sumas por forma las de `porFormaDePago()`, las mismas
  * que vio quien cerró. Un turno todavía abierto sale como corte parcial,
  * sin contado ni resultado.
+ *
+ * El POS (8-dic-2026): el total de su cierre contra lo cobrado con
+ * tarjeta, los dos congelados al cerrar. Los turnos cerrados antes de
+ * esa fecha no lo tienen y el papel no lo muestra.
  */
 final class ArqueoDelTurno
 {
@@ -49,6 +53,11 @@ final class ArqueoDelTurno
      *     resultado: string|null,
      *     cuadra: bool|null,
      *     notas: string|null,
+     *     pos: string|null,
+     *     tarjeta: string,
+     *     cobrosConTarjeta: int,
+     *     posResultado: string|null,
+     *     posCuadra: bool|null,
      *     facturas: int,
      *     facturado: string,
      *     seguros: string,
@@ -78,6 +87,7 @@ final class ArqueoDelTurno
 
         $cerrado = ! $turno->estaAbierto() && $turno->cerrado_en !== null;
         $diferencia = $cerrado && $turno->diferencia !== null ? Decimal::de($turno->diferencia) : null;
+        $delPos = $cerrado && $turno->tarjeta_diferencia !== null ? Decimal::de($turno->tarjeta_diferencia) : null;
         $facturado = $turno->loFacturado();
         [$recibos, $vigentes, $anulados, $recortado] = self::recibos($turno);
 
@@ -96,6 +106,13 @@ final class ArqueoDelTurno
             'resultado' => $diferencia === null ? null : self::resultado($diferencia),
             'cuadra'    => $diferencia?->esCero(),
             'notas'     => $cerrado ? $turno->notas_cierre : null,
+
+            'pos'              => $cerrado && $turno->tarjeta_pos !== null ? Decimal::de($turno->tarjeta_pos)->redondeado(2) : null,
+            'tarjeta'          => $turno->tarjetaEsperada()->redondeado(2),
+            'cobrosConTarjeta' => $turno->cobrosConTarjeta(),
+            'posResultado'     => $delPos === null ? null : self::resultado($delPos),
+            'posCuadra'        => $delPos?->esCero(),
+
             'facturas'  => $facturado['facturas'],
             'facturado' => $facturado['total']->redondeado(2),
             'seguros'   => $facturado['aCargoDelSeguro']->redondeado(2),

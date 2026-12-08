@@ -19,6 +19,8 @@ use App\Services\AbridorDeTurnoDeCaja;
 use App\Services\ReceptorDeAbono;
 use BezhanSalleh\FilamentShield\Support\Utils as ShieldUtils;
 use Carbon\CarbonInterface;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Spatie\Activitylog\Models\Activity;
 use Spatie\Permission\Models\Permission;
@@ -248,6 +250,7 @@ it('el cierre se imprime con el arqueo y cada recibo con su paciente', function 
         turno: $turno,
         efectivoContado: Decimal::de('600.00'),
         cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('100.00'),
     );
 
     $paciente = $mixto->load('cuenta.encuentro.persona')->cuenta->encuentro->persona->nombreCompleto();
@@ -287,6 +290,7 @@ it('una diferencia de centavos cierra sin explicacion y queda anotada en el arqu
         turno: $turno,
         efectivoContado: Decimal::de('599.50'),
         cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('100.00'),
     );
 
     expect($cerrado->estaAbierto())->toBeFalse()
@@ -301,6 +305,7 @@ it('🔴 desde un lempira la diferencia sigue pidiendo explicacion', function ()
         turno: $turno,
         efectivoContado: Decimal::de('601.00'),
         cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('100.00'),
     ))->toThrow(CajaException::class, 'Escribí qué pasó');
 
     expect($turno->refresh()->estaAbierto())->toBeTrue();
@@ -341,6 +346,7 @@ it('con el turno cerrado el arqueo se rehace con el fondo nuevo y lo contado no 
         turno: $turno,
         efectivoContado: Decimal::de('600.00'),
         cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('100.00'),
     );
 
     app(AbridorDeTurnoDeCaja::class)->corregirFondo(
@@ -384,3 +390,105 @@ it('solo el super administrador corrige el fondo', function (): void {
     expect(Gate::forUser($soporte)->allows('corregirFondo', $turno))->toBeTrue()
         ->and(Gate::forUser($administracion)->allows('corregirFondo', $turno))->toBeFalse();
 });
+
+/*
+|--------------------------------------------------------------------------
+| El cierre del POS (Mauricio, 8-dic-2026)
+|--------------------------------------------------------------------------
+|
+| «Al cerrar caja, que marque con cuánto cierra el POS, en cada turno.» En
+| la gaveta de la prueba se cobraron L 100.00 con tarjeta, en un recibo.
+*/
+
+it('🔴 el cierre guarda el POS contra lo cobrado con tarjeta, congelado', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno] = unaGavetaConTresRecibos();
+
+    expect($turno->tarjetaEsperada()->redondeado(2))->toBe('100.00')
+        ->and($turno->cobrosConTarjeta())->toBe(1);
+
+    $cerrado = app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('600.00'),
+        cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('100.00'),
+    );
+
+    expect($cerrado->tarjeta_esperada)->toBe('100.00')
+        ->and($cerrado->tarjeta_pos)->toBe('100.00')
+        ->and($cerrado->tarjeta_diferencia)->toBe('0.00');
+});
+
+it('🔴 sin el cierre del POS el turno no se cierra', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno] = unaGavetaConTresRecibos();
+
+    expect(fn () => app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('600.00'),
+        cerradoPor: $cajera->id,
+    ))->toThrow(CajaException::class, 'con cuánto cerró el POS');
+
+    expect($turno->refresh()->estaAbierto())->toBeTrue();
+})->note('Obligatorio en cada turno (Mauricio, 8-dic-2026): si no hubo ventas con tarjeta, se escribe cero.');
+
+it('🔴 si el POS no cuadra pide explicación, y con ella cierra con la diferencia anotada', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno] = unaGavetaConTresRecibos();
+
+    expect(fn () => app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('600.00'),
+        cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('90.00'),
+    ))->toThrow(CajaException::class, 'El POS no cuadra');
+
+    expect($turno->refresh()->estaAbierto())->toBeTrue();
+
+    $cerrado = app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('600.00'),
+        notas: 'UNA TARJETA SE PASO DOS VECES Y SE ANULO EN EL POS',
+        cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('90.00'),
+    );
+
+    expect($cerrado->tarjeta_diferencia)->toBe('-10.00')
+        ->and($cerrado->diferencia)->toBe('0.00');
+})->note('La gaveta cuadra exacto: lo que pide la nota es el POS.');
+
+it('unos centavos de diferencia en el POS cierran sin explicación', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno] = unaGavetaConTresRecibos();
+
+    $cerrado = app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('600.00'),
+        cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('100.40'),
+    );
+
+    expect($cerrado->tarjeta_diferencia)->toBe('0.40')
+        ->and($cerrado->notas_cierre)->toBeNull();
+});
+
+it('el papel del cierre lleva el POS', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno] = unaGavetaConTresRecibos();
+
+    app(AbridorDeTurnoDeCaja::class)->cerrar(
+        turno: $turno,
+        efectivoContado: Decimal::de('600.00'),
+        cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::de('100.00'),
+    );
+
+    test()->actingAs(quienVeLaGaveta($turno->sede_id))
+        ->get(route('turnos.imprimir', ['turno' => $turno]))
+        ->assertOk()
+        ->assertSee('Cierre del POS')
+        ->assertSee('1 cobro con tarjeta')
+        ->assertSee('Total del papel del POS');
+});
+
+it('el POS va completo o no va: la base no guarda medio cierre', function (): void {
+    ['turno' => $turno] = unaGavetaConTresRecibos();
+
+    expect(fn () => DB::table('turnos_de_caja')->where('id', $turno->id)->update(['tarjeta_pos' => '100.00']))
+        ->toThrow(QueryException::class);
+})->note('Un turno abierto no tiene cierre de POS, y uno cerrado lo tiene con sus tres números o con ninguno (los de antes del 8-dic).');

@@ -144,6 +144,7 @@ it('🔴 si el recibo no se puede anular la factura tampoco', function (): void 
         Decimal::de('1500.00'),
         notas: 'Cierre de prueba del turno de caja',
         cerradoPor: $cajera->id,
+        cierreDelPos: Decimal::cero(),
     );
 
     expect(fn () => app(EmisorDeFactura::class)->anular(

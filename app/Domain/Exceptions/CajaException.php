@@ -201,4 +201,30 @@ final class CajaException extends SihlaException
     {
         return new self('Escribí por qué se corrige el fondo (al menos 10 letras). Queda en el registro de actividad.');
     }
+
+    /**
+     * Se quiso cerrar sin el total del cierre del POS (Mauricio,
+     * 8-dic-2026: «que marque con cuánto cierra el POS, en cada turno»).
+     */
+    public static function faltaElCierreDelPos(): self
+    {
+        return new self('Escribí con cuánto cerró el POS: el TOTAL del papel del cierre. Si no hubo ventas con tarjeta, es cero.');
+    }
+
+    public static function elCierreDelPosEsInvalido(): self
+    {
+        return new self('El cierre del POS no puede ser negativo. Si no hubo ventas con tarjeta, es cero.');
+    }
+
+    /**
+     * El POS dice una cosa y los recibos con tarjeta otra, y nadie
+     * escribió por qué.
+     */
+    public static function elPosExigeExplicacion(string $diferencia): self
+    {
+        return new self(
+            "El POS no cuadra con lo cobrado con tarjeta: diferencia de L {$diferencia}. Escribí qué pasó antes de cerrar "
+            .'(un cobro que se registró en otra forma de pago, una tarjeta que no pasó…).'
+        );
+    }
 }
