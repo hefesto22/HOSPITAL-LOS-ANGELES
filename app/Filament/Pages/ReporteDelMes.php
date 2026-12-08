@@ -31,7 +31,7 @@ use Illuminate\Support\HtmlString;
 /**
  * El reporte del mes (Mauricio, 6-nov-2026; 11-nov-2026): de las facturas
  * del período, cuánto se facturó, cómo lo pagaron los pacientes por forma
- * de pago, qué queda después de medicamentos y honorarios de médicos, y
+ * de pago, qué queda después de los honorarios de médicos, y
  * cuánto quedó a crédito de cada seguro, con el detalle factura por factura.
  *
  * Los números los arma `ResumenDeFacturacion` —ahí está por qué todo sale
@@ -85,7 +85,7 @@ class ReporteDelMes extends Page implements HasTable
 
     public function getSubheading(): string
     {
-        return 'De las facturas del período: lo facturado, cómo se pagó, lo que queda después de medicamentos y honorarios, y lo que deben los seguros.';
+        return 'De las facturas del período: lo facturado, cómo se pagó, lo que queda después de los honorarios, y lo que deben los seguros.';
     }
 
     public static function canAccess(): bool

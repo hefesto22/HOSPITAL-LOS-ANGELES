@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Domain\Enums\EstadoAbono;
-use App\Domain\Enums\EstadoCargo;
 use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\FormaDePago;
-use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\QuienCobraElHonorario;
 use App\Domain\Enums\TipoConvenio;
 use App\Domain\Enums\TipoDocumentoDeVenta;
@@ -26,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  * lo que quedó a crédito de cada seguro (Mauricio, 6-nov-2026: «cuánto se
  * facturó ese mes, cuánto se recibió en transferencias, tarjetas y
  * efectivo, y cuánto se dio a cada seguro») y lo que queda después de
- * medicamentos y honorarios de médicos (11-nov-2026).
+ * los honorarios de médicos (11-nov-2026).
  *
  * ─────────────────────────────────────────────────────────────────────
  * UN SOLO RELOJ: EL DE LA FACTURA (11-nov-2026)
@@ -42,11 +40,11 @@ use Illuminate\Support\Facades\DB;
  *     Un abono a una cuenta que todavía no se factura no está.
  *     Antes (6-nov) iba por la fecha del recibo y metía las cuentas
  *     abiertas; la caja del día sigue en los cierres de turno.
- *   · El RESULTADO —lo que queda después de medicamentos y honorarios—
- *     sale de las mismas facturas (ver `resultado()`).
+ *   · El RESULTADO —lo que queda después de los honorarios— sale de las
+ *     mismas facturas (ver `resultado()`).
  *
  * ⚠️ Una cuenta con dos facturas en meses distintos (la complementaria
- * de un cargo tardío) pone sus recibos y su costo en los dos meses. Es
+ * de un cargo tardío) pone sus recibos en los dos meses. Es
  * raro y queda dicho; amarrarlo a una sola obligaría a repartir cada
  * recibo entre facturas que el recibo no nombra.
  *
@@ -87,13 +85,13 @@ final class ResumenDeFacturacion
      *     anuladas: array{cuantas: int, total: string},
      *     cobrado: array{total: string, recibos: int, pendiente: string, formas: list<array{forma: string, etiqueta: string, monto: string, recibos: int, bancos: list<array{banco: string, monto: string}>}>},
      *     seguros: list<array{convenio_id: int, nombre: string, facturas: int, facturado: string, a_credito: string, copago: string, plazo: string}>,
-     *     resultado: array{ingresos: string, isv: string, medicamentos: array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}, honorarios: array{renglones: int, total: string}, despues_de_medicamentos: string, despues_de_honorarios: string},
+     *     resultado: array{ingresos: string, isv: string, honorarios: array{renglones: int, total: string}, despues_de_honorarios: string},
      *     dinero: array{entro: string, por_cobrar_seguros: string, por_cobrar_pacientes: string, queda_de_lo_que_entro: string, queda_por_cobrar: string}
      * }
      *
      * Con un pagador —particulares, los seguros o uno— todo el reporte es
-     * de esas facturas: lo cobrado, el costo y los honorarios salen de sus
-     * cuentas (Mauricio, 7-dic-2026). Ver `PagadorDelReporte`.
+     * de esas facturas: lo cobrado y los honorarios salen de ellas
+     * (Mauricio, 7-dic-2026). Ver `PagadorDelReporte`.
      */
     public function delPeriodo(string $desde, string $hasta, ?int $sedeId = null, ?PagadorDelReporte $pagador = null): array
     {
@@ -122,7 +120,6 @@ final class ResumenDeFacturacion
                 isv: $facturado['isv'],
                 entro: $cobrado['total'],
                 pendiente: $cobrado['pendiente'],
-                medicamentos: $resultado['medicamentos']['costo'],
                 honorarios: $resultado['honorarios']['total'],
             ),
         ];
@@ -147,17 +144,17 @@ final class ResumenDeFacturacion
      *                         pagaron (debería ser cero; negativo si se
      *                         les cobró de más)
      *
-     * Y lo que queda después de medicamentos y honorarios se parte igual:
+     * Y lo que queda después de los honorarios se parte igual:
      *
-     *   de lo que entró    = entró − ISV − medicamentos − honorarios
+     *   de lo que entró    = entró − ISV − honorarios
      *   de lo que falta    = por cobrar a seguros + por cobrar a pacientes
      *
      * Las dos suman «Después de honorarios» exacto. La primera puede ser
-     * negativa: quiere decir que lo que entró no alcanzó para lo que costó
-     * el mes y el hospital está poniendo plata mientras los seguros pagan.
-     * Los costos se restan enteros de lo que entró a propósito: así se ve
-     * si lo que ya entró alcanza para lo que costó el mes. (Si a los
-     * médicos se les paga cuando paga el seguro, es aquí donde cambia.)
+     * negativa: quiere decir que lo que entró no alcanzó para los honorarios
+     * del mes y el hospital está poniendo plata mientras los seguros pagan.
+     * Los honorarios se restan enteros de lo que entró a propósito: así se
+     * ve si lo que ya entró alcanza para pagarlos. (Si a los médicos se les
+     * paga cuando paga el seguro, es aquí donde cambia.)
      *
      * Los pagos que hagan los seguros todavía no se registran en el
      * sistema: hasta entonces, lo de los seguros es siempre «por cobrar».
@@ -169,7 +166,6 @@ final class ResumenDeFacturacion
         string $isv,
         string $entro,
         string $pendiente,
-        string $medicamentos,
         string $honorarios,
     ): array {
         return [
@@ -178,7 +174,6 @@ final class ResumenDeFacturacion
             'por_cobrar_pacientes'  => self::dinero($pendiente),
             'queda_de_lo_que_entro' => Decimal::de(self::dinero($entro))
                 ->restar(self::dinero($isv))
-                ->restar(self::dinero($medicamentos))
                 ->restar(self::dinero($honorarios))
                 ->redondeado(2),
             'queda_por_cobrar' => Decimal::de(self::dinero($seguros))->sumar(self::dinero($pendiente))->redondeado(2),
@@ -357,24 +352,18 @@ final class ResumenDeFacturacion
         return $seguros;
     }
 
-    // ── Lo que queda después de medicamentos y honorarios ─────────────
+    // ── Lo que queda después de los honorarios ────────────────────────
 
     /**
      * ─────────────────────────────────────────────────────────────────
      * EL RESULTADO DEL MES (Mauricio, 11-nov-2026)
      * ─────────────────────────────────────────────────────────────────
      *
-     * «Ingresos, ingresos después de costos de medicamentos, y después de
-     * honorarios de médicos, todo bien detallado, solo de lo facturado.»
+     * «Ingresos y después de honorarios de médicos, todo bien detallado,
+     * solo de lo facturado.»
      *
      *   Ingresos             lo facturado SIN el ISV: el ISV se cobra a
      *                        nombre del SAR y no es del hospital.
-     *   − Medicamentos       el COSTO de los medicamentos y materiales de
-     *                        las cuentas facturadas —lo que mueve
-     *                        inventario—, el que quedó congelado en cada
-     *                        cargo (§8.7-10). Entra también lo consumido
-     *                        dentro de un paquete, que no se cobra aparte
-     *                        pero sí costó.
      *   − Honorarios         los de los MÉDICOS, completos: hoy todo el
      *                        honorario va al médico. El porcentaje que se
      *                        quede el hospital será configuración (pendiente).
@@ -382,10 +371,17 @@ final class ResumenDeFacturacion
      *                        todavía: no se sabe si son del hospital o del
      *                        turno (Mauricio, 11-nov-2026).
      *
-     * ⚠️ Desde el 11-oct bodega recibe sin costo, así que hay cargos sin
-     * costo congelado. No se inventan: se cuentan aparte —cuántos y cuánto
-     * se vendió de ellos— para que quien lea sepa que el resultado de
-     * verdad es MENOR que el que sale.
+     * ─────────────────────────────────────────────────────────────────
+     * SIN COSTO DE MEDICAMENTOS (Mauricio, 7-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Hasta el 7-dic se restaba también el costo de los medicamentos y
+     * materiales. Pero desde el 11-oct bodega recibe sin costo (§9.M8) y
+     * el catálogo está en stock infinito: los productos llevan solo precio
+     * de venta, el renglón salía siempre en L 0.00 con un aviso al lado.
+     * Mauricio: «no debería de estar, ya que no llevan costo, solo precio
+     * de venta». Si un día se vuelve a recibir con costo, se vuelve a
+     * restar aquí.
      *
      * Los honorarios usan la misma regla que «Honorarios por médico»
      * (`ReporteDeHonorarios::soloDeMedicos()` + `soloSinMedico()`): un
@@ -394,70 +390,18 @@ final class ResumenDeFacturacion
      * @param string $facturado lo facturado del período, con ISV
      * @param string $isv el ISV de esas facturas
      *
-     * @return array{ingresos: string, isv: string, medicamentos: array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}, honorarios: array{renglones: int, total: string}, despues_de_medicamentos: string, despues_de_honorarios: string}
+     * @return array{ingresos: string, isv: string, honorarios: array{renglones: int, total: string}, despues_de_honorarios: string}
      */
     private function resultado(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador, string $facturado, string $isv): array
     {
         $ingresos = Decimal::de($facturado)->restar($isv);
-        $medicamentos = $this->medicamentos($desde, $hasta, $sedeId, $pagador);
         $honorarios = $this->honorariosDeMedicos($desde, $hasta, $sedeId, $pagador);
 
-        $despuesDeMedicamentos = $ingresos->restar($medicamentos['costo']);
-        $despuesDeHonorarios = $despuesDeMedicamentos->restar($honorarios['total']);
-
         return [
-            'ingresos'                => $ingresos->redondeado(2),
-            'isv'                     => self::dinero($isv),
-            'medicamentos'            => $medicamentos,
-            'honorarios'              => $honorarios,
-            'despues_de_medicamentos' => $despuesDeMedicamentos->redondeado(2),
-            'despues_de_honorarios'   => $despuesDeHonorarios->redondeado(2),
-        ];
-    }
-
-    /**
-     * Los medicamentos y materiales de las cuentas facturadas: lo vendido
-     * (lo que entró en la factura) y lo que costó (todo lo que salió del
-     * estante para esa cuenta, cobrado aparte o dentro de un paquete).
-     *
-     * Vivos: facturados, o pendientes que nunca se cobran solos (incluido
-     * en la tarifa, gasto del servicio). Lo anulado y su reversa se
-     * cancelan y no entran; un pendiente COBRABLE es un cargo tardío que
-     * va en la factura que sigue, no en esta.
-     *
-     * @return array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}
-     */
-    private function medicamentos(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): array
-    {
-        $deFarmacia = array_values(array_map(
-            fn (TipoItem $tipo): string => $tipo->value,
-            array_filter(TipoItem::cases(), fn (TipoItem $tipo): bool => $tipo->mueveInventario()),
-        ));
-
-        $fila = (array) (DB::table('cargos')
-            ->join('items', 'items.id', '=', 'cargos.item_id')
-            ->whereIn('cargos.cuenta_id', $this->cuentasFacturadas($desde, $hasta, $sedeId, $pagador))
-            ->whereIn('items.tipo', $deFarmacia)
-            ->where(function (Builder $vivos): void {
-                $vivos->where('cargos.estado', EstadoCargo::Facturado->value)
-                    ->orWhere(function (Builder $deUnPaquete): void {
-                        $deUnPaquete->where('cargos.estado', EstadoCargo::Pendiente->value)
-                            ->where('cargos.politica_cargo', '<>', PoliticaCargo::Cobrable->value);
-                    });
-            })
-            ->selectRaw('count(*) as renglones')
-            ->selectRaw("coalesce(sum(cargos.total) filter (where cargos.estado = 'facturado'), 0) as vendido")
-            ->selectRaw('coalesce(sum(cargos.costo_total), 0) as costo')
-            ->selectRaw('count(*) filter (where cargos.costo_total is null) as sin_costo')
-            ->selectRaw("coalesce(sum(cargos.total) filter (where cargos.costo_total is null and cargos.estado = 'facturado'), 0) as vendido_sin_costo")
-            ->first() ?? []);
-
-        return [
-            'renglones'         => (int) ($fila['renglones'] ?? 0),
-            'vendido'           => self::dinero($fila['vendido'] ?? 0),
-            'costo'             => self::dinero($fila['costo'] ?? 0),
-            'sin_costo'         => (int) ($fila['sin_costo'] ?? 0),
-            'vendido_sin_costo' => self::dinero($fila['vendido_sin_costo'] ?? 0),
+            'ingresos'              => $ingresos->redondeado(2),
+            'isv'                   => self::dinero($isv),
+            'honorarios'            => $honorarios,
+            'despues_de_honorarios' => $ingresos->restar($honorarios['total'])->redondeado(2),
         ];
     }
 
@@ -507,14 +451,14 @@ final class ResumenDeFacturacion
     }
 
     /**
-     * A dónde se fueron los ingresos: medicamentos, honorarios de médicos
-     * y lo que queda, cada parte con su porción de los ingresos. Es la
+     * A dónde se fueron los ingresos: honorarios de médicos y lo que
+     * queda, cada parte con su porción de los ingresos. Es la
      * barra de la pantalla y del papel, armada en un solo lugar.
      *
      * Vacío si no hay ingresos o si lo que queda es negativo: una barra no
      * puede dibujar más del todo, y ahí la cascada ya lo dice en rojo.
      *
-     * @param array{ingresos: string, medicamentos: array{costo: string}, honorarios: array{total: string}, despues_de_honorarios: string} $resultado
+     * @param array{ingresos: string, honorarios: array{total: string}, despues_de_honorarios: string} $resultado
      *
      * @return list<array{clave: string, nombre: string, monto: string, parte: string}>
      */
@@ -527,7 +471,6 @@ final class ResumenDeFacturacion
         }
 
         $partes = [
-            ['clave' => 'medicamentos', 'nombre' => 'Medicamentos y materiales', 'monto' => $resultado['medicamentos']['costo']],
             ['clave' => 'honorarios', 'nombre' => 'Honorarios de médicos', 'monto' => $resultado['honorarios']['total']],
             ['clave' => 'queda', 'nombre' => 'Queda', 'monto' => $resultado['despues_de_honorarios']],
         ];
@@ -652,8 +595,8 @@ final class ResumenDeFacturacion
     }
 
     /**
-     * Las cuentas de las facturas emitidas del período: de ellas salen lo
-     * cobrado y el costo.
+     * Las cuentas de las facturas emitidas del período: de ellas sale lo
+     * cobrado.
      */
     private function cuentasFacturadas(string $desde, string $hasta, ?int $sedeId, PagadorDelReporte $pagador): Builder
     {

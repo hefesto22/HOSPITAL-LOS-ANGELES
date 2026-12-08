@@ -6,9 +6,10 @@
     `filament.partials.estilos-de-reporte`):
 
     1. Cuatro cifras arriba: lo facturado, lo que pagaron los pacientes, lo
-       que quedó a crédito de los seguros y lo que queda después de
-       medicamentos y honorarios. Se leen de un vistazo; el resto es el
-       porqué de cada una.
+       que quedó a crédito de los seguros y lo que queda después de los
+       honorarios. Se leen de un vistazo; el resto es el porqué de cada una.
+       Sin costo de medicamentos: los productos llevan solo precio de venta
+       (Mauricio, 7-dic-2026).
     2. Dos por dos, el detalle: lo facturado; lo que ENTRÓ de verdad
        (efectivo, tarjeta y transferencia, con el banco) separado de lo que
        falta cobrar a los seguros (Mauricio, 11-nov-2026: «tiene que haber
@@ -40,7 +41,6 @@
     $cobrado = $resumen['cobrado'];
     $seguros = $resumen['seguros'];
     $resultado = $resumen['resultado'];
-    $medicamentos = $resultado['medicamentos'];
     $honorarios = $resultado['honorarios'];
 
     $dinero = $resumen['dinero'];
@@ -148,17 +148,6 @@
                 </span>
             </div>
         </div>
-
-        @if ($medicamentos['sin_costo'] > 0)
-            <div class="sh-aviso">
-                <span class="sh-aviso-signo" aria-hidden="true">!</span>
-                <span class="sh-aviso-texto">
-                    <strong>{{ $medicamentos['sin_costo'] }} {{ $medicamentos['sin_costo'] === 1 ? 'renglón' : 'renglones' }} de medicamentos sin costo</strong>
-                    —se vendieron en {{ $lempiras($medicamentos['vendido_sin_costo']) }}—.
-                    Entraron sin costo a bodega y no restan nada: lo que queda de verdad es menos.
-                </span>
-            </div>
-        @endif
 
         <div class="rm-dos">
             {{-- 2. Lo facturado --}}
@@ -299,7 +288,7 @@
                 </table>
             </div>
 
-            {{-- 4. Lo que queda: ingresos, menos medicamentos, menos honorarios --}}
+            {{-- 4. Lo que queda: ingresos, menos honorarios --}}
             <div class="sh-panel">
                 <div class="rm-cabeza">
                     <span class="rm-titulo">Lo que queda</span>
@@ -350,20 +339,6 @@
                         </tr>
                         <tr>
                             <td>
-                                <span class="sh-tabla-nombre">Costo de medicamentos y materiales</span>
-                                <span class="sh-tabla-detalle">
-                                    {{ $medicamentos['renglones'] }} {{ $medicamentos['renglones'] === 1 ? 'renglón' : 'renglones' }}
-                                    · se vendieron en {{ $lempiras($medicamentos['vendido']) }}
-                                </span>
-                            </td>
-                            <td class="sh-num rm-resta">{{ $lempiras($medicamentos['costo']) }}</td>
-                        </tr>
-                        <tr class="rm-subtotal">
-                            <td><span class="sh-tabla-nombre">Después de medicamentos</span></td>
-                            <td class="sh-num sh-total">{{ $lempiras($resultado['despues_de_medicamentos']) }}</td>
-                        </tr>
-                        <tr>
-                            <td>
                                 <span class="sh-tabla-nombre">Honorarios de médicos</span>
                                 <span class="sh-tabla-detalle">
                                     {{ $honorarios['renglones'] }} {{ $honorarios['renglones'] === 1 ? 'renglón' : 'renglones' }}
@@ -379,7 +354,7 @@
                         <tr class="rm-de-eso">
                             <td>
                                 <span class="sh-tabla-nombre"><i class="rm-punto rm-dinero-entro"></i>De lo que ya entró</span>
-                                <span class="sh-tabla-detalle">Lo que entró, menos ISV, medicamentos y honorarios</span>
+                                <span class="sh-tabla-detalle">Lo que entró, menos ISV y honorarios</span>
                             </td>
                             <td @class(['sh-num', 'sh-total', 'rm-ojo' => \App\Domain\ValueObjects\Decimal::de($dinero['queda_de_lo_que_entro'])->esNegativo()])>{{ $lempiras($dinero['queda_de_lo_que_entro']) }}</td>
                         </tr>
@@ -453,7 +428,6 @@
 
     <style>
         .rm {
-            --rm-medicamentos: #2a78d6;
             --rm-honorarios: #eb6834;
             --rm-queda: #1baf7a;
             --rm-entro: #1baf7a;
@@ -461,7 +435,6 @@
             --rm-pacientes: #e87ba4;
         }
         .dark .rm {
-            --rm-medicamentos: #3987e5;
             --rm-honorarios: #d95926;
             --rm-queda: #199e70;
             --rm-entro: #199e70;
@@ -522,7 +495,6 @@
             display: flex; align-items: center; min-width: 0; padding: 0 .5rem; border-radius: 4px;
             font-size: .75rem; font-weight: 600; color: #0b0b0b; white-space: nowrap; overflow: hidden;
         }
-        .rm-parte-medicamentos { background: var(--rm-medicamentos); }
         .rm-parte-honorarios { background: var(--rm-honorarios); }
         .rm-parte-queda { background: var(--rm-queda); }
         .rm-dinero-entro { background: var(--rm-entro); }

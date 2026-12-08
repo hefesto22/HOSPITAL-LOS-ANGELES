@@ -4,7 +4,7 @@
 
     Lo mismo que la pantalla y en el mismo orden: las cuatro cifras, lo
     facturado, lo que ENTRÓ de verdad separado de lo que falta cobrar a los
-    seguros, lo que queda después de medicamentos y honorarios —partido en
+    seguros, lo que queda después de los honorarios —partido en
     lo que sale de lo que ya entró y lo que está por cobrar— y lo que quedó
     a crédito de cada seguro. Con
     «Con las facturas», al final van todas, una por una, las anuladas
@@ -26,7 +26,6 @@
     $cobrado = $resumen['cobrado'];
     $seguros = $resumen['seguros'];
     $resultado = $resumen['resultado'];
-    $medicamentos = $resultado['medicamentos'];
     $honorarios = $resultado['honorarios'];
 
     $pendiente = \App\Domain\ValueObjects\Decimal::de($cobrado['pendiente']);
@@ -76,7 +75,6 @@
             --marca-viva: #0ea5e9;
 
             /* La barra del reparto: los tres primeros tonos de la paleta validada. */
-            --parte-medicamentos: #2a78d6;
             --parte-honorarios: #eb6834;
             --parte-queda: #1baf7a;
 
@@ -215,7 +213,6 @@
             display: flex; align-items: center; min-width: 0; padding: 0 1.5mm; border-radius: 1mm;
             font-size: 8px; font-weight: 700; color: #0b0b0b; white-space: nowrap; overflow: hidden;
         }
-        .reparto-medicamentos { background: var(--parte-medicamentos); }
         .reparto-honorarios { background: var(--parte-honorarios); }
         .reparto-queda { background: var(--parte-queda); }
         .dinero-entro { background: var(--dinero-entro); }
@@ -228,11 +225,6 @@
         .punto { display: inline-block; width: 2.2mm; height: 2.2mm; margin-right: 1.2mm; border-radius: .5mm; vertical-align: -.2mm; }
         .reparto-leyenda { display: flex; flex-wrap: wrap; gap: 1mm 5mm; margin-top: 1.5mm; font-size: 8px; color: var(--suave); }
         .reparto-leyenda i { display: inline-block; width: 2.4mm; height: 2.4mm; margin-right: 1.2mm; border-radius: .6mm; vertical-align: -.3mm; }
-
-        .aviso {
-            margin: 3mm 0 0; padding: 2.2mm 3.5mm; border: 1px solid #f59e0b; border-radius: 6px;
-            background: #fffbeb; font-size: 8.6px; color: #78350f;
-        }
 
         .vacio {
             margin: 0; padding: 4mm; border: 1px dashed var(--raya); border-radius: 6px;
@@ -398,7 +390,7 @@
 
         {{-- 4. Lo que queda --}}
         <section class="seccion bloque">
-            <h2 class="titulo-de-seccion">Lo que queda <span>después de medicamentos y honorarios de médicos</span></h2>
+            <h2 class="titulo-de-seccion">Lo que queda <span>después de los honorarios de médicos</span></h2>
 
             @if ($reparto !== [])
                 <div class="reparto" aria-label="A dónde se fueron los ingresos">
@@ -431,17 +423,6 @@
                 <tr class="subtotal"><td>Ingresos</td><td class="num">{{ lempiras($resultado['ingresos']) }}</td></tr>
                 <tr>
                     <td>
-                        Costo de medicamentos y materiales
-                        <span class="debajo">
-                            {{ $medicamentos['renglones'] }} {{ $medicamentos['renglones'] === 1 ? 'renglón' : 'renglones' }}
-                            · se vendieron en {{ lempiras($medicamentos['vendido']) }}
-                        </span>
-                    </td>
-                    <td class="num resta">{{ lempiras($medicamentos['costo']) }}</td>
-                </tr>
-                <tr class="subtotal"><td>Después de medicamentos</td><td class="num">{{ lempiras($resultado['despues_de_medicamentos']) }}</td></tr>
-                <tr>
-                    <td>
                         Honorarios de médicos
                         <span class="debajo">
                             {{ $honorarios['renglones'] }} {{ $honorarios['renglones'] === 1 ? 'renglón' : 'renglones' }}
@@ -460,7 +441,7 @@
                 <tr class="de-eso">
                     <td>
                         <i class="punto dinero-entro"></i>De lo que ya entró
-                        <span class="debajo">Lo que entró, menos ISV, medicamentos y honorarios</span>
+                        <span class="debajo">Lo que entró, menos ISV y honorarios</span>
                     </td>
                     <td class="num fuerte">{{ lempiras($dinero['queda_de_lo_que_entro']) }}</td>
                 </tr>
@@ -472,14 +453,6 @@
                     <td class="num fuerte">{{ lempiras($dinero['queda_por_cobrar']) }}</td>
                 </tr>
             </table>
-
-            @if ($medicamentos['sin_costo'] > 0)
-                <p class="aviso">
-                    <b>{{ $medicamentos['sin_costo'] }} {{ $medicamentos['sin_costo'] === 1 ? 'renglón' : 'renglones' }} de medicamentos sin costo</b>
-                    —se vendieron en {{ lempiras($medicamentos['vendido_sin_costo']) }}—. Entraron sin costo a bodega
-                    y no restan nada: lo que queda de verdad es menos.
-                </p>
-            @endif
         </section>
 
         {{-- 5. Lo que quedó a crédito de cada seguro --}}
@@ -602,8 +575,8 @@
             <p class="nota">
                 Todo sale de las facturas emitidas en el período, por la fecha de la factura; las cuentas abiertas
                 no están. Lo que entró son los recibos de esas cuentas, del día que se hayan recibido; lo de los
-                seguros queda por cobrar hasta que paguen. El costo de los medicamentos es el que quedó guardado en
-                cada renglón al cargarse.
+                seguros queda por cobrar hasta que paguen. No se resta costo de medicamentos: los productos llevan
+                solo precio de venta.
                 @unless ($conFacturas)
                     Las facturas una por una salen con «Con las facturas».
                 @endunless

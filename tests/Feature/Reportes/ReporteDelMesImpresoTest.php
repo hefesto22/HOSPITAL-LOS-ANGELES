@@ -203,28 +203,25 @@ it('el enlace de la pantalla lleva el período que se está viendo, y el modal o
 it('🔴 la barra de a dónde se fueron los ingresos suma el todo, al décimo', function (): void {
     $reparto = ResumenDeFacturacion::repartoDeLosIngresos([
         'ingresos'              => '2250.00',
-        'medicamentos'          => ['costo' => '455.00'],
         'honorarios'            => ['total' => '1300.00'],
-        'despues_de_honorarios' => '495.00',
+        'despues_de_honorarios' => '950.00',
     ]);
 
-    expect(array_column($reparto, 'clave'))->toBe(['medicamentos', 'honorarios', 'queda'])
-        ->and(array_column($reparto, 'monto'))->toBe(['455.00', '1300.00', '495.00'])
-        ->and(array_column($reparto, 'parte'))->toBe(['20.2', '57.8', '22.0']);
-})->note('Los mismos números del golden test del resultado: 455 + 1,300 + 495 = 2,250 de ingresos.');
+    expect(array_column($reparto, 'clave'))->toBe(['honorarios', 'queda'])
+        ->and(array_column($reparto, 'monto'))->toBe(['1300.00', '950.00'])
+        ->and(array_column($reparto, 'parte'))->toBe(['57.8', '42.2']);
+})->note('Los mismos números del golden test del resultado: 1,300 + 950 = 2,250 de ingresos. Sin costo de medicamentos (7-dic-2026).');
 
 it('sin ingresos, o si lo que queda es negativo, no hay barra', function (): void {
     $sinIngresos = ResumenDeFacturacion::repartoDeLosIngresos([
         'ingresos'              => '0.00',
-        'medicamentos'          => ['costo' => '0.00'],
         'honorarios'            => ['total' => '0.00'],
         'despues_de_honorarios' => '0.00',
     ]);
 
     $enRojo = ResumenDeFacturacion::repartoDeLosIngresos([
         'ingresos'              => '1000.00',
-        'medicamentos'          => ['costo' => '800.00'],
-        'honorarios'            => ['total' => '500.00'],
+        'honorarios'            => ['total' => '1300.00'],
         'despues_de_honorarios' => '-300.00',
     ]);
 

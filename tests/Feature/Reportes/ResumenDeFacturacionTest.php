@@ -214,7 +214,7 @@ function unMesParaElReporte(): array
  *     anuladas: array{cuantas: int, total: string},
  *     cobrado: array{total: string, recibos: int, pendiente: string, formas: list<array{forma: string, etiqueta: string, monto: string, recibos: int, bancos: list<array{banco: string, monto: string}>}>},
  *     seguros: list<array{convenio_id: int, nombre: string, facturas: int, facturado: string, a_credito: string, copago: string, plazo: string}>,
- *     resultado: array{ingresos: string, isv: string, medicamentos: array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}, honorarios: array{renglones: int, total: string}, despues_de_medicamentos: string, despues_de_honorarios: string},
+ *     resultado: array{ingresos: string, isv: string, honorarios: array{renglones: int, total: string}, despues_de_honorarios: string},
  *     dinero: array{entro: string, por_cobrar_seguros: string, por_cobrar_pacientes: string, queda_de_lo_que_entro: string, queda_por_cobrar: string}
  * }
  */
@@ -330,7 +330,6 @@ it('un mes sin movimiento da ceros, no errores', function (): void {
         ->and($reporte['cobrado']['formas'])->toHaveCount(3)
         ->and($reporte['seguros'])->toBe([])
         ->and($reporte['resultado']['ingresos'])->toBe('0.00')
-        ->and($reporte['resultado']['medicamentos']['costo'])->toBe('0.00')
         ->and($reporte['resultado']['honorarios']['total'])->toBe('0.00')
         ->and($reporte['resultado']['despues_de_honorarios'])->toBe('0.00')
         ->and($reporte['dinero']['entro'])->toBe('0.00')
@@ -340,26 +339,22 @@ it('un mes sin movimiento da ceros, no errores', function (): void {
 
 /*
  * ─────────────────────────────────────────────────────────────────────
- * LO QUE QUEDA DESPUÉS DE MEDICAMENTOS Y HONORARIOS (11-nov-2026)
+ * LO QUE QUEDA DESPUÉS DE LOS HONORARIOS (11-nov-2026; 7-dic-2026)
  * ─────────────────────────────────────────────────────────────────────
+ *
+ * Desde el 7-dic no se resta el costo de los medicamentos: los productos
+ * llevan solo precio de venta (Mauricio). Los renglones de medicamentos
+ * con costo siguen en el mes a propósito: prueban que no restan nada.
  *
  *   Factura de ANA MEJIA (de verdad, por el emisor)   1,000.00  honorario
  *   Factura de la cuenta de piso (a mano)             1,265.00  ISV 15.00
- *     · medicamento  500.00   costo 320.00
- *     · insumo       150.00   costo  90.00
- *     · medicamento  200.00   SIN costo
- *     · medicamento dentro del paquete, 0.00, costo 45.00  → cuesta
- *     · medicamento anulado,  costo 60.00                  → no
- *     · medicamento tardío (va en la que sigue), costo 50  → no
+ *     · medicamentos e insumo, con costo y sin él         → no restan
  *     · honorario de médico sin médico  300.00             → resta
  *     · honorario del personal          250.00             → no, todavía
- *   Factura anulada, cuenta abierta y factura del mes pasado, con
- *   medicamentos que costaron 500, 1,000 y 700               → no
+ *   Factura anulada, cuenta abierta y factura del mes pasado  → no
  *
  *   Facturado 2,265.00 − ISV 15.00 = ingresos 2,250.00
- *   − costo de medicamentos 455.00 (320 + 90 + 45) = 1,795.00
- *   − honorarios de médicos 1,300.00 (1,000 + 300) = 495.00
- *   Sin costo: 1 renglón, vendido en 200.00.
+ *   − honorarios de médicos 1,300.00 (1,000 + 300) = 950.00
  *
  * Los renglones de la factura a mano no suman su total: aquí se prueba la
  * cuenta del reporte, no el emisor.
@@ -467,27 +462,19 @@ function elResultadoDelMes(): void
     renglonParaElReporte($delMesPasado, unMedicamentoParaElReporte(), '800.00', '700.00');
 }
 
-it('🔴 ingresos sin ISV, después de medicamentos y después de honorarios de médicos, al centavo', function (): void {
+it('🔴 ingresos sin ISV y después de honorarios de médicos, al centavo; el costo de medicamentos no se resta', function (): void {
     elResultadoDelMes();
 
     expect(elReporteDeEsteMes()['resultado'])->toBe([
-        'ingresos'     => '2250.00',
-        'isv'          => '15.00',
-        'medicamentos' => [
-            'renglones'         => 4,
-            'vendido'           => '850.00',
-            'costo'             => '455.00',
-            'sin_costo'         => 1,
-            'vendido_sin_costo' => '200.00',
-        ],
+        'ingresos'   => '2250.00',
+        'isv'        => '15.00',
         'honorarios' => [
             'renglones' => 2,
             'total'     => '1300.00',
         ],
-        'despues_de_medicamentos' => '1795.00',
-        'despues_de_honorarios'   => '495.00',
+        'despues_de_honorarios' => '950.00',
     ]);
-})->note('El ISV es del SAR. Lo del paquete costó aunque no se cobre aparte. El honorario del personal no se resta todavía, y el del médico va completo.');
+})->note('El ISV es del SAR. Los medicamentos con costo están en el mes y no restan (7-dic-2026). El honorario del personal no se resta todavía, y el del médico va completo.');
 
 it('🔴 lo que queda se parte en lo que sale de lo que ya entró y lo que está por cobrar, y puede ser negativo', function (): void {
     elResultadoDelMes();
@@ -499,23 +486,23 @@ it('🔴 lo que queda se parte en lo que sale de lo que ya entró y lo que está
      * (`abonarle()`): no es plata que se pueda decir por dónde entró, y no
      * suma. Entró solo el recibo de 500.00 de la cuenta de piso.
      *
-     *   de lo que entró  500.00 − 15.00 − 455.00 − 1,300.00 = −1,270.00
-     *   por cobrar       2,265.00 − 500.00                  =  1,765.00
-     *                                                           ─────────
-     *                                                              495.00
+     *   de lo que entró  500.00 − 15.00 − 1,300.00 = −815.00
+     *   por cobrar       2,265.00 − 500.00         = 1,765.00
+     *                                                ────────
+     *                                                  950.00
      */
     expect($reporte['dinero'])->toBe([
         'entro'                 => '500.00',
         'por_cobrar_seguros'    => '0.00',
         'por_cobrar_pacientes'  => '1765.00',
-        'queda_de_lo_que_entro' => '-1270.00',
+        'queda_de_lo_que_entro' => '-815.00',
         'queda_por_cobrar'      => '1765.00',
     ])->and(
         Decimal::de($reporte['dinero']['queda_de_lo_que_entro'])
             ->sumar($reporte['dinero']['queda_por_cobrar'])
             ->redondeado(2)
     )->toBe($reporte['resultado']['despues_de_honorarios']);
-})->note('Negativo quiere decir que lo que ya entró no alcanzó para lo que costó el mes: el hospital está poniendo plata mientras le pagan.');
+})->note('Negativo quiere decir que lo que ya entró no alcanzó para los honorarios del mes: el hospital está poniendo plata mientras le pagan.');
 
 it('la barra de lo que entró y lo que falta suma el todo, al décimo', function (): void {
     unMesParaElReporte();
@@ -571,7 +558,7 @@ it('🔴 los honorarios que resta son los mismos que dice «Honorarios por médi
  *     anuladas: array{cuantas: int, total: string},
  *     cobrado: array{total: string, recibos: int, pendiente: string, formas: list<array{forma: string, etiqueta: string, monto: string, recibos: int, bancos: list<array{banco: string, monto: string}>}>},
  *     seguros: list<array{convenio_id: int, nombre: string, facturas: int, facturado: string, a_credito: string, copago: string, plazo: string}>,
- *     resultado: array{ingresos: string, isv: string, medicamentos: array{renglones: int, vendido: string, costo: string, sin_costo: int, vendido_sin_costo: string}, honorarios: array{renglones: int, total: string}, despues_de_medicamentos: string, despues_de_honorarios: string},
+ *     resultado: array{ingresos: string, isv: string, honorarios: array{renglones: int, total: string}, despues_de_honorarios: string},
  *     dinero: array{entro: string, por_cobrar_seguros: string, por_cobrar_pacientes: string, queda_de_lo_que_entro: string, queda_por_cobrar: string}
  * }
  */
@@ -655,7 +642,7 @@ it('🔴 de un seguro: solo sus facturas, lo que pagaron sus pacientes y lo que 
         ->and($reporte['dinero']['por_cobrar_seguros'])->toBe('1200.00');
 })->note('Efectivo 200.00 de la primera y el anticipo de 100.00 de la segunda.');
 
-it('🔴 el costo de medicamentos y los honorarios también son solo de las facturas elegidas', function (): void {
+it('🔴 los honorarios también son solo de las facturas elegidas', function (): void {
     elResultadoDelMes();
 
     $particulares = elReporteDeEsteMesDe(PagadorDelReporte::PARTICULARES)['resultado'];
@@ -663,8 +650,6 @@ it('🔴 el costo de medicamentos y los honorarios también son solo de las fact
 
     expect($particulares)->toBe(elReporteDeEsteMes()['resultado'])
         ->and($seguros['ingresos'])->toBe('0.00')
-        ->and($seguros['medicamentos']['renglones'])->toBe(0)
-        ->and($seguros['medicamentos']['costo'])->toBe('0.00')
         ->and($seguros['honorarios'])->toBe(['renglones' => 0, 'total' => '0.00'])
         ->and($seguros['despues_de_honorarios'])->toBe('0.00');
 })->note('En ese mes todo es de contado: la de ANA con el convenio CONTADO y la de piso sin convenio. Con «Seguros» no queda nada que restar.');
