@@ -92,11 +92,11 @@ function facturaDelReporteImpreso(int $correlativo, string $total, string $clien
     ]);
 }
 
-it('🔴 solo dirección y auditoría imprimen el reporte del mes', function (): void {
+it('🔴 solo dirección, auditoría y reportes imprimen el reporte del mes', function (): void {
     foreach (array_keys(RoleSeeder::ROLES) as $rol) {
         imprimeElReporteDelMesComo($rol);
 
-        $esperado = in_array($rol, ['direccion', 'auditoria'], true) ? 200 : 403;
+        $esperado = in_array($rol, ['direccion', 'auditoria', 'reportes'], true) ? 200 : 403;
 
         test()->get(route('reportes.mes'))->assertStatus($esperado);
         test()->get(route('reportes.mes', ['facturas' => 1]))->assertStatus($esperado);

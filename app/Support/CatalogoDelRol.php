@@ -185,7 +185,11 @@ final class CatalogoDelRol
         $restringidos = array_values(array_filter(array_keys($mapa), 'is_string'));
 
         foreach ($usuario->getRoleNames() as $rol) {
-            if (is_string($rol) && ! in_array($rol, $restringidos, true)) {
+            /*
+             * «reportes» y los que se suman no cuentan: no cargan ni
+             * trabajan en un estante (`RolesQueSeSuman`).
+             */
+            if (is_string($rol) && ! in_array($rol, $restringidos, true) && ! RolesQueSeSuman::esUno($rol)) {
                 return true;
             }
         }

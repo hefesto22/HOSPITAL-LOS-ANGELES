@@ -645,6 +645,31 @@ class MatrizDePermisosSeeder extends Seeder
             'Conteo' => ['ViewAny', 'View', 'Create', 'Update'],
             'Ajuste' => ['ViewAny', 'View', 'Create'],
         ],
+
+        /*
+         * ─────────────────────────────────────────────────────────────
+         * REPORTES: UN ROL QUE SE SUMA (7-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * La doctora pidió que Ruth Cruz, que es de caja, vea los
+         * reportes porque le ayuda con el cierre y las planillas. Dárselo
+         * a `caja` se lo daba también a las otras cajeras; un permiso
+         * suelto puesto en el panel no queda en ninguna parte. Es un rol
+         * que se le agrega a la persona encima del suyo, desde Usuarios.
+         *
+         * Solo lectura: los tres reportes. «Consumo de productos» pide
+         * ver almacenes y ver cargos (`ConsumoDeProductos::canAccess()`);
+         * ver cargos no deja cargar nada (eso es `Create:Cargo`).
+         *
+         * No amplía lo que el otro rol carga ni dónde trabaja:
+         * `sihla.inventario.roles_que_se_suman`.
+         */
+        'reportes' => [
+            'ReporteDelMes'       => ['View'],
+            'HonorariosPorMedico' => ['View'],
+            'Almacen'             => ['ViewAny'],
+            'Cargo'               => ['ViewAny'],
+        ],
     ];
 
     public function run(): void

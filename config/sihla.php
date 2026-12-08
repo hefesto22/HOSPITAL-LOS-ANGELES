@@ -427,6 +427,14 @@ return [
          * sigue en las dos listas por el histórico: los almacenes que
          * nacieron antes de partir los estantes conservan ese tipo.
          */
+        /*
+         * Los roles que se SUMAN encima de otro (7-dic-2026): no cuentan
+         * para «este usuario tiene un rol sin restricción». Sin esto, a un
+         * laboratorista con «reportes» le quedaba el catálogo y los
+         * estantes abiertos, porque «reportes» no está en los mapas.
+         */
+        'roles_que_se_suman' => ['reportes'],
+
         'almacenes_por_rol' => [
             'bodega'   => ['almacen_unico', 'bodega_central', 'stock_de_servicio'],
             'farmacia' => ['almacen_unico', 'farmacia_venta', 'farmacia_interna'],
@@ -940,6 +948,7 @@ return [
             'admision'         => [],
             'enfermeria'       => [],
             'medico'           => [],
+            'reportes'         => [],
         ],
     ],
 

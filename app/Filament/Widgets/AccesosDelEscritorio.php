@@ -59,6 +59,7 @@ class AccesosDelEscritorio extends Widget
         'imagenes'         => 'Imágenes',
         'bodega'           => 'Bodega',
         'auditoria'        => 'Auditoría',
+        'reportes'         => 'Reportes',
     ];
 
     public static function canView(): bool

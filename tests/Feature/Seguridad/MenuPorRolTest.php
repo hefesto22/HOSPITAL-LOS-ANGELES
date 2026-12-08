@@ -136,21 +136,21 @@ it('🔴 rangos de CAI: solo direccion y auditoria, y caja tampoco', function ()
     expect(RangoCaiResource::canCreate())->toBeFalse();
 })->note('Mauricio, 22-oct-2026: «rangos de CAI solo debería poder verlo administrador y super admin». Caja lo veía para saber por qué no le dejaba facturar; eso ahora está en su escritorio («Facturas que quedan»). Auditoría lo lee, como los convenios: revisar con qué CAI se facturó es su trabajo.');
 
-it('🔴 honorarios por medico: solo direccion y auditoria, y caja tampoco', function (): void {
+it('🔴 honorarios por medico: solo direccion, auditoria y reportes, y caja tampoco', function (): void {
     foreach (array_keys(RoleSeeder::ROLES) as $rol) {
         entraAlMenuComo($rol);
 
-        expect(HonorariosPorMedico::canAccess())->toBe(in_array($rol, ['direccion', 'auditoria'], true), $rol);
+        expect(HonorariosPorMedico::canAccess())->toBe(in_array($rol, ['direccion', 'auditoria', 'reportes'], true), $rol);
     }
 })->note('Mauricio, 31-oct-2026: «honorarios por médico no deberían poder verlo las cajeras». La pantalla pedía ver médicos y ver cargos, y caja tiene los dos para cargar el honorario. Ahora tiene su propio permiso, que crea la matriz.');
 
-it('🔴 el reporte del mes: solo direccion y auditoria', function (): void {
+it('🔴 el reporte del mes: solo direccion, auditoria y reportes', function (): void {
     foreach (array_keys(RoleSeeder::ROLES) as $rol) {
         entraAlMenuComo($rol);
 
-        expect(ReporteDelMes::canAccess())->toBe(in_array($rol, ['direccion', 'auditoria'], true), $rol);
+        expect(ReporteDelMes::canAccess())->toBe(in_array($rol, ['direccion', 'auditoria', 'reportes'], true), $rol);
     }
-})->note('Dice cuánto vende el hospital y cuánto le deben los seguros: no es trabajo del turno de caja.');
+})->note('Dice cuánto vende el hospital y cuánto le deben los seguros: no es trabajo del turno de caja. Quien ayuda con el cierre lleva además el rol «reportes» (7-dic-2026).');
 
 /*
 |--------------------------------------------------------------------------

@@ -74,6 +74,7 @@ Facturación electrónica en línea con el SAR (sí se deja el punto de extensi�
 | `imagenes` | Técnico radiólogo / radiólogo | Ejecuta estudio, informa, adjunta enlace PACS | Facturar, editar la orden |
 | `bodega` | Almacén central | Entradas, traslados, conteos, ajustes con motivo | Vender, dispensar a paciente, ver expediente |
 | `auditoria` | Auditoría médica / privacidad | Lee bitácoras, revisa break-the-glass, audita glosas | Escribir en expediente, facturar |
+| `reportes` | *(7-dic-2026)* Se **suma** a otro rol: quien ayuda con cierres y planillas (Ruth Cruz, de caja) | Ve Reporte del mes, Honorarios por médico y Consumo de productos | Nada más: no amplía lo que su otro rol carga ni en qué estantes trabaja (`RolesQueSeSuman`) |
 
 **La matriz de roles del seeder es la única fuente de verdad**, nunca ajustes manuales en el panel. Y la autorización no es solo rol: es **rol + relación de atención + sede + turno** (§9.L).
 

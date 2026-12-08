@@ -79,9 +79,9 @@ it('crea los roles del hospital', function (): void {
         expect($existentes)->toContain($rol);
     }
 
-    expect($esperados)->toHaveCount(11)
+    expect($esperados)->toHaveCount(12)
         ->and($existentes)->toContain('super_admin');
-})->note('Once roles del hospital —los diez del §1.4 más consulta externa (12-oct-2026)— y super_admin, que es de soporte y no del hospital.');
+})->note('Doce roles del hospital —los diez del §1.4, consulta externa (12-oct-2026) y «reportes», que se suma encima de otro (7-dic-2026)— y super_admin, que es de soporte y no del hospital.');
 
 it('deja entrar al panel a un usuario activo con rol operativo', function (): void {
     /** @var User $medico */

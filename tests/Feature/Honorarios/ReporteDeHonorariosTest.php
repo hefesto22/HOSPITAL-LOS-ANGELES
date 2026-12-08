@@ -212,13 +212,13 @@ it('el reporte de un médico sin honorarios en el período sale en cero, sin err
         ->and($reporte['total'])->toBe('L. 0.00');
 });
 
-it('🔴 solo dirección y auditoría imprimen: ni el general ni el de un médico', function (): void {
+it('🔴 solo dirección, auditoría y reportes imprimen: ni el general ni el de un médico', function (): void {
     $medico = Medico::factory()->create();
 
     foreach (array_keys(RoleSeeder::ROLES) as $rol) {
         imprimeComo($rol);
 
-        $esperado = in_array($rol, ['direccion', 'auditoria'], true) ? 200 : 403;
+        $esperado = in_array($rol, ['direccion', 'auditoria', 'reportes'], true) ? 200 : 403;
 
         test()->get(route('honorarios.reporte'))->assertStatus($esperado);
         test()->get(route('honorarios.reporte.medico', ['medico' => $medico->id]))->assertStatus($esperado);

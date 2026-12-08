@@ -10,7 +10,8 @@ use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
- * Los once roles reales del hospital (§1.4).
+ * Los roles reales del hospital (§1.4): once que dicen qué hace cada quien
+ * y uno, «reportes», que se SUMA encima de otro (7-dic-2026).
  *
  * ⚠️ ESTE ARCHIVO ES LA ÚNICA FUENTE DE VERDAD DE LOS ROLES.
  * Nunca se crean ni se ajustan roles a mano en el panel: un permiso dado
@@ -44,6 +45,7 @@ class RoleSeeder extends Seeder
         'imagenes'         => 'Técnico radiólogo / radiólogo: ejecuta estudio, informa, adjunta enlace PACS. NO factura ni edita la orden.',
         'bodega'           => 'Almacén central: entradas, traslados, conteos, ajustes con motivo. NO vende, no dispensa a paciente, no ve expediente.',
         'auditoria'        => 'Auditoría médica y de privacidad: lee bitácoras, revisa break-the-glass, audita glosas. NO escribe en expediente ni factura.',
+        'reportes'         => 'Se SUMA a otro rol (ej. caja): Reporte del mes, Honorarios por médico y Consumo de productos, solo lectura. Para quien ayuda con cierres y planillas. NO cambia lo que su otro rol puede cargar ni en qué estantes trabaja.',
     ];
 
     public function run(): void
