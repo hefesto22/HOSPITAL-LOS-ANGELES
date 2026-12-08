@@ -176,8 +176,8 @@ class Cuenta extends Model
     }
 
     /**
-     * La cuenta leída como documento: un renglón por producto y por
-     * persona que lo entregó.
+     * La cuenta leída como documento: un renglón por producto, lo haya
+     * entregado quien lo haya entregado.
      *
      * ─────────────────────────────────────────────────────────────────
      * POR QUÉ AGRUPADA Y NO CARGO POR CARGO
@@ -186,20 +186,21 @@ class Cuenta extends Model
      * Enfermería entrega cuando toca, no una sola vez. Diez mililitros a
      * las ocho y cinco a las once son dos cargos —y así tienen que quedar,
      * cada uno con su movimiento de kardex y su lote— pero en la pantalla
-     * son un solo renglón de quince, porque los dio la misma persona.
+     * son un solo renglón de quince.
      *
-     * Cuando entra el turno siguiente y da veinte, ahí sí abre renglón
-     * nuevo: **quién le dio qué a este paciente** es la pregunta que se
-     * hace en el cambio de turno, y un renglón de treinta y cinco la
-     * borra.
+     * Y si el turno siguiente da veinte, el renglón pasa a treinta y cinco
+     * (dirección, 7-dic-2026: «si lo agregan dos personas distintas crea
+     * una nueva línea y eso no debe pasar; eso queda en la bitácora»).
+     * Hasta ese día cada persona abría su renglón; quién dio qué se lee
+     * ahora en la bitácora de la cuenta, que tiene cada entrega con su
+     * hora y su nombre.
      *
      * ⚠️ En orden ALFABÉTICO (dirección, 7-dic-2026: «que se listen en
      * orden alfabético, en la lista y al imprimir»), igual que la factura
-     * (`NormalizadorDeTexto::compararAlfabetico`). Lo mismo con dos
-     * renglones del mismo producto: van por el PRIMER cargo de cada
-     * grupo, no por el último, así el del turno A queda antes que el del
-     * turno B aunque el A agregue otra dosis después. Lo nuevo entra en
-     * su letra y lo demás no se mueve.
+     * (`NormalizadorDeTexto::compararAlfabetico`). Dos renglones con el
+     * mismo texto —el precio o el descuento cambiaron a mitad de la
+     * cuenta— van por el PRIMER cargo de cada uno. Lo nuevo entra en su
+     * letra y lo demás no se mueve.
      *
      * 🔴 Se muestran las líneas VIVAS. Rehacer una línea para aplicarle el
      * descuento deja tres filas que suman cero entre ellas; esto es el
@@ -244,7 +245,6 @@ class Cuenta extends Model
              */
             ->groupBy(fn (Cargo $cargo): string => implode('|', [
                 $cargo->texto,
-                (string) ($cargo->created_by ?? 0),
                 $cargo->precio_unitario,
                 /*
                  * La cobertura entra por la misma razón que el precio: si

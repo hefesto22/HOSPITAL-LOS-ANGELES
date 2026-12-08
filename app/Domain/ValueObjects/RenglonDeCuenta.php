@@ -14,7 +14,7 @@ use Illuminate\Support\Collection;
  * Un renglón de la cuenta tal como se lee, que NO es un cargo.
  *
  * ─────────────────────────────────────────────────────────────────────
- * DIEZ Y CINCO SON QUINCE, PERO SOLO SI LOS DIO LA MISMA PERSONA
+ * DIEZ Y CINCO SON QUINCE, LOS DÉ QUIEN LOS DÉ
  * ─────────────────────────────────────────────────────────────────────
  *
  * Enfermería no entrega una vez: entrega cuando toca. En un turno, el
@@ -22,10 +22,12 @@ use Illuminate\Support\Collection;
  * de ACETAMINOFEN no se puede revisar — que es justo para lo que existe
  * esa pantalla.
  *
- * Pero sumar TODO tampoco sirve. Si el turno A dio 15 ml y el turno B dio
- * 20, un solo renglón de 35 ml borra la única pregunta que se hace en el
- * cambio de turno: **quién le dio qué a este paciente.** Por eso se agrupa
- * por persona: lo de uno se suma, lo del siguiente abre renglón nuevo.
+ * Hasta el 7-dic-2026 se sumaba solo lo de una misma persona, y el turno
+ * siguiente abría renglón nuevo. La dirección lo pidió junto: «si lo
+ * agregan dos personas distintas crea una nueva línea y eso no debe
+ * pasar; eso queda en la bitácora». Quién dio qué se sigue leyendo en la
+ * bitácora de la cuenta, entrega por entrega; el renglón nombra a
+ * quienes lo cargaron (`quien`) y la ✕ dice quién puso la última.
  *
  * ─────────────────────────────────────────────────────────────────────
  * ⚠️ ESTO NO TOCA LA BASE. AGRUPA AL LEER.
@@ -41,7 +43,7 @@ use Illuminate\Support\Collection;
  * LA LLAVE ES LARGA A PROPÓSITO
  * ─────────────────────────────────────────────────────────────────────
  *
- * Se agrupa por texto + quién + precio + descuento por unidad, y no solo
+ * Se agrupa por texto + precio + cobertura + descuento por unidad, y no solo
  * por producto. El texto ya trae el lote, así que dos lotes distintos no
  * se mezclan. Y si el precio o el descuento cambiaron a mitad de la
  * cuenta, los dos cargos NO se pueden sumar sin mentir: la multiplicación
@@ -132,7 +134,7 @@ final readonly class RenglonDeCuenta
                 : $primero->precio_unitario,
             descuento: $descuento,
             total: $total,
-            quien: $primero->createdBy?->name,
+            quien: self::quienesLoCargaron($cargos),
             /*
              * `array_values` y no `->values()->all()`: los dos devuelven
              * lo mismo en tiempo de ejecución, pero solo el primero le
@@ -148,6 +150,33 @@ final readonly class RenglonDeCuenta
             unidad: $porEnvase ? $comoSeCobro['presentacion']->unidad->codigo : null,
             bruto: $bruto,
         );
+    }
+
+    /**
+     * Quiénes cargaron el renglón: uno se nombra, dos se nombran los dos,
+     * y de tres para arriba el primero y cuántos más. El detalle de cada
+     * entrega está en la bitácora.
+     *
+     * @param Collection<int, Cargo> $cargos
+     */
+    private static function quienesLoCargaron(Collection $cargos): ?string
+    {
+        $nombres = [];
+
+        foreach ($cargos as $cargo) {
+            $nombre = $cargo->createdBy?->name;
+
+            if (is_string($nombre) && ! in_array($nombre, $nombres, true)) {
+                $nombres[] = $nombre;
+            }
+        }
+
+        return match (count($nombres)) {
+            0       => null,
+            1       => $nombres[0],
+            2       => $nombres[0].' y '.$nombres[1],
+            default => $nombres[0].' y '.(count($nombres) - 1).' más',
+        };
     }
 
     /**
@@ -343,5 +372,14 @@ final readonly class RenglonDeCuenta
     public function pideMotivoParaQuitar(?int $usuario): bool
     {
         return $this->ultimaEntrega()?->pideMotivoParaQuitar($usuario) === true;
+    }
+
+    /**
+     * Quién puso la entrega que quita la ✕: en un renglón de dos turnos
+     * no es lo mismo que `quien`, que los nombra a todos.
+     */
+    public function quienPusoLaUltima(): ?string
+    {
+        return $this->ultimaEntrega()?->createdBy?->name;
     }
 }

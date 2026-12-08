@@ -79,7 +79,13 @@ final class GastosDelServicio
      */
     public function descontar(Cargo $cargo, Item $examen, ?Cargo $original = null): void
     {
-        if ($original instanceof Cargo) {
+        /*
+         * La línea rehecha IGUAL gasta lo mismo que la original. Si la
+         * cantidad cambió —el − de la lista (7-dic-2026): tres horas de
+         * oxígeno pasan a dos— se gasta de nuevo, por la cantidad nueva.
+         * La original ya devolvió lo suyo al anularse.
+         */
+        if ($original instanceof Cargo && Decimal::de($original->cantidad)->igualA($cargo->cantidad)) {
             $this->repetir($cargo, $original);
 
             return;

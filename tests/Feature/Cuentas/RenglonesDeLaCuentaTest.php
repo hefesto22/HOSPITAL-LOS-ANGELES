@@ -14,14 +14,14 @@ use App\Models\User;
  * CÓMO SE LEE LA CUENTA MIENTRAS SE ARMA.
  *
  * ─────────────────────────────────────────────────────────────────────
- * DIEZ Y CINCO SON QUINCE, PERO SOLO SI LOS DIO LA MISMA PERSONA
+ * DIEZ Y CINCO SON QUINCE, LOS DÉ QUIEN LOS DÉ
  * ─────────────────────────────────────────────────────────────────────
  *
  * Enfermería entrega cuando toca, no una sola vez. Una cuenta con doce
  * renglones de ACETAMINOFEN no se puede revisar, y esa pantalla existe
- * para revisarse. Pero sumar todo tampoco sirve: si el turno A dio 15 ml
- * y el turno B dio 20, un renglón de 35 borra la única pregunta que se
- * hace en el cambio de turno — **quién le dio qué a este paciente**.
+ * para revisarse. Desde el 7-dic-2026 tampoco se separa por persona: el
+ * turno A y el turno B suman en el mismo renglón, y quién dio qué queda
+ * en la bitácora de la cuenta.
  *
  * ⚠️ Nada de esto toca la base. Los cargos siguen siendo uno por entrega,
  * cada uno con su movimiento de kardex y su lote. Se agrupa AL LEER.
@@ -57,10 +57,10 @@ it('🔴 dos entregas de la misma persona son un solo renglon', function (): voi
         ->and($renglones->first()?->cuantasEntregas())->toBe(2);
 })->note('🔴 Los dos cargos siguen existiendo en la base, cada uno con su hora y su lote. Fusionarlos de verdad rompería el kardex append-only y borraría de qué lote salió cada mililitro: los 10 pueden venir de un lote y los 5 del siguiente.');
 
-it('🔴 el turno siguiente abre renglon nuevo', function (): void {
+it('🔴 lo que dan dos personas es un solo renglon, y nombra a las dos', function (): void {
     $cuenta = unaCuentaConCargos();
-    $turnoA = User::factory()->create();
-    $turnoB = User::factory()->create();
+    $turnoA = User::factory()->create(['name' => 'ENFERMERA TURNO A']);
+    $turnoB = User::factory()->create(['name' => 'ENFERMERA TURNO B']);
 
     entrega($cuenta, $turnoA, '10.0000');
     entrega($cuenta, $turnoA, '5.0000');
@@ -68,11 +68,13 @@ it('🔴 el turno siguiente abre renglon nuevo', function (): void {
 
     $renglones = $cuenta->renglonesVivos();
 
-    expect($renglones)->toHaveCount(2)
-        ->and($renglones->first()?->cantidad->redondeado(0))->toBe('15')
-        ->and($renglones->last()?->cantidad->redondeado(0))->toBe('20')
+    expect($renglones)->toHaveCount(1)
+        ->and($renglones->first()?->cantidad->redondeado(0))->toBe('35')
+        ->and($renglones->first()?->cuantasEntregas())->toBe(3)
+        ->and($renglones->first()?->quien)->toBe('ENFERMERA TURNO A y ENFERMERA TURNO B')
+        ->and($renglones->first()?->quienPusoLaUltima())->toBe('ENFERMERA TURNO B')
         ->and($cuenta->laCargaMasDeUno())->toBeTrue();
-})->note('🔴 Es el pedido textual: «turno A 10 de jarabe, después otros 5, eso se toma como 15; viene turno B y da 20, entonces otra línea de 20». En la factura se amontonará todo — eso es otra vista.');
+})->note('Dirección, 7-dic-2026: «si lo agregan dos personas distintas crea una nueva línea y eso no debe pasar; eso queda en la bitácora». Antes el turno B abría renglón de 20.');
 
 it('con una sola persona no hace falta decir quien cargo', function (): void {
     $cuenta = unaCuentaConCargos();
@@ -141,4 +143,4 @@ it('🔴 la cuenta se lee en orden alfabetico, sin tildes y con los numeros en o
 
     expect($cuenta->renglonesVivos()->map(fn (RenglonDeCuenta $renglon): string => $renglon->texto)->all())
         ->toBe(['ÁCIDO TRANEXAMICO', 'JERINGA 3CC', 'JERINGA 10CC', 'SUERO FISIOLOGICO']);
-})->note('Dirección, 7-dic-2026: «que se listen en orden alfabético, en la lista y al imprimir». El mismo producto de dos turnos sigue en el orden en que entró.');
+})->note('Dirección, 7-dic-2026: «que se listen en orden alfabético, en la lista y al imprimir».');

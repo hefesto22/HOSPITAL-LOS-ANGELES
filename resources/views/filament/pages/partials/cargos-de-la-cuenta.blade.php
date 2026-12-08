@@ -22,6 +22,7 @@
 @php($cuenta = $cuenta ?? null)
 @php($usuario = $usuario ?? null)
 @php($cargoAQuitar = $cargoAQuitar ?? null)
+@php($restando = $restando ?? false)
 {{--
     Lo que esta área carga, y por lo tanto lo que puede quitar: laboratorio
     sus exámenes, consulta externa sus consultas. `null` es sin restricción.
@@ -69,11 +70,11 @@
                 scroll, adentro de un modal con scroll, era leer por una
                 rendija. Abierto, crece y el que se desplaza es el modal.
             --}}
-            <div
-                class="sihla-factura-cuerpo {{ $this->paqueteAbierto ? 'sihla-factura-cuerpo-libre' : '' }}"
-                x-data
-                x-init="$el.scrollTop = $el.scrollHeight"
-            >
+            {{--
+                Arranca arriba (7-dic-2026): con la lista en orden
+                alfabético lo último que se cargó ya no está al final.
+            --}}
+            <div class="sihla-factura-cuerpo {{ $this->paqueteAbierto ? 'sihla-factura-cuerpo-libre' : '' }}">
                 {{--
                     Anchos fijos (11-nov-2026): con el ancho automático cada
                     renglón nuevo movía las columnas —«Cant.» saltaba de
@@ -101,6 +102,8 @@
                             @php($deQuien = $renglon->deQuien())
                             @php($porcentaje = $renglon->porcentajeDeDescuento())
                             @php($regimen = $renglon->regimenQueSeDice())
+                            @php($masYMenos = $paquete === null && $tipo !== \App\Domain\Enums\TipoItem::Honorario && $renglon->sePuedeQuitar() && $renglon->esDeLosTipos($tiposDelArea))
+                            @php($idUltima = $renglon->ultimaEntrega()?->id)
 
                             <tr class="{{ $paquete !== null ? 'sihla-fila-paquete' : '' }}">
                                 <td class="sihla-col-n">{{ $indice + 1 }}</td>
@@ -178,8 +181,39 @@
                                     nadie entregó. El rótulo solo aparece
                                     cuando se cobró por envase.
                                 --}}
+                                {{--
+                                    El − y el + (7-dic-2026): uno más o uno
+                                    menos de lo mismo sin volver a buscarlo.
+                                    Restan y suman sobre la ÚLTIMA entrega,
+                                    como la ✕. En 1 el − no resta: para
+                                    quitar el último está la ✕. Los
+                                    honorarios y el paquete no los llevan.
+                                --}}
                                 <td class="sihla-num">
-                                    {{ rtrim(rtrim($renglon->cantidad->redondeado(4), '0'), '.') }}
+                                    @if ($masYMenos)
+                                        <span class="sihla-pastilla" wire:key="pastilla-{{ $idUltima }}">
+                                            <button
+                                                type="button"
+                                                class="sihla-pastilla-boton"
+                                                wire:click="restarUno({{ $idUltima }})"
+                                                wire:loading.attr="disabled"
+                                                @disabled(! $renglon->cantidad->mayorQue('1'))
+                                                title="{{ $renglon->cantidad->mayorQue('1') ? 'Restar uno' : 'Para quitar el último, usá la ✕' }}"
+                                                aria-label="Restar uno"
+                                            ><x-filament::icon icon="heroicon-m-minus" class="sihla-pastilla-icono" /></button>
+                                            <span class="sihla-pastilla-n">{{ rtrim(rtrim($renglon->cantidad->redondeado(4), '0'), '.') }}</span>
+                                            <button
+                                                type="button"
+                                                class="sihla-pastilla-boton sihla-pastilla-mas"
+                                                wire:click="sumarUno({{ $idUltima }})"
+                                                wire:loading.attr="disabled"
+                                                title="Sumar uno"
+                                                aria-label="Sumar uno"
+                                            ><x-filament::icon icon="heroicon-m-plus" class="sihla-pastilla-icono" /></button>
+                                        </span>
+                                    @else
+                                        {{ rtrim(rtrim($renglon->cantidad->redondeado(4), '0'), '.') }}
+                                    @endif
                                     @if ($renglon->unidad)
                                         <span class="sihla-linea-unidad">{{ $renglon->unidad }}</span>
                                     @endif
@@ -298,8 +332,8 @@
                                     <td colspan="7">
                                         <div class="sihla-motivo">
                                             <label for="sihla-motivo-campo">
-                                                ¿Por qué se quita? Lo puso
-                                                <strong>{{ $renglon->quien ?? 'otro turno' }}</strong>
+                                                {{ $restando ? '¿Por qué se resta uno?' : '¿Por qué se quita?' }} Lo puso
+                                                <strong>{{ $renglon->quienPusoLaUltima() ?? 'otro turno' }}</strong>
                                                 y queda escrito en la bitácora de la cuenta.
                                             </label>
                                             <div class="sihla-motivo-fila-campos">
@@ -319,7 +353,7 @@
                                                     wire:loading.attr="disabled"
                                                     wire:target="quitarConMotivo"
                                                     class="sihla-motivo-quitar"
-                                                >Quitar</button>
+                                                >{{ $restando ? 'Restar uno' : 'Quitar' }}</button>
                                                 <button
                                                     type="button"
                                                     wire:click="cancelarQuitar"
@@ -532,7 +566,7 @@
         }
         /* Con `table-layout: fixed` manda el ancho de la cabecera. */
         .sihla-factura-tabla > thead > tr > th.sihla-col-n { width: 2.4rem; }
-        .sihla-factura-tabla > thead > tr > th.sihla-ancho-cant { width: 6.25rem; }
+        .sihla-factura-tabla > thead > tr > th.sihla-ancho-cant { width: 7.25rem; }
         .sihla-factura-tabla > thead > tr > th.sihla-ancho-precio { width: 6.75rem; }
         .sihla-factura-tabla > thead > tr > th.sihla-ancho-desc { width: 6.5rem; }
         .sihla-factura-tabla > thead > tr > th.sihla-ancho-importe { width: 8.5rem; }
@@ -643,6 +677,28 @@
          */
         .sihla-linea-unidad { display: block; margin-top: .1rem; font-size: .66rem; color: rgb(161 161 170); white-space: normal; }
 
+        /*
+         * La pastilla del − y el + (7-dic-2026): suave y con el número al
+         * centro; los botones se marcan al pasar por el renglón, y el +
+         * se pone ámbar como el resto de la pantalla.
+         */
+        .sihla-pastilla {
+            display: inline-flex; align-items: center; gap: .1rem; padding: .12rem;
+            border-radius: 999px; background: rgb(244 244 245);
+        }
+        .sihla-pastilla-boton {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 1.5rem; height: 1.5rem; padding: 0; border: 0; border-radius: 999px;
+            background: transparent; color: rgb(161 161 170); cursor: pointer;
+            transition: background .12s ease, color .12s ease;
+        }
+        .sihla-pastilla-icono { width: .85rem; height: .85rem; }
+        tr:hover .sihla-pastilla-boton { color: rgb(63 63 70); }
+        .sihla-pastilla-boton:hover { background: rgb(255 255 255); }
+        .sihla-pastilla-mas:hover { color: rgb(180 83 9); background: rgb(254 243 199); }
+        .sihla-pastilla-boton:disabled { opacity: .35; cursor: not-allowed; background: transparent; }
+        .sihla-pastilla-n { min-width: 1.6rem; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+
         .sihla-anulado { opacity: .45; }
         .sihla-anulado .sihla-linea-texto { text-decoration: line-through; }
 
@@ -732,6 +788,12 @@
         .dark .sihla-pie-total strong,
         .dark .sihla-reparto strong { color: rgb(244 244 245); }
         .dark .sihla-pie-cifra dd { color: rgb(212 212 216); }
+        .dark .sihla-pastilla { background: rgb(255 255 255 / .06); }
+        .dark .sihla-pastilla-boton { color: rgb(113 113 122); }
+        .dark tr:hover .sihla-pastilla-boton { color: rgb(228 228 231); }
+        .dark .sihla-pastilla-boton:hover { background: rgb(255 255 255 / .1); }
+        .dark .sihla-pastilla-mas:hover { color: rgb(252 211 77); background: rgb(245 158 11 / .16); }
+        .dark .sihla-pastilla-n { color: rgb(244 244 245); }
         .dark .sihla-pie-cifra dt,
         .dark .sihla-pie-total span { color: rgb(113 113 122); }
         .dark .sihla-reparto { color: rgb(161 161 170); background: rgb(255 255 255 / .06); }

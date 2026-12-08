@@ -521,6 +521,12 @@ class CuentasAbiertas extends Page
 
     public string $motivoDeQuitar = '';
 
+    /**
+     * El campo del porqué está abierto para RESTAR uno con el − de la
+     * lista, no para quitar la entrega entera con la ✕ (7-dic-2026).
+     */
+    public bool $restarConMotivo = false;
+
     public static function getNavigationLabel(): string
     {
         return 'Cuentas abiertas';
@@ -1989,6 +1995,7 @@ class CuentasAbiertas extends Page
                      */
                     'usuario'      => auth()->id(),
                     'cargoAQuitar' => $this->cargoAQuitar,
+                    'restando'     => $this->restarConMotivo,
                 ],
             ));
     }
@@ -2163,50 +2170,11 @@ class CuentasAbiertas extends Page
             return false;
         }
 
-        /*
-         * 🔴 EL DESCUENTO DEL HOSPITAL ES SOLO PARA LO QUE SALE DE
-         * FARMACIA.
-         *
-         * Está puesto arriba y queda fijo mientras dura la tanda, así que
-         * en la misma tanda puede entrar una consulta. Esa no lleva
-         * rebaja, y no la lleva ACÁ y no en la memoria de quien atiende:
-         * esa es la diferencia entre una política y una costumbre.
-         *
-         * De porcentaje tecleado a fracción: 30 → 0.30. La división por
-         * cien va acá y no en la calculadora, para que el dominio hable
-         * siempre en fracciones y la pantalla siempre en porcentajes.
-         */
-        $fraccion = $cuenta->descuento_hospital;
-
-        $descuento = $item->se_almacena && $fraccion !== null
-            ? Decimal::de($fraccion)
-            : null;
-
-        $motivo = $descuento instanceof Decimal
-            ? $cuenta->motivo_descuento_hospital
-            : null;
-
-        $autorizado = $descuento instanceof Decimal ? $cuenta->descuento_hospital_por : null;
-
-        /*
-         * Y lo que NO sale de farmacia lleva el descuento de su rubro
-         * —servicios u honorarios—, si la cuenta lo tiene en porcentaje:
-         * topado con la categoría del ítem. En lempiras se reparte
-         * después, entre todos los del rubro.
-         */
-        $rubro = AplicadorDeDescuentoDeLaCuenta::rubroDe($item);
-        $enSuRubro = $rubro instanceof RubroDeDescuento
-            ? app(AplicadorDeDescuentoDeLaCuenta::class)->fraccionParaLaLineaNueva($cuenta, $item, now())
-            : null;
-
-        $deLaCuenta = null;
-
-        if ($rubro instanceof RubroDeDescuento && $enSuRubro instanceof Decimal) {
-            $descuento = $enSuRubro;
-            $motivo = AplicadorDeDescuentoDeLaCuenta::motivoDe($cuenta, $rubro);
-            $autorizado = AplicadorDeDescuentoDeLaCuenta::quienLoDio($cuenta, $rubro);
-            $deLaCuenta = $rubro;
-        }
+        $rebaja = $this->descuentoDeLaLineaNueva($cuenta, $item);
+        $descuento = $rebaja['descuento'];
+        $motivo = $rebaja['motivo'];
+        $autorizado = $rebaja['autorizado'];
+        $deLaCuenta = $rebaja['deLaCuenta'];
 
         try {
             /*
@@ -2353,6 +2321,281 @@ class CuentasAbiertas extends Page
         return true;
     }
 
+    /**
+     * La rebaja con que nace una línea nueva en esta cuenta: la de
+     * farmacia o la de su rubro, tal como la puso la cuenta.
+     *
+     * 🔴 EL DESCUENTO DEL HOSPITAL ES SOLO PARA LO QUE SALE DE FARMACIA.
+     *
+     * Está puesto arriba y queda fijo mientras dura la tanda, así que
+     * en la misma tanda puede entrar una consulta. Esa no lleva rebaja,
+     * y no la lleva ACÁ y no en la memoria de quien atiende: esa es la
+     * diferencia entre una política y una costumbre.
+     *
+     * Y lo que NO sale de farmacia lleva el descuento de su rubro
+     * —servicios u honorarios—, si la cuenta lo tiene en porcentaje:
+     * topado con la categoría del ítem. En lempiras se reparte después,
+     * entre todos los del rubro.
+     *
+     * Un solo lugar para el botón Agregar y para el − de la lista
+     * (7-dic-2026): la línea que se vuelve a cargar con uno menos tiene
+     * que llevar la misma rebaja que una nueva.
+     *
+     * @return array{descuento: Decimal|null, motivo: string|null, autorizado: int|null, deLaCuenta: RubroDeDescuento|null}
+     */
+    private function descuentoDeLaLineaNueva(Cuenta $cuenta, Item $item): array
+    {
+        $fraccion = $cuenta->descuento_hospital;
+
+        $descuento = $item->se_almacena && $fraccion !== null
+            ? Decimal::de($fraccion)
+            : null;
+
+        $motivo = $descuento instanceof Decimal
+            ? $cuenta->motivo_descuento_hospital
+            : null;
+
+        $autorizado = $descuento instanceof Decimal ? $cuenta->descuento_hospital_por : null;
+
+        $rubro = AplicadorDeDescuentoDeLaCuenta::rubroDe($item);
+        $enSuRubro = $rubro instanceof RubroDeDescuento
+            ? app(AplicadorDeDescuentoDeLaCuenta::class)->fraccionParaLaLineaNueva($cuenta, $item, now())
+            : null;
+
+        $deLaCuenta = null;
+
+        if ($rubro instanceof RubroDeDescuento && $enSuRubro instanceof Decimal) {
+            $descuento = $enSuRubro;
+            $motivo = AplicadorDeDescuentoDeLaCuenta::motivoDe($cuenta, $rubro);
+            $autorizado = AplicadorDeDescuentoDeLaCuenta::quienLoDio($cuenta, $rubro);
+            $deLaCuenta = $rubro;
+        }
+
+        return [
+            'descuento'  => $descuento,
+            'motivo'     => $motivo,
+            'autorizado' => $autorizado,
+            'deLaCuenta' => $deLaCuenta,
+        ];
+    }
+
+    // ── Sumar y restar desde la lista ─────────────────────────────────
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * EL + DE LA LISTA: UNO MÁS DE LO MISMO (7-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Dirección: «si ya se cargó un producto, que no lo carguen otra vez:
+     * que le sumen desde la lista». Carga uno más IGUAL a la última
+     * entrega del renglón —la misma forma (otra caja si fue por caja), el
+     * mismo estante y, si el precio se subió a mano, el mismo precio— y
+     * por el MISMO camino que el botón Agregar: el área, el estante, la
+     * rebaja de la cuenta y el aviso son los de siempre. Es una entrega
+     * más, con su nombre en la bitácora.
+     *
+     * Los honorarios y el paquete no tienen +: llevan médico y precio
+     * acordado (`admiteMasYMenos`).
+     *
+     * ⚠️ Método público de Livewire: el id llega del cliente, así que todo
+     * se vuelve a verificar acá.
+     */
+    public function sumarUno(int $cargo): void
+    {
+        abort_unless(Gate::allows('create', Cargo::class), 403);
+
+        $ultima = $this->cargoDe(['cargo' => $cargo]);
+
+        if (! $ultima instanceof Cargo || ! $ultima->admiteAnulacionDirecta()) {
+            return;
+        }
+
+        $cuenta = Cuenta::query()->find($ultima->cuenta_id);
+
+        abort_unless($cuenta instanceof Cuenta && Gate::allows('cargar', $cuenta), 403);
+
+        $item = Item::query()->find($ultima->item_id);
+
+        if (! $item instanceof Item || ! self::admiteMasYMenos($ultima, $item)) {
+            return;
+        }
+
+        $envase = $ultima->comoSeCobro()['presentacion'] ?? null;
+
+        /*
+         * El precio que se subió a mano se repite; el de lista no se manda
+         * y sale del tarifario, como siempre.
+         */
+        $lista = $envase === null ? $this->precioDeListaQueSeSube($item, $cuenta) : null;
+        $subido = $lista instanceof PrecioResuelto && Decimal::de($ultima->precio_unitario)->mayorQue($lista->precio->valor())
+            ? $ultima->precio_unitario
+            : null;
+
+        $escaneada = $this->presentacionEscaneada;
+        $this->presentacionEscaneada = null;
+        $this->claveDeEnvio = (string) Str::uuid();
+
+        try {
+            $this->agregar($cuenta, [
+                'item_id'         => $item->id,
+                'cantidad'        => '1',
+                'unidad_cobro'    => $envase instanceof ItemPresentacion ? self::POR_PRESENTACION.$envase->id : self::POR_UNIDAD,
+                'almacen_id'      => $ultima->almacen_id,
+                'precio_acordado' => $subido,
+            ]);
+        } finally {
+            $this->presentacionEscaneada = $escaneada;
+        }
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * EL − DE LA LISTA: UNO MENOS, SIN BORRAR NADA (7-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Resta de la ÚLTIMA entrega, como la ✕. Si esa entrega era de uno,
+     * restar es quitarla, con la regla de la ✕ (`quitarCargo`). Si era de
+     * más, se anula y se vuelve a cargar con uno menos, al mismo precio y
+     * del mismo lote (`restarUnoDe`): el cargo es append-only y lo que se
+     * corrige queda con su reversa.
+     *
+     * Si la entrega la puso otra persona, o ya no es de recién, se pide
+     * el porqué antes de restar, igual que la ✕.
+     */
+    public function restarUno(int $cargo): void
+    {
+        abort_unless(Gate::allows('create', Cargo::class), 403);
+
+        $ultima = $this->cargoDe(['cargo' => $cargo]);
+
+        if (! $ultima instanceof Cargo || ! $ultima->admiteAnulacionDirecta()) {
+            return;
+        }
+
+        abort_unless(Gate::allows('cargar', $ultima->cuenta), 403);
+
+        if (! $this->esDeMiArea($ultima)) {
+            return;
+        }
+
+        $item = Item::query()->find($ultima->item_id);
+
+        if (! $item instanceof Item || ! self::admiteMasYMenos($ultima, $item)) {
+            return;
+        }
+
+        if (! self::unidadesDe($ultima)->mayorQue('1')) {
+            $this->quitarCargo($cargo);
+
+            return;
+        }
+
+        $quien = auth()->id();
+
+        if ($ultima->pideMotivoParaQuitar(is_int($quien) ? $quien : null)) {
+            $this->pedirElMotivo($cargo);
+            $this->restarConMotivo = true;
+
+            return;
+        }
+
+        $this->restarUnoDe($ultima, 'Se restó uno en el mostrador mientras se armaba la cuenta.');
+    }
+
+    /**
+     * Anula la entrega y la vuelve a cargar con uno menos, en UNA
+     * transacción: si la segunda mitad falla, la primera tampoco queda.
+     *
+     * Lleva el precio, el lote, el estante y el envase de la original
+     * (`mismoPrecioQue`), y la rebaja que la cuenta da hoy, que es la
+     * misma con que nació la original. Lo que gasta —el oxígeno, las
+     * pruebas del kit— se vuelve a gastar por la cantidad nueva
+     * (`GastosDelServicio::descontar`).
+     */
+    private function restarUnoDe(Cargo $cargo, string $motivo): bool
+    {
+        $item = Item::query()->find($cargo->item_id);
+        $cuenta = Cuenta::query()->find($cargo->cuenta_id);
+
+        if (! $item instanceof Item || ! $cuenta instanceof Cuenta) {
+            return false;
+        }
+
+        $cantidad = Decimal::de($cargo->cantidad);
+        $comoSeCobro = $cargo->comoSeCobro();
+        $envases = null;
+        $queda = $cantidad->restar('1');
+
+        if ($comoSeCobro !== null && $comoSeCobro['envases']->mayorQue('0')) {
+            $envases = $comoSeCobro['envases']->restar('1');
+            $queda = Decimal::de($cantidad->entre($comoSeCobro['envases'])->por($envases)->redondeado(4));
+        }
+
+        $rebaja = $this->descuentoDeLaLineaNueva($cuenta, $item);
+
+        try {
+            DB::transaction(function () use ($cargo, $motivo, $cuenta, $item, $queda, $envases, $rebaja): void {
+                app(AnuladorDeCargo::class)->anular($cargo, $motivo);
+
+                app(RegistradorDeCargo::class)->registrar($cuenta, new LineaDeCargo(
+                    item: $item,
+                    cantidad: $queda,
+                    claveIdempotencia: (string) Str::uuid(),
+                    almacen: $cargo->almacen,
+                    lote: $cargo->lote_id === null ? null : $cargo->lote,
+                    descuentoComercialPorcentaje: $rebaja['descuento'],
+                    motivoDescuento: $rebaja['motivo'],
+                    autorizadoPor: $rebaja['autorizado'],
+                    servicioId: $cargo->servicio_id,
+                    ocurridoEn: $cargo->ocurrido_en,
+                    medicoId: $cargo->medico_id,
+                    presentacion: $cargo->presentacion,
+                    envases: $envases,
+                    textoDelCargo: $cargo->texto,
+                    mismoPrecioQue: $cargo,
+                    descuentoDeLaCuenta: $rebaja['deLaCuenta'],
+                ));
+            });
+        } catch (CargoException|CuentaException|ExistenciaInsuficienteException $e) {
+            Notification::make()
+                ->danger()
+                ->title('No se pudo restar')
+                ->body($e->getMessage())
+                ->persistent()
+                ->send();
+
+            return false;
+        }
+
+        $this->repartirDeNuevoElRubroDe($cuenta, $item);
+
+        Notification::make()
+            ->success()
+            ->title($item->nombre)
+            ->body('Se restó uno. Quedó la reversa en la bitácora, con quién lo restó.')
+            ->send();
+
+        return true;
+    }
+
+    /**
+     * ¿El renglón lleva − y +? Los honorarios y el paquete no: llevan
+     * médico y precio acordado, y se agregan desde el buscador.
+     */
+    private static function admiteMasYMenos(Cargo $cargo, Item $item): bool
+    {
+        return $item->tipo !== TipoItem::Honorario && $cargo->presupuesto_id === null;
+    }
+
+    /**
+     * Cuántos tiene la entrega en la forma en que se cobró: cajas si fue
+     * por caja, unidades si no.
+     */
+    private static function unidadesDe(Cargo $cargo): Decimal
+    {
+        return $cargo->comoSeCobro()['envases'] ?? Decimal::de($cargo->cantidad);
+    }
+
     // ── Anular un cargo ───────────────────────────────────────────────
 
     /**
@@ -2437,6 +2680,7 @@ class CuentasAbiertas extends Page
 
         $this->cargoAQuitar = $cargo;
         $this->motivoDeQuitar = '';
+        $this->restarConMotivo = false;
     }
 
     /**
@@ -3967,6 +4211,7 @@ class CuentasAbiertas extends Page
     {
         $this->cargoAQuitar = null;
         $this->motivoDeQuitar = '';
+        $this->restarConMotivo = false;
     }
 
     /**
@@ -4001,7 +4246,16 @@ class CuentasAbiertas extends Page
             return;
         }
 
-        if ($this->anular($laLinea, trim($this->motivoDeQuitar))) {
+        /*
+         * El campo se abrió desde el − de la lista: con el porqué escrito
+         * se resta uno, no se quita la entrega entera. El mínimo de diez
+         * letras lo exige `AnuladorDeCargo`, igual que para la ✕.
+         */
+        $hecho = $this->restarConMotivo
+            ? $this->restarUnoDe($laLinea, trim($this->motivoDeQuitar))
+            : $this->anular($laLinea, trim($this->motivoDeQuitar));
+
+        if ($hecho) {
             $this->cancelarQuitar();
         }
     }
