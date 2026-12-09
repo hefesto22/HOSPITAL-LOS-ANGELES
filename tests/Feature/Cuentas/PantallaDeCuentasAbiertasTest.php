@@ -3,9 +3,12 @@
 declare(strict_types=1);
 
 use App\Domain\Enums\EstadoDiagnostico;
+use App\Domain\Enums\FormaDePago;
 use App\Domain\Enums\MomentoDiagnostico;
 use App\Domain\Enums\TipoDiagnostico;
 use App\Domain\Enums\TipoEncuentro;
+use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\MedioDePago;
 use App\Domain\ValueObjects\Monto;
 use App\Filament\Pages\CuentasAbiertas;
 use App\Models\Cie10;
@@ -15,13 +18,16 @@ use App\Models\Diagnostico;
 use App\Models\Expediente;
 use App\Models\Persona;
 use App\Models\Sede;
+use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\AbridorDeEncuentro;
+use App\Services\ReceptorDeAbono;
 use Database\Seeders\Cie10DeArranqueSeeder;
 use Database\Seeders\MatrizDePermisosSeeder;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -274,3 +280,25 @@ it('a quien no ve el boton, el contador no le cuesta ninguna consulta', function
     expect($pagina->diagnosticosPorEncuentro(new Collection([$cuenta])))->toBe([])
         ->and(consultasA('diagnosticos'))->toBe(0);
 });
+
+it('🔴 corregir y anular un recibo se abren encima del modal de abono', function (): void {
+    $sede = Sede::factory()->create();
+    $cajera = quienMiraLasCuentas('caja', $sede->id);
+    $cuenta = cuentaEnLaSede($sede);
+    conUnServicioDe($cuenta, '1000.0000');
+    TurnoDeCaja::factory()->deLaCajera($cajera)->create(['sede_id' => $sede->id]);
+
+    $recibo = app(ReceptorDeAbono::class)->recibir(
+        cuenta: $cuenta->refresh(),
+        medios: [new MedioDePago(FormaDePago::Efectivo, Decimal::de('500.00'))],
+        quienRecibe: $cajera,
+    );
+
+    foreach (['corregirAbono', 'anularAbono'] as $accion) {
+        Livewire::test(CuentasAbiertas::class)
+            ->call('prepararAbono', $cuenta->id)
+            ->assertSet('mountedActions.0.name', 'abonar')
+            ->call('mountAction', $accion, ['recibo' => $recibo->id])
+            ->assertSet('mountedActions.1.name', $accion);
+    }
+})->note('Mauricio, 9-dic-2026: «al darle corregir no se abre nada». Filament busca la acción anidada entre las del modal padre: sin `registerModalActions` la desmontaba callado y el botón no hacía nada.');

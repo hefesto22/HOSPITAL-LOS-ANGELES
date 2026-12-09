@@ -6486,6 +6486,17 @@ class CuentasAbiertas extends Page
             })
             ->modalSubmitActionLabel('Recibir')
             ->visible(fn (): bool => Gate::allows('create', Abono::class))
+            /*
+             * 🔴 «Corregir» y «Anular» de la lista de recibos se montan
+             * ENCIMA de este modal, y Filament busca una acción anidada
+             * entre las acciones del modal padre, no en la página. Sin
+             * registrarlas acá no la encuentra, la desmonta callado y el
+             * botón no abre nada (Mauricio, 9-dic-2026).
+             */
+            ->registerModalActions([
+                $this->corregirAbonoAction(),
+                $this->anularAbonoAction(),
+            ])
             ->schema([
                 /*
                  * ─────────────────────────────────────────────────────
