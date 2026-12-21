@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Filament\Pages\BasesDePrecios;
 use App\Filament\Pages\CuentasAbiertas;
 use App\Filament\Pages\HonorariosPorMedico;
+use App\Filament\Pages\LaboratorioEnVivo;
 use App\Filament\Pages\ReporteDelMes;
 use App\Filament\Resources\ActivityLogResource;
 use App\Filament\Resources\Almacenes\AlmacenResource;
@@ -152,6 +153,14 @@ it('🔴 el reporte del mes: solo direccion, auditoria y reportes', function ():
         expect(ReporteDelMes::canAccess())->toBe(in_array($rol, ['direccion', 'auditoria', 'reportes'], true), $rol);
     }
 })->note('Dice cuánto vende el hospital y cuánto le deben los seguros: no es trabajo del turno de caja. Quien ayuda con el cierre lleva además el rol «reportes» (7-dic-2026).');
+
+it('laboratorio en vivo: solo direccion', function (): void {
+    foreach (array_keys(RoleSeeder::ROLES) as $rol) {
+        entraAlMenuComo($rol);
+
+        expect(LaboratorioEnVivo::canAccess())->toBe($rol === 'direccion', $rol);
+    }
+})->note('Mauricio, 21-dic-2026: «un módulo de laboratorio en tiempo real, que lo verán la doctora Angela y el doctor Cardona», los dos con rol dirección. A otro rol se le da desde la matriz.');
 
 /*
 |--------------------------------------------------------------------------

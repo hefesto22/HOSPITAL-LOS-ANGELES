@@ -89,6 +89,7 @@ class MatrizDePermisosSeeder extends Seeder
     public const PERMISOS_DE_PANTALLA = [
         'View:HonorariosPorMedico',
         'View:ReporteDelMes',
+        'View:LaboratorioEnVivo',
     ];
 
     /**

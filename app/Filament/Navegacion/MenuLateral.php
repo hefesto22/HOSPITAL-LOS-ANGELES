@@ -76,6 +76,7 @@ final class MenuLateral
         'Reporte del mes'           => 'reporte mensual ventas ingresos ganancia cuanto entro',
         'Honorarios por médico'     => 'honorario medico doctor pagar',
         'Consumo de productos'      => 'consumo salidas gasto',
+        'Laboratorio en vivo'       => 'laboratorio kits tubos laminas reactivos tiempo real existencias',
         'Productos'                 => 'producto medicamento medicina insumo material farmacia',
         'Catálogo de servicios'     => 'servicio examen laboratorio rayos imagen ultrasonido consulta honorario estancia procedimiento',
         'Principios activos'        => 'principio generico molecula',

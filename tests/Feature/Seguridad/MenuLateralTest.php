@@ -153,7 +153,7 @@ it('el menu entero, grupo por grupo y en orden', function (): void {
             'Existencias', 'Recibir mercadería', 'Medicamentos prestados', 'Conteo físico',
             'Ajustes y bajas', 'Compras', 'Proveedores',
         ],
-        'Reportes' => ['Reporte del mes', 'Honorarios por médico', 'Consumo de productos'],
+        'Reportes' => ['Reporte del mes', 'Honorarios por médico', 'Consumo de productos', 'Laboratorio en vivo'],
         'Catálogo' => [
             'Productos', 'Catálogo de servicios', 'Principios activos', 'Categorías',
             'Unidades de medida', 'Plantillas de presupuesto',
