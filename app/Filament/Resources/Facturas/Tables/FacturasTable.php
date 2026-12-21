@@ -8,10 +8,12 @@ use App\Domain\Enums\EstadoAbono;
 use App\Domain\Enums\EstadoCuenta;
 use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\EstadoTurnoDeCaja;
+use App\Domain\Enums\TipoConvenio;
 use App\Domain\Exceptions\SihlaException;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Abono;
 use App\Models\AbonoMedio;
+use App\Models\Convenio;
 use App\Models\Cuenta;
 use App\Models\Factura;
 use App\Models\TurnoDeCaja;
@@ -25,6 +27,7 @@ use Filament\Support\Enums\Size;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -159,6 +162,38 @@ class FacturasTable
                  * 🔴 «CONSUMIDOR FINAL» arriba del umbral es lo primero
                  * que busca una revisión del SAR.
                  */
+                /*
+                 * ─────────────────────────────────────────────────────
+                 * SEGUROS O PARTICULARES, Y DE QUÉ SEGURO (21-dic-2026)
+                 * ─────────────────────────────────────────────────────
+                 *
+                 * Mauricio: «quieren poder filtrar entre seguros y
+                 * particulares, y por nombre». Sale del convenio que
+                 * quedó en la factura el día que se emitió
+                 * (`facturas.convenio_id`), no del que tiene hoy la
+                 * cuenta: una cuenta que después cambió de convenio no
+                 * mueve una factura ya emitida de un lado al otro.
+                 *
+                 * El nombre del cliente y del paciente ya lo busca el
+                 * buscador de arriba.
+                 */
+                SelectFilter::make('quien_paga')
+                    ->label('Quién paga')
+                    ->placeholder('Todos')
+                    ->options([
+                        'seguro'     => 'Seguros',
+                        'particular' => 'Particulares',
+                    ])
+                    ->query(function (Builder $query, array $data): void {
+                        self::quienPaga($query, $data['value'] ?? null);
+                    }),
+
+                SelectFilter::make('convenio_id')
+                    ->label('Seguro')
+                    ->placeholder('Todos los seguros')
+                    ->options(fn (): array => self::seguros())
+                    ->searchable(),
+
                 Filter::make('sin_documento')
                     ->label('Sin documento (consumidor final)')
                     ->toggle()
@@ -363,6 +398,48 @@ class FacturasTable
     private static function sinDocumento(Builder $consulta): void
     {
         $consulta->whereNull('cliente_documento');
+    }
+
+    /**
+     * Particular es el convenio de contado; seguro, cualquier otro. Una
+     * factura sin convenio guardado —las de antes de que se guardara—
+     * cuenta como particular.
+     *
+     * @param Builder<Factura> $consulta
+     */
+    private static function quienPaga(Builder $consulta, mixed $valor): void
+    {
+        $contado = TipoConvenio::Contado->value;
+
+        if ($valor === 'seguro') {
+            $consulta->whereIn(
+                'convenio_id',
+                Convenio::query()->withTrashed()->where('tipo', '!=', $contado)->select('id'),
+            );
+        }
+
+        if ($valor === 'particular') {
+            $consulta->where(fn (Builder $donde): Builder => $donde
+                ->whereNull('convenio_id')
+                ->orWhereIn('convenio_id', Convenio::query()->withTrashed()->where('tipo', $contado)->select('id')));
+        }
+    }
+
+    /**
+     * Los seguros para elegir, con los dados de baja: una factura vieja
+     * sigue siendo de ese seguro (§9.M33).
+     *
+     * @return array<int, string>
+     */
+    private static function seguros(): array
+    {
+        return Convenio::query()
+            ->withTrashed()
+            ->where('tipo', '!=', TipoConvenio::Contado->value)
+            ->orderBy('nombre')
+            ->pluck('nombre', 'id')
+            ->map(fn (mixed $nombre): string => is_string($nombre) ? $nombre : '')
+            ->all();
     }
 
     /**
