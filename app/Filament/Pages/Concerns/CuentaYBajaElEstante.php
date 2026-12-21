@@ -10,6 +10,7 @@ use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Ajuste;
+use App\Models\AjusteLinea;
 use App\Models\Almacen;
 use App\Models\Conteo;
 use App\Models\ConteoLinea;
@@ -20,6 +21,8 @@ use App\Models\Lote;
 use App\Models\Unidad;
 use App\Services\ContadorDesdeExistencias;
 use App\Services\DescargadorDeExistencias;
+use App\Services\DeshacedorDeBaja;
+use App\Services\HistorialDelProducto;
 use App\Support\AlmacenesDelUsuario;
 use App\Support\ProductosDelRol;
 use Filament\Actions\Action;
@@ -32,6 +35,7 @@ use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
@@ -403,6 +407,132 @@ trait CuentaYBajaElEstante
     private function existenciaElegidaParaBajar(Item $producto, mixed $id): ?Existencia
     {
         return is_numeric($id) ? ($this->existenciasDelEstante($producto)[(int) $id] ?? null) : null;
+    }
+
+    // ── Historial y deshacer una baja ─────────────────────────────────
+
+    /**
+     * Lo último que pasó con el producto, con quién y cuándo, y
+     * «Deshacer» en la baja que se puede deshacer (21-dic-2026).
+     */
+    private function historialAction(): Action
+    {
+        return Action::make('historial')
+            ->label('Historial')
+            ->icon(Heroicon::OutlinedClock)
+            ->color('gray')
+            ->link()
+            ->modalIcon(Heroicon::OutlinedClock)
+            ->modalHeading(fn (Item $record): string => 'Historial · '.$record->nombre)
+            ->modalDescription('Lo último que pasó con este producto en tus estantes: qué, quién, cuándo y cuánto quedó.')
+            ->modalWidth('5xl')
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('Cerrar')
+            ->visible(fn (Item $record): bool => ! $record->tieneStockInfinito()
+                && ProductosDelRol::puedeManejar($record))
+            /*
+             * «Deshacer» se monta ENCIMA de este modal: Filament la busca
+             * entre las acciones del modal padre (§9.M43).
+             */
+            ->registerModalActions([
+                $this->deshacerBajaAction(),
+            ])
+            ->modalContent(fn (Item $record): View => view('filament.pages.partials.historial-del-producto', [
+                'movimientos' => app(HistorialDelProducto::class)->movimientos($record, $this->estantesQueOpera()),
+                'contado'     => app(HistorialDelProducto::class)->contadoSinCerrar($record, $this->estantesQueOpera()),
+            ]));
+    }
+
+    public function deshacerBajaAction(): Action
+    {
+        return Action::make('deshacerBaja')
+            ->modalHeading('Deshacer una baja')
+            ->modalDescription(
+                'Vuelve al estante lo que se bajó por error, con un movimiento de corrección. La baja queda en '
+                .'el historial, y la corrección dice a cuál deshace y por qué.'
+            )
+            ->modalWidth('lg')
+            ->modalSubmitActionLabel('Deshacer')
+            ->fillForm(function (array $arguments): array {
+                $linea = self::lineaDeLaBaja($arguments);
+
+                return [
+                    'clave'    => (string) Str::uuid(),
+                    'cantidad' => $linea instanceof AjusteLinea
+                        ? ItemPresentacion::sinCerosDeMas(Decimal::de($linea->cantidad)->por('-1')->redondeado(4))
+                        : null,
+                ];
+            })
+            ->schema([
+                Hidden::make('clave'),
+
+                TextInput::make('cantidad')
+                    ->label('¿Cuántas vuelven al estante?')
+                    ->helperText('Si se bajaron 2 y era 1, poné 1.')
+                    ->required()
+                    ->numeric()
+                    ->inputMode('decimal')
+                    ->step('any')
+                    ->minValue(0.0001),
+
+                CampoMayusculas::make('por_que')
+                    ->label('¿Qué pasó?')
+                    ->placeholder('ERA 1, NO 2 / ERA OTRO PRODUCTO')
+                    ->required()
+                    ->minLength(10)
+                    ->maxLength(200),
+            ])
+            ->action(function (array $data, array $arguments, Action $action): void {
+                $linea = self::lineaDeLaBaja($arguments);
+
+                if (! $linea instanceof AjusteLinea || ! is_numeric($data['cantidad'] ?? null)) {
+                    Notification::make()->danger()->title('No se encontró esa baja.')->send();
+                    $action->halt();
+
+                    return;
+                }
+
+                try {
+                    app(DeshacedorDeBaja::class)->deshacer(
+                        $linea,
+                        Decimal::de((string) $data['cantidad']),
+                        is_string($data['por_que'] ?? null) ? $data['por_que'] : '',
+                        is_string($data['clave'] ?? null) ? $data['clave'] : null,
+                    );
+                } catch (SihlaException $e) {
+                    Notification::make()->danger()->title('No se deshizo')->body($e->getMessage())->persistent()->send();
+                    $action->halt();
+
+                    return;
+                }
+
+                $this->existenciasDelEstante = [];
+                $this->olvidarLoLeido();
+
+                Notification::make()
+                    ->success()
+                    ->title('Baja deshecha')
+                    ->body('Volvió al estante. En el historial quedan la baja y su corrección.')
+                    ->send();
+            });
+    }
+
+    /**
+     * @param array<array-key, mixed> $arguments
+     */
+    private static function lineaDeLaBaja(array $arguments): ?AjusteLinea
+    {
+        $id = $arguments['linea'] ?? null;
+
+        return is_numeric($id) ? AjusteLinea::query()->find((int) $id) : null;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function estantesQueOpera(): array
+    {
+        return array_values(AlmacenesDelUsuario::elegibles()->pluck('id')->map(fn (mixed $id): int => (int) $id)->all());
     }
 
     // ── Lo que comparten ──────────────────────────────────────────────

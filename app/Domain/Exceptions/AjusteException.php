@@ -254,4 +254,35 @@ final class AjusteException extends SihlaException
             .'dejalo vacío.'
         );
     }
+
+    // ── Deshacer una baja (21-dic-2026) ───────────────────────────────
+
+    public static function noSeDeshace(): self
+    {
+        return new self(
+            'Eso no es una baja: una diferencia de conteo se corrige con otro conteo, y una carga inicial '
+            .'con un conteo físico.'
+        );
+    }
+
+    public static function yaSeDeshizo(): self
+    {
+        return new self(
+            'Esa baja ya se deshizo. Mirá el historial del producto: la corrección dice cuándo y quién.'
+        );
+    }
+
+    public static function soloQuienLaHizo(): self
+    {
+        return new self(
+            'Una baja la deshace quien la hizo, el mismo día, o dirección. Pedíselo a dirección.'
+        );
+    }
+
+    public static function deshacerMasDeLoBajado(string $bajado): self
+    {
+        return new self(
+            "En esa baja salieron {$bajado}. Se puede devolver hasta eso: si era uno de dos, poné 1."
+        );
+    }
 }
