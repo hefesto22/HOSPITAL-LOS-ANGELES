@@ -9,6 +9,7 @@ use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Navegacion\GrupoDelMenu;
 use App\Filament\Pages\Concerns\CargaElInventarioInicial;
+use App\Filament\Pages\Concerns\CuentaYBajaElEstante;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Ajuste;
 use App\Models\Almacen;
@@ -112,6 +113,7 @@ use Livewire\Attributes\Locked;
 class Existencias extends Page implements HasTable
 {
     use CargaElInventarioInicial;
+    use CuentaYBajaElEstante;
     use InteractsWithTable;
 
     /**
@@ -432,6 +434,8 @@ class Existencias extends Page implements HasTable
             ->columns($this->columnas())
             ->recordActions([
                 $this->inventarioInicialAction(),
+                $this->contarAction(),
+                $this->bajarAction(),
                 $this->lotesAction(),
                 $this->aperturaAction(),
                 $this->lugaresAction(),
