@@ -15,6 +15,7 @@ use App\Models\AjusteLinea;
 use App\Models\Almacen;
 use App\Models\Item;
 use App\Models\MovimientoKardex;
+use App\Models\User;
 use App\Support\AlmacenesDelUsuario;
 use App\Support\ProductosDelRol;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +55,8 @@ final class CargadorDeInventarioInicial
 
     /**
      * @param list<LoteContado> $contados
+     * @param User|null $autorizador Quien aprueba si el valor pasa el tope de los
+     *                               ajustes (la carga del seeder de producción).
      *
      * @throws SihlaException
      */
@@ -63,6 +66,7 @@ final class CargadorDeInventarioInicial
         array $contados,
         ?string $nota = null,
         ?string $claveIdempotencia = null,
+        ?User $autorizador = null,
     ): Ajuste {
         AlmacenesDelUsuario::exigirAcceso($almacen);
         ProductosDelRol::exigirQuePuedaManejar($item);
@@ -95,7 +99,7 @@ final class CargadorDeInventarioInicial
         }
 
         /** @var Ajuste $ajuste */
-        $ajuste = DB::transaction(function () use ($item, $almacen, $contados, $nota, $claveIdempotencia): Ajuste {
+        $ajuste = DB::transaction(function () use ($item, $almacen, $contados, $nota, $claveIdempotencia, $autorizador): Ajuste {
             /*
              * Candado sobre el producto: dos personas cargando el mismo
              * producto a la vez se hacen una detrás de otra, y la segunda
@@ -138,6 +142,7 @@ final class CargadorDeInventarioInicial
                 lineas: $lineas,
                 motivo: 'INVENTARIO INICIAL DEL '.now()->format('d/m/Y H:i'),
                 notas: $nota,
+                autorizador: $autorizador,
                 claveIdempotencia: $claveIdempotencia,
             );
         });
