@@ -111,7 +111,7 @@ final class HistorialDelProducto
      *
      * @param list<int> $almacenes
      *
-     * @return list<array{cuando: string, quien: string, contado: string, sistema: string, lote: string|null, conteo: int}>
+     * @return list<array{cuando: string, quien: string, contado: string, sistema: string, lote: string|null, conteo: int, notas: string|null}>
      */
     public function contadoSinCerrar(Item $producto, array $almacenes): array
     {
@@ -128,7 +128,7 @@ final class HistorialDelProducto
             ->where('c.estado', EstadoConteo::Abierto->value)
             ->whereNotNull('cl.cantidad_contada')
             ->orderByDesc('cl.contado_en')
-            ->get(['cl.cantidad_contada', 'cl.cantidad_sistema', 'cl.contado_en', 'u.name as quien', 'l.numero as lote', 'c.id as conteo']);
+            ->get(['cl.cantidad_contada', 'cl.cantidad_sistema', 'cl.contado_en', 'cl.notas', 'u.name as quien', 'l.numero as lote', 'c.id as conteo']);
 
         $unidad = $producto->unidadDispensacion->codigo ?? 'UND';
         $resultado = [];
@@ -141,6 +141,7 @@ final class HistorialDelProducto
                 'sistema' => ItemPresentacion::sinCerosDeMas(Decimal::de(is_numeric($fila->cantidad_sistema) ? (string) $fila->cantidad_sistema : '0')->redondeado(2)).' '.$unidad,
                 'lote'    => is_string($fila->lote) ? $fila->lote : null,
                 'conteo'  => (int) $fila->conteo,
+                'notas'   => is_string($fila->notas) ? $fila->notas : null,
             ];
         }
 

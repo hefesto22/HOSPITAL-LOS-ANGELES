@@ -28,10 +28,10 @@ use App\Support\ProductosDelRol;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
-use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
@@ -78,10 +78,10 @@ trait CuentaYBajaElEstante
             ->modalIcon(Heroicon::OutlinedClipboardDocumentList)
             ->modalHeading(fn (Item $record): string => 'Contar · '.$record->nombre)
             ->modalDescription(
-                'Contá lo que hay en el estante, lote por lote, sin mirar el sistema. Si algo no cuadra queda '
-                .'en el conteo físico, y otra persona lo aprueba al cerrarlo.'
+                'Contá lo que hay en el estante, lote por lote. Si sabés por qué no cuadraría, decilo: lo lee '
+                .'quien cierra el conteo y aprueba la diferencia.'
             )
-            ->modalWidth('3xl')
+            ->modalWidth('4xl')
             ->modalSubmitActionLabel('Guardar el conteo')
             ->visible(fn (Item $record): bool => Gate::allows('create', Conteo::class)
                 && ! $record->tieneStockInfinito()
@@ -93,36 +93,52 @@ trait CuentaYBajaElEstante
                         'existencia_id' => $fila->id,
                         'lote'          => self::comoSeLeeLaFila($fila),
                         'cantidad'      => null,
+                        'por_que'       => null,
+                        'nota'          => null,
                         'envio'         => (string) Str::uuid(),
                     ],
                     $this->existenciasDelEstante($record),
                 )),
             ])
             ->schema(fn (Item $record): array => [
+                /*
+                 * Una tarjeta por lote: arriba el lote —número, vencimiento,
+                 * si está abierto, en qué estante—, que no se edita; abajo
+                 * cuántas hay y, si se sabe, por qué no cuadraría
+                 * (Mauricio: «un motivo para cuadrarlo: era error, se tenía
+                 * que bajar de otro, cosas así»).
+                 */
                 Repeater::make('lotes')
                     ->hiddenLabel()
                     ->addable(false)
                     ->deletable(false)
                     ->reorderable(false)
-                    ->table([
-                        TableColumn::make('Lote')->width('65%'),
-                        TableColumn::make('Cuántas hay')->width('35%')->markAsRequired(),
-                    ])
+                    ->itemLabel(fn (array $state): ?string => is_string($state['lote'] ?? null) ? $state['lote'] : null)
                     ->schema([
-                        TextInput::make('lote')
-                            ->hiddenLabel()
-                            ->readOnly()
-                            ->dehydrated(false),
+                        Grid::make(['default' => 1, 'md' => 3])->schema([
+                            TextInput::make('cantidad')
+                                ->label('Cuántas hay')
+                                ->required()
+                                ->numeric()
+                                ->inputMode('decimal')
+                                ->step('any')
+                                ->minValue(0)
+                                ->placeholder('0')
+                                ->suffix(self::unidadDelEstante($record)),
 
-                        TextInput::make('cantidad')
-                            ->hiddenLabel()
-                            ->required()
-                            ->numeric()
-                            ->inputMode('decimal')
-                            ->step('any')
-                            ->minValue(0)
-                            ->suffix(self::unidadDelEstante($record)),
+                            Select::make('por_que')
+                                ->label('Si no cuadra, ¿por qué?')
+                                ->options(self::porQueNoCuadra())
+                                ->placeholder('Si lo sabés')
+                                ->native(false),
 
+                            CampoMayusculas::make('nota')
+                                ->label('Nota')
+                                ->placeholder('SE BAJÓ DEL OTRO LOTE')
+                                ->maxLength(150),
+                        ]),
+
+                        Hidden::make('lote')->dehydrated(false),
                         Hidden::make('existencia_id'),
                         Hidden::make('envio'),
                     ]),
@@ -142,7 +158,7 @@ trait CuentaYBajaElEstante
         $mias = $this->existenciasDelEstante($producto);
         $filas = is_array($data['lotes'] ?? null) ? $data['lotes'] : [];
 
-        /** @var array<int, list<array{lote: Lote|null, cantidad: Decimal, envio: string|null}>> $porAlmacen */
+        /** @var array<int, list<array{lote: Lote|null, cantidad: Decimal, envio: string|null, notas: string|null}>> $porAlmacen */
         $porAlmacen = [];
 
         foreach ($filas as $fila) {
@@ -160,6 +176,7 @@ trait CuentaYBajaElEstante
                 'lote'     => $existencia->lote_id === null ? null : $existencia->lote,
                 'cantidad' => Decimal::de((string) $fila['cantidad']),
                 'envio'    => is_string($fila['envio'] ?? null) ? $fila['envio'] : null,
+                'notas'    => self::notaDelConteo($fila['por_que'] ?? null, $fila['nota'] ?? null),
             ];
         }
 
@@ -201,6 +218,43 @@ trait CuentaYBajaElEstante
             ->send();
 
         return true;
+    }
+
+    /**
+     * Por qué podría no cuadrar un lote, para quien cierra el conteo.
+     *
+     * @return array<string, string>
+     */
+    private static function porQueNoCuadra(): array
+    {
+        return [
+            'otro_lote'     => 'Se bajó o se cobró de otro lote',
+            'sin_registrar' => 'Se usó y no se registró',
+            'de_mas'        => 'Se registró de más',
+            'danado'        => 'Se dañó o se perdió',
+            'recepcion'     => 'Error al recibir o al cargar',
+            'otro'          => 'Otra razón',
+        ];
+    }
+
+    /**
+     * «SE BAJÓ O SE COBRÓ DE OTRO LOTE · LO SACARON DEL LOTE 2»: el
+     * motivo elegido y la nota, en la nota de la línea del conteo.
+     */
+    private static function notaDelConteo(mixed $porQue, mixed $nota): ?string
+    {
+        $partes = [];
+        $motivos = self::porQueNoCuadra();
+
+        if (is_string($porQue) && array_key_exists($porQue, $motivos)) {
+            $partes[] = mb_strtoupper($motivos[$porQue]);
+        }
+
+        if (is_string($nota) && trim($nota) !== '') {
+            $partes[] = mb_strtoupper(trim($nota));
+        }
+
+        return $partes === [] ? null : implode(' · ', $partes);
     }
 
     /**

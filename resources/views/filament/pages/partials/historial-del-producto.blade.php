@@ -14,6 +14,9 @@
                         <span class="hp-signo hp-signo-conteo">≈</span>
                         <div class="hp-cuerpo">
                             <p class="hp-que">Contó {{ $fila['contado'] }}@if ($fila['lote']) · lote {{ $fila['lote'] }}@endif</p>
+                            @if ($fila['notas'])
+                                <p class="hp-detalle">{{ $fila['notas'] }}</p>
+                            @endif
                             <p class="hp-gente">{{ $fila['cuando'] }} · {{ $fila['quien'] }} · el sistema decía {{ $fila['sistema'] }} · conteo #{{ $fila['conteo'] }}</p>
                         </div>
                     </li>

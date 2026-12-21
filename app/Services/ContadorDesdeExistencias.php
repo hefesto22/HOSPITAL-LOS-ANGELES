@@ -39,7 +39,7 @@ final class ContadorDesdeExistencias
     ) {}
 
     /**
-     * @param list<array{lote: Lote|null, cantidad: Decimal, envio: string|null}> $lecturas
+     * @param list<array{lote: Lote|null, cantidad: Decimal, envio: string|null, notas?: string|null}> $lecturas
      *
      * @return list<ConteoLinea>
      *
@@ -65,6 +65,7 @@ final class ContadorDesdeExistencias
                 item: $item,
                 lote: $lectura['lote'],
                 cantidad: $lectura['cantidad'],
+                notas: $lectura['notas'] ?? null,
                 claveDeEnvio: $lectura['envio'],
             );
         }
