@@ -24,18 +24,17 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ViewField;
 use Filament\Notifications\Notification;
-use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
-use Filament\Support\Enums\Size;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as ColeccionDeModelos;
 use Illuminate\Support\HtmlString;
-use Illuminate\Support\Js;
 use Illuminate\Support\Str;
+use Livewire\Component;
 use Marcelorodrigo\FilamentBarcodeScannerField\Forms\Components\BarcodeInput;
 
 /**
@@ -88,24 +87,12 @@ final class RecepcionForm
     private static array $deudaPorProductos = [];
 
     /**
-     * Lo que encontró cada nombre buscado, respondido una sola vez por
-     * request: cada botón de resultado pregunta su rótulo y si se ve, y
-     * sin esto eran dos búsquedas al catálogo por botón.
-     *
-     * @var array<string, array<int, string>>
-     */
-    private static array $encontradosPorTexto = [];
-
-    /**
      * Los almacenes ya preguntados, por id: la tabla y cada línea lo
      * preguntan en cada pintada.
      *
      * @var array<int, bool>
      */
     private static array $esDelLaboratorio = [];
-
-    /** Cuántos botones de resultado se ofrecen debajo del buscador. */
-    private const RESULTADOS_A_LA_VISTA = 8;
 
     public static function configure(Schema $schema): Schema
     {
@@ -297,46 +284,73 @@ final class RecepcionForm
                      * ⚠️ El Enter se ataja con `.prevent`: sin eso,
                      * además de buscar, mandaba a guardar la recepción
                      * entera y abría el recuadro de confirmación con una
-                     * línea a medio llenar. `$wire.set` dispara igual el
-                     * `afterStateUpdated` de abajo, que no depende de
-                     * `live()`. La cámara del plugin hace lo mismo
-                     * (`$wire.set` al leer), así que sigue funcionando.
+                     * línea a medio llenar. La cámara del plugin hace
+                     * `$wire.set` al leer, así que sigue funcionando.
+                     *
+                     * ─────────────────────────────────────────────────
+                     * 🔴 POR NOMBRE, LA LISTA SALE MIENTRAS SE ESCRIBE
+                     * ─────────────────────────────────────────────────
+                     *
+                     * Mauricio (21-dic-2026): «acá no funciona al buscar
+                     * por nombre, mejorémoslo más profesional». Escribir
+                     * «LAMIN» y esperar no mostraba nada: había que
+                     * apretar Enter, y los resultados salían como botones
+                     * chicos.
+                     *
+                     * Ahora el campo avisa cada pausa a la lista de abajo
+                     * (`sugerencias`), que busca SIN volver a pintar la
+                     * pantalla y se maneja con ↑ ↓, Enter y Esc. El Enter
+                     * lo decide la lista: si hay uno marcado, agrega ese;
+                     * si no —la pistola, que teclea y manda Enter antes
+                     * de que la lista alcance a buscar, o un código
+                     * exacto— manda lo escrito al escaneo de siempre.
+                     *
+                     * 🔴 `wire:model` APAGADO: lo escrito vive en el
+                     * navegador. Enlazado, cada búsqueda de la lista —que
+                     * es una llamada a Livewire— viajaba con lo escrito y
+                     * disparaba el escaneo: «LAMIN» a medio escribir
+                     * agregaba una línea sin que nadie apretara nada. Al
+                     * servidor llega solo lo que se manda a propósito
+                     * (`$wire.set`): el Enter, la elección de la lista y
+                     * la cámara del plugin. La lista borra el campo al
+                     * mandar y lo devuelve si el servidor no lo resolvió.
+                     * ⚠️ La clave es `wire:model` porque el campo no es
+                     * `live()`; con `live()` sería otra y esto no la
+                     * apagaría.
                      */
-                    ->extraInputAttributes(fn (BarcodeInput $component): array => [
-                        'x-on:keydown.enter.prevent' => '$wire.set('.Js::from($component->getStatePath()).', $event.target.value)',
-                        'class'                      => 'sihla-mayusculas',
+                    ->extraInputAttributes([
+                        'x-on:input.debounce.250ms'       => "\$dispatch('sihla-recibir-escribe', { texto: \$event.target.value, campo: \$event.target })",
+                        'x-on:keydown.enter.prevent'      => "\$dispatch('sihla-recibir-enter', { texto: \$event.target.value, campo: \$event.target })",
+                        'x-on:keydown.arrow-down.prevent' => "\$dispatch('sihla-recibir-tecla', { tecla: 'abajo' })",
+                        'x-on:keydown.arrow-up.prevent'   => "\$dispatch('sihla-recibir-tecla', { tecla: 'arriba' })",
+                        'x-on:keydown.escape'             => "\$dispatch('sihla-recibir-tecla', { tecla: 'esc' })",
+                        'autocomplete'                    => 'off',
+                        'spellcheck'                      => 'false',
+                        'role'                            => 'combobox',
+                        'aria-autocomplete'               => 'list',
+                        'class'                           => 'sihla-mayusculas',
+                        'wire:model'                      => false,
                     ])
                     ->autofocus()
-                    ->placeholder('Disparale a la caja, o escribí el nombre y apretá Enter')
-                    ->helperText('Con la pistola o la cámara cada lectura agrega una línea. Por nombre, elegí abajo cuál.')
-                    ->afterStateUpdated(fn (mixed $state, Get $get, Set $set) => self::agregarLoEscaneado($state, $get, $set)),
-
-                /*
-                 * Lo que se buscó por nombre, para pintar los botones de
-                 * abajo. De pantalla: no se guarda.
-                 */
-                Hidden::make('busqueda')->dehydrated(false),
+                    ->placeholder('Disparale a la caja, o escribí dos letras del nombre')
+                    ->helperText('Con la pistola o la cámara cada lectura agrega una línea. Por nombre la lista sale sola: ↑ ↓ y Enter, o tocá el que es.')
+                    ->afterStateUpdated(fn (mixed $state, Get $get, Set $set, Component $livewire) => self::agregarLoEscaneado($state, $get, $set, $livewire)),
 
                 /*
                  * ─────────────────────────────────────────────────────
-                 * POR NOMBRE: UN BOTÓN POR PRODUCTO, DEBAJO DEL CAMPO
+                 * LA LISTA DE LO QUE SE LLAMA ASÍ, DEBAJO DEL CAMPO
                  * ─────────────────────────────────────────────────────
                  *
-                 * Mauricio (11-oct-2026): «si la busco por nombre no la
-                 * encuentra para agregarla». El campo solo entendía
-                 * códigos. Ahora, si lo escrito no es el código de nada,
-                 * se busca por nombre: con uno solo se agrega directo, con
-                 * varios aparecen acá para tocar el que es — igual que en
-                 * el cobro de Cuentas abiertas.
-                 *
-                 * ⚠️ Casilleros fijos y no una lista armada con lo
-                 * escrito: Filament guarda en memoria los hijos de un
-                 * componente durante la petición, y una lista que cambia
-                 * se pintaría con los resultados de la búsqueda anterior
-                 * (§9.M-7).
+                 * Mientras se escribe: código, nombre, en qué envases
+                 * viene y cuánto hay (`SugerenciasParaRecibir`). Elegir
+                 * uno le manda su código al escaneo, que abre la línea
+                 * acotada a sus envases igual que la etiqueta del
+                 * hospital. De pantalla: no se guarda.
                  */
-                Actions::make(self::botonesDeLaBusqueda())
-                    ->key('resultados_de_la_busqueda')
+                ViewField::make('sugerencias')
+                    ->view('filament.forms.sugerencias-para-recibir')
+                    ->hiddenLabel()
+                    ->dehydrated(false)
                     ->columnSpanFull(),
 
                 Repeater::make('lineas')
@@ -717,11 +731,16 @@ final class RecepcionForm
      * ⚠️ El campo se limpia solo cuando lo leído se resolvió. Un nombre
      * con varios resultados se queda escrito, para poder afinarlo.
      */
-    private static function agregarLoEscaneado(mixed $state, Get $get, Set $set): void
+    private static function agregarLoEscaneado(mixed $state, Get $get, Set $set, Component $livewire): void
     {
         $codigo = trim(is_string($state) ? $state : '');
 
-        $set('busqueda', null);
+        /*
+         * Siempre de vuelta a vacío: lo escrito ya no vive acá sino en el
+         * navegador, y el mismo código dos veces seguidas tiene que volver
+         * a llegar (Livewire no manda lo que no cambió).
+         */
+        $set('escaneo', null);
 
         if ($codigo === '') {
             return;
@@ -770,7 +789,7 @@ final class RecepcionForm
             return;
         }
 
-        self::buscarPorNombre($codigo, $get, $set);
+        self::buscarPorNombre($codigo, $get, $set, $livewire);
     }
 
     /**
@@ -881,121 +900,52 @@ final class RecepcionForm
     /**
      * Lo escrito no era el código de nada: se busca por nombre.
      *
+     * Es el respaldo de la lista que sale mientras se escribe: llega acá
+     * quien apretó Enter antes de que la lista alcanzara a buscar.
+     *
      *   · Un producto  → se agrega la línea directo.
-     *   · Varios       → aparecen como botones debajo del campo, y lo
-     *                    escrito se queda para poder afinarlo.
-     *   · Ninguno      → se dice, y depende de qué parecía:
+     *   · Varios       → se abre la lista debajo del campo para elegir, y
+     *                    lo escrito vuelve al campo para poder afinarlo.
+     *   · Ninguno      → depende de qué parecía:
      *
      * ⚠️ Lo que tiene números y no tiene espacios se lee como un CÓDIGO
      * que no existe —lo más común es la pistola leyendo una caja que no
-     * está cargada— y el campo se limpia para que la caja siguiente entre
-     * limpia. Un nombre mal escrito, en cambio, se deja para corregirlo:
-     * borrarlo es obligar a escribirlo de nuevo entero.
+     * está cargada—: se avisa y el campo queda limpio para que la caja
+     * siguiente entre limpia. Un nombre mal escrito, en cambio, vuelve al
+     * campo con la lista diciendo que no hay nada: borrarlo es obligar a
+     * escribirlo de nuevo entero.
      */
-    private static function buscarPorNombre(string $texto, Get $get, Set $set): void
+    private static function buscarPorNombre(string $texto, Get $get, Set $set, Component $livewire): void
     {
-        $encontrados = mb_strlen($texto) >= 3 ? self::buscarEnElCatalogo($texto) : [];
+        $encontrados = Item::alcanzaParaBuscar($texto)
+            ? Item::buscar($texto, limite: 2, soloVigentes: true, soloLoQueRecibe: true)
+            : new ColeccionDeModelos;
 
-        if (count($encontrados) === 1) {
-            $item = Item::query()->find((int) array_key_first($encontrados));
+        $unico = $encontrados->count() === 1 ? $encontrados->first() : null;
 
-            if ($item instanceof Item) {
-                $set('escaneo', null);
-                self::abrirLineaDelProducto($item, $get, $set);
-
-                return;
-            }
-        }
-
-        if ($encontrados !== []) {
-            $set('busqueda', $texto);
+        if ($unico instanceof Item) {
+            $set('escaneo', null);
+            self::abrirLineaDelProducto($unico, $get, $set);
 
             return;
         }
 
         $pareceCodigo = preg_match('/\d/', $texto) === 1 && ! str_contains($texto, ' ');
 
-        if ($pareceCodigo) {
-            $set('escaneo', null);
+        if ($encontrados->isNotEmpty() || ! $pareceCodigo) {
+            $livewire->dispatch('sihla-recibir-buscar', texto: $texto);
+
+            return;
         }
 
         Notification::make()
             ->warning()
-            ->title($pareceCodigo ? 'Ese código no está en el catálogo' : 'No hay nada con «'.$texto.'»')
-            ->body($pareceCodigo
-                ? 'Ningún producto lo tiene. Revisá que sea el correcto, o cargáselo al producto en su '
-                    .'ficha, en Identificación.'
-                : 'Ni por código ni por nombre. Probá con menos letras, o con el principio activo.')
+            ->title('Ese código no está en el catálogo')
+            ->body(
+                'Ningún producto lo tiene. Revisá que sea el correcto, o cargáselo al producto en su '
+                .'ficha, en Identificación.'
+            )
             ->send();
-    }
-
-    /**
-     * Productos que se almacenan y se llaman parecido, ya con su rótulo.
-     *
-     * @return array<int, string>
-     */
-    private static function buscarEnElCatalogo(string $texto): array
-    {
-        if (! array_key_exists($texto, self::$encontradosPorTexto)) {
-            self::$encontradosPorTexto[$texto] = Item::buscar($texto, limite: 25, soloVigentes: true, soloLoQueRecibe: true)
-                ->take(self::RESULTADOS_A_LA_VISTA)
-                ->mapWithKeys(fn (Item $item): array => [$item->id => $item->etiqueta()])
-                ->all();
-        }
-
-        return self::$encontradosPorTexto[$texto];
-    }
-
-    /**
-     * Un botón por resultado, en casilleros fijos. Tocar uno agrega la
-     * línea de ese producto y limpia el buscador para el siguiente.
-     *
-     * @return list<Action>
-     */
-    private static function botonesDeLaBusqueda(): array
-    {
-        $botones = [];
-
-        for ($casillero = 0; $casillero < self::RESULTADOS_A_LA_VISTA; $casillero++) {
-            $botones[] = Action::make('agregar_resultado_'.$casillero)
-                ->label(fn (Get $get): string => self::resultadoEn($get, $casillero)['nombre'] ?? '')
-                ->visible(fn (Get $get): bool => self::resultadoEn($get, $casillero) !== null)
-                ->icon('heroicon-m-plus')
-                ->size(Size::Small)
-                ->color('gray')
-                ->outlined()
-                ->action(function (Get $get, Set $set) use ($casillero): void {
-                    $resultado = self::resultadoEn($get, $casillero);
-                    $item = $resultado === null ? null : Item::query()->find($resultado['id']);
-
-                    if (! $item instanceof Item) {
-                        return;
-                    }
-
-                    $set('escaneo', null);
-                    $set('busqueda', null);
-                    self::abrirLineaDelProducto($item, $get, $set);
-                });
-        }
-
-        return $botones;
-    }
-
-    /**
-     * @return array{id: int, nombre: string}|null
-     */
-    private static function resultadoEn(Get $get, int $casillero): ?array
-    {
-        $texto = self::textoONulo($get('busqueda'));
-
-        if ($texto === null) {
-            return null;
-        }
-
-        $encontrados = self::buscarEnElCatalogo($texto);
-        $id = array_keys($encontrados)[$casillero] ?? null;
-
-        return $id === null ? null : ['id' => $id, 'nombre' => $encontrados[$id]];
     }
 
     /**

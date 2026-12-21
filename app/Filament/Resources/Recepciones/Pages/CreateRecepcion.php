@@ -15,6 +15,7 @@ use App\Models\Proveedor;
 use App\Models\Recepcion;
 use App\Services\AvisoDeLoQueSeDebe;
 use App\Services\RegistradorDeRecepcion;
+use App\Services\SugerenciasParaRecibir;
 use App\Support\NumeroDeFormulario;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -24,6 +25,7 @@ use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Renderless;
 
 /**
  * Guardar acá NO es guardar un formulario: es mover el kardex.
@@ -47,6 +49,33 @@ class CreateRecepcion extends CreateRecord
      * se ve no se verifica.
      */
     private const RENGLONES_A_LA_VISTA = 12;
+
+    /**
+     * La lista que sale debajo del buscador mientras se escribe
+     * (`SugerenciasParaRecibir`).
+     *
+     * ─────────────────────────────────────────────────────────────────
+     * 🔴 PÚBLICO: LO LLAMA EL NAVEGADOR (§9.M30)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Cualquiera con la página abierta puede llamarlo con cualquier
+     * texto, así que vuelve a preguntar si puede recibir y devuelve solo
+     * catálogo de lo que su área recibe: código, nombre, envases y cuánto
+     * hay en los almacenes que ve. Nada de pacientes ni de costos.
+     *
+     * `#[Renderless]`: buscar no cambia nada de la pantalla. Sin esto
+     * cada pausa del teclado volvía a pintar la recepción entera, con
+     * todas sus líneas (§9.M31).
+     *
+     * @return array<string, mixed>
+     */
+    #[Renderless]
+    public function sugerenciasParaRecibir(mixed $texto): array
+    {
+        abort_unless(RecepcionResource::canCreate(), 403);
+
+        return app(SugerenciasParaRecibir::class)->buscar(is_string($texto) ? mb_substr($texto, 0, 80) : '');
+    }
 
     protected function handleRecordCreation(array $data): Model
     {
