@@ -92,19 +92,44 @@ enum MotivoDeAjuste: string
      */
     case ErrorDeRegistro = 'error_de_registro';
 
+    // ── Consumo del turno (21-dic-2026) ───────────────────────────────
+
+    /** Lo que se usó en el laboratorio y no se cobra: tubos, agujas. */
+    case UsoEnElLaboratorio = 'uso_en_el_laboratorio';
+
+    /**
+     * Entregado a admisión u hospitalización: allá se cobra a la cuenta
+     * del paciente; acá solo sale del estante.
+     */
+    case EntregadoAHospitalizacion = 'entregado_a_hospitalizacion';
+
+    /** Se gastó una prueba de más: se repitió o salió mal. */
+    case PruebaRepetida = 'prueba_repetida';
+
+    /** El kit, o parte de él, se dañó. En el kardex es merma. */
+    case KitDanado = 'kit_danado';
+
+    /** Pruebas usadas para el control de calidad del equipo. */
+    case ControlDeCalidad = 'control_de_calidad';
+
     public function etiqueta(): string
     {
         return match ($this) {
-            self::SobranteDeConteo   => 'Sobrante de conteo',
-            self::FaltanteDeConteo   => 'Faltante de conteo',
-            self::Derrame            => 'Derrame',
-            self::Rotura             => 'Rotura',
-            self::DosisParcial       => 'Dosis parcial no aprovechada',
-            self::ErrorDePreparacion => 'Error de preparación',
-            self::Contaminacion      => 'Contaminación',
-            self::CadenaDeFrioRota   => 'Cadena de frío rota',
-            self::Vencido            => 'Vencido',
-            self::ErrorDeRegistro    => 'Error de registro',
+            self::SobranteDeConteo          => 'Sobrante de conteo',
+            self::FaltanteDeConteo          => 'Faltante de conteo',
+            self::Derrame                   => 'Derrame',
+            self::Rotura                    => 'Rotura',
+            self::DosisParcial              => 'Dosis parcial no aprovechada',
+            self::ErrorDePreparacion        => 'Error de preparación',
+            self::Contaminacion             => 'Contaminación',
+            self::CadenaDeFrioRota          => 'Cadena de frío rota',
+            self::Vencido                   => 'Vencido',
+            self::ErrorDeRegistro           => 'Error de registro',
+            self::UsoEnElLaboratorio        => 'Uso en el laboratorio',
+            self::EntregadoAHospitalizacion => 'Entregado a admisión / hospitalización',
+            self::PruebaRepetida            => 'Prueba repetida o de más',
+            self::KitDanado                 => 'Kit dañado',
+            self::ControlDeCalidad          => 'Control de calidad',
         };
     }
 
@@ -127,6 +152,12 @@ enum MotivoDeAjuste: string
             self::Vencido => TipoDeAjuste::Vencimiento,
 
             self::ErrorDeRegistro => TipoDeAjuste::Correccion,
+
+            self::UsoEnElLaboratorio,
+            self::EntregadoAHospitalizacion,
+            self::PruebaRepetida,
+            self::KitDanado,
+            self::ControlDeCalidad => TipoDeAjuste::ConsumoDelTurno,
         };
     }
 
@@ -161,10 +192,20 @@ enum MotivoDeAjuste: string
      */
     public function movimiento(bool $esEntrada): TipoMovimiento
     {
+        /*
+         * El kit dañado es merma aunque lo anote el consumo del turno: la
+         * plata perdida al año se saca de las mermas. Lo demás del turno
+         * es consumo del servicio, como las pruebas de cada examen.
+         */
+        if ($this === self::KitDanado) {
+            return TipoMovimiento::SalidaPorMerma;
+        }
+
         return match ($this->tipo()) {
-            TipoDeAjuste::Merma       => TipoMovimiento::SalidaPorMerma,
-            TipoDeAjuste::Vencimiento => TipoMovimiento::SalidaPorVencimiento,
-            default                   => $esEntrada
+            TipoDeAjuste::ConsumoDelTurno => TipoMovimiento::SalidaPorConsumoDeServicio,
+            TipoDeAjuste::Merma           => TipoMovimiento::SalidaPorMerma,
+            TipoDeAjuste::Vencimiento     => TipoMovimiento::SalidaPorVencimiento,
+            default                       => $esEntrada
                 ? TipoMovimiento::AjustePositivo
                 : TipoMovimiento::AjusteNegativo,
         };

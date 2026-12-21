@@ -14,6 +14,7 @@ use App\Models\Lote;
 use App\Models\User;
 use App\Services\RegistradorDeAjuste;
 use App\Support\AlmacenesDelUsuario;
+use App\Support\ProductosDelRol;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
@@ -75,11 +76,23 @@ final class AjusteForm
                         ->filter(fn (TipoDeAjuste $t): bool => $t->seCreaAMano())
                         ->mapWithKeys(fn (TipoDeAjuste $t): array => [$t->value => $t->descripcion()])
                         ->all())
-                    ->default(TipoDeAjuste::Merma->value)
+                    /*
+                     * Laboratorio entra a descargar su turno (21-dic-2026):
+                     * le abre en «Consumo del turno», con el motivo escrito.
+                     */
+                    ->default(fn (): string => self::esSoloLaboratorio()
+                        ? TipoDeAjuste::ConsumoDelTurno->value
+                        : TipoDeAjuste::Merma->value)
                     ->required()
                     ->live()
                     ->columnSpanFull()
-                    ->afterStateUpdated(fn (Set $set) => $set('lineas', [])),
+                    ->afterStateUpdated(function (mixed $state, Get $get, Set $set): void {
+                        $set('lineas', []);
+
+                        if ($state === TipoDeAjuste::ConsumoDelTurno->value && trim((string) $get('motivo')) === '') {
+                            $set('motivo', self::motivoDelTurno());
+                        }
+                    }),
 
                 Select::make('almacen_id')
                     ->label('Almacén')
@@ -90,6 +103,7 @@ final class AjusteForm
                             $almacen->id => $almacen->etiqueta(),
                         ])
                         ->all())
+                    ->default(fn (): ?int => self::unicoAlmacen())
                     ->searchable()
                     ->required()
                     ->native(false)
@@ -110,6 +124,7 @@ final class AjusteForm
 
                 CampoMayusculas::area('motivo')
                     ->label('Contá qué pasó')
+                    ->default(fn (): ?string => self::esSoloLaboratorio() ? self::motivoDelTurno() : null)
                     ->required()
                     ->minLength(10)
                     ->rows(2)
@@ -158,13 +173,13 @@ final class AjusteForm
         return [
             Select::make('item_id')
                 ->label('Producto')
-                ->options(fn (): array => Item::query()
-                    ->orderBy('nombre')
-                    ->limit(50)
-                    ->get()
-                    ->mapWithKeys(fn (Item $item): array => [$item->id => $item->etiqueta()])
-                    ->all())
-                ->getSearchResultsUsing(fn (string $search): array => Item::buscar($search)
+                /*
+                 * Solo lo que se guarda en un estante y lo que maneja el
+                 * área de quien ajusta (21-dic-2026): al laboratorio, sus
+                 * kits y sus tubos (`ProductosDelRol`).
+                 */
+                ->options(fn (): array => self::productosParaElegir())
+                ->getSearchResultsUsing(fn (string $search): array => Item::buscar($search, soloLoQueRecibe: true)
                     ->mapWithKeys(fn (Item $item): array => [$item->id => $item->etiqueta()])
                     ->all())
                 ->getOptionLabelUsing(fn (mixed $value): ?string => self::itemDe($value)?->etiqueta())
@@ -173,7 +188,14 @@ final class AjusteForm
                 ->native(false)
                 ->live()
                 ->columnSpan(2)
-                ->afterStateUpdated(fn (Set $set) => $set('lote_id', null)),
+                /*
+                 * El lote viene puesto: el abierto, si hay uno; si no, el
+                 * que vence primero. Es de donde salen las pruebas.
+                 */
+                ->afterStateUpdated(fn (mixed $state, Get $get, Set $set) => $set(
+                    'lote_id',
+                    array_key_first(self::lotesDe($state, $get('../../almacen_id'))),
+                )),
 
             Select::make('lote_id')
                 ->label('Lote')
@@ -289,12 +311,15 @@ final class AjusteForm
                 ->from('existencias')
                 ->whereColumn('existencias.lote_id', 'lotes.id')
                 ->where('existencias.almacen_id', (int) $almacenId))
+            /* El abierto primero, como al gastar (21-dic-2026). */
+            ->orderByRaw('lotes.fecha_apertura asc nulls last')
             ->orderByRaw('lotes.fecha_vencimiento asc nulls last')
             ->get()
             ->mapWithKeys(fn (Lote $lote): array => [
                 $lote->id => $lote->numero.($lote->fecha_vencimiento === null
                     ? ''
-                    : ' · vence '.$lote->fecha_vencimiento->format('d/m/Y')),
+                    : ' · vence '.$lote->fecha_vencimiento->format('d/m/Y'))
+                    .($lote->fecha_apertura === null ? '' : ' · abierto el '.$lote->fecha_apertura->format('d/m/Y')),
             ])
             ->all();
 
@@ -356,15 +381,64 @@ final class AjusteForm
         $lineas = is_array($get('lineas')) ? $get('lineas') : [];
 
         $lineas[(string) Str::uuid()] = [
-            'item_id'   => $itemId,
-            'lote_id'   => null,
-            'motivo'    => null,
+            'item_id' => $itemId,
+            'lote_id' => array_key_first(self::lotesDe($itemId, $get('almacen_id'))),
+            'motivo'  => $get('tipo') === TipoDeAjuste::ConsumoDelTurno->value
+                ? MotivoDeAjuste::UsoEnElLaboratorio->value
+                : null,
             'direccion' => 'sale',
             'cantidad'  => '1',
             'texto'     => null,
         ];
 
         $set('lineas', $lineas);
+    }
+
+    /**
+     * Lo que se ofrece en la lista antes de buscar: lo que se guarda en un
+     * estante y maneja el área de quien ajusta.
+     *
+     * @return array<int, string>
+     */
+    private static function productosParaElegir(): array
+    {
+        $consulta = Item::query()->where('se_almacena', true);
+        ProductosDelRol::filtrar($consulta);
+
+        /** @var array<int, string> $opciones */
+        $opciones = $consulta
+            ->orderBy('nombre')
+            ->limit(50)
+            ->get()
+            ->mapWithKeys(fn (Item $item): array => [$item->id => $item->etiqueta()])
+            ->all();
+
+        return $opciones;
+    }
+
+    /**
+     * ¿Quien ajusta es solo de laboratorio? Entonces viene a descargar su
+     * turno (21-dic-2026).
+     */
+    private static function esSoloLaboratorio(): bool
+    {
+        return ProductosDelRol::areasDe() === ['laboratorio'];
+    }
+
+    private static function motivoDelTurno(): string
+    {
+        return 'CONSUMO DEL TURNO DEL '.now()->format('d/m/Y H:i');
+    }
+
+    /**
+     * El almacén, si quien ajusta tiene uno solo: laboratorio no tiene
+     * que elegir el suyo.
+     */
+    private static function unicoAlmacen(): ?int
+    {
+        $ids = AlmacenesDelUsuario::elegibles()->limit(2)->pluck('almacenes.id')->all();
+
+        return count($ids) === 1 && is_numeric($ids[0]) ? (int) $ids[0] : null;
     }
 
     private static function itemDe(mixed $id): ?Item

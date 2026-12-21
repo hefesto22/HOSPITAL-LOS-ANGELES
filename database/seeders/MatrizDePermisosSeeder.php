@@ -556,6 +556,15 @@ class MatrizDePermisosSeeder extends Seeder
             'Almacen'         => ['ViewAny', 'View'],
             'Recepcion'       => ['ViewAny', 'View', 'Create'],
             'Presupuesto'     => ['ViewAny', 'View', 'Create', 'Update'],
+
+            /*
+             * El consumo del turno (21-dic-2026): «laboratorio es quien
+             * maneja el stock y el responsable de inventario de esos
+             * productos». Baja lo que gastó y no se cobró con un ajuste
+             * «Consumo del turno». Solo en su estante (`almacenes_por_rol`)
+             * y solo lo que maneja laboratorio (`ProductosDelRol`).
+             */
+            'Ajuste' => ['ViewAny', 'View', 'Create'],
         ],
 
         /*

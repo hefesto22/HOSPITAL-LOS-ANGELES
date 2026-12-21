@@ -44,6 +44,15 @@ enum TipoDeAjuste: string
     /** Se digitó mal una entrada y hay que corregir la cantidad. */
     case Correccion = 'correccion';
 
+    /**
+     * Lo que el laboratorio gastó en su turno y no se cobró (Mauricio,
+     * 21-dic-2026): «al finalizar el turno marcará cuántos de cada uno usó
+     * y los bajará del stock». Tubos, la prueba repetida, el kit dañado,
+     * los controles. En hospitalización cada cosa se cobra a la cuenta y
+     * se descuenta sola; en laboratorio solo se descuenta.
+     */
+    case ConsumoDelTurno = 'consumo_del_turno';
+
     public function etiqueta(): string
     {
         return match ($this) {
@@ -51,6 +60,7 @@ enum TipoDeAjuste: string
             self::Merma              => 'Merma',
             self::Vencimiento        => 'Baja por vencimiento',
             self::Correccion         => 'Corrección',
+            self::ConsumoDelTurno    => 'Consumo del turno',
         };
     }
 
@@ -60,8 +70,10 @@ enum TipoDeAjuste: string
             self::DiferenciaDeConteo => 'Lo genera el cierre de un conteo físico. No se crea a mano.',
             self::Merma              => 'Producto que se perdió: derrame, rotura, contaminación, cadena de frío, '
                 .'dosis parcial o error de preparación.',
-            self::Vencimiento => 'Lote vencido que sale del estante. Es lo que mira una inspección.',
-            self::Correccion  => 'Un dato mal digitado que hay que arreglar. Siempre con explicación.',
+            self::Vencimiento     => 'Lote vencido que sale del estante. Es lo que mira una inspección.',
+            self::Correccion      => 'Un dato mal digitado que hay que arreglar. Siempre con explicación.',
+            self::ConsumoDelTurno => 'Lo que se gastó en el turno y no se cobró: tubos, pruebas repetidas, '
+                .'kits dañados, controles, lo entregado a hospitalización.',
         };
     }
 
@@ -72,6 +84,7 @@ enum TipoDeAjuste: string
             self::Merma              => 'danger',
             self::Vencimiento        => 'danger',
             self::Correccion         => 'info',
+            self::ConsumoDelTurno    => 'gray',
         };
     }
 
