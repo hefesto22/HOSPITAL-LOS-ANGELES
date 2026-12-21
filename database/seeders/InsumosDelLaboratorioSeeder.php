@@ -25,8 +25,9 @@ use Illuminate\Database\Seeder;
  *   · Los tubos DES-0208 a DES-0212: los maneja SOLO laboratorio y pasan
  *     a stock real. Arrancan en cero: el laboratorista carga lo que hay
  *     con «Inventario inicial» en Existencias.
- *   · LAMINA PORTA OBJETOS: CAJA X 50, se gasta por unidad, solo
- *     laboratorio, stock real. No se cobra: es gasto del servicio.
+ *   · LAMINA PORTA OBJETOS y LAMINA CUBRE OBJETOS («lo mismo que la
+ *     porta objetos», Mauricio): CAJA X 50, se gastan por unidad, solo
+ *     laboratorio, stock real. No se cobran: son gasto del servicio.
  *
  * Se puede correr las veces que haga falta: lo que ya está así no se toca.
  */
@@ -34,7 +35,8 @@ final class InsumosDelLaboratorioSeeder extends Seeder
 {
     private const TUBOS = ['DES-0208', 'DES-0209', 'DES-0210', 'DES-0211', 'DES-0212'];
 
-    private const LAMINA = 'LAMINA PORTA OBJETOS';
+    /** Las dos láminas, iguales: CAJA X 50, se gastan por unidad. */
+    private const LAMINAS = ['LAMINA PORTA OBJETOS', 'LAMINA CUBRE OBJETOS'];
 
     private const POR_CAJA = '50';
 
@@ -60,22 +62,24 @@ final class InsumosDelLaboratorioSeeder extends Seeder
         $modelo = $tubos->first();
 
         if (! $modelo instanceof Item) {
-            $this->command?->warn('  Sin tubos no sé en qué categoría va la lámina: no se creó.');
+            $this->command?->warn('  Sin tubos no sé en qué categoría van las láminas: no se crearon.');
 
             return;
         }
 
-        $this->lamina($modelo);
+        foreach (self::LAMINAS as $nombre) {
+            $this->lamina($modelo, $nombre);
+        }
     }
 
     /**
      * La lámina, con los datos del tubo de modelo: misma categoría
      * (DESCARTABLES), misma unidad, mismo ISV y mismo descuento de ley.
      */
-    private function lamina(Item $modelo): void
+    private function lamina(Item $modelo, string $nombre): void
     {
-        if (Item::query()->withTrashed()->where('nombre', self::LAMINA)->exists()) {
-            $this->command?->info('✓ '.self::LAMINA.' ya existía.');
+        if (Item::query()->withTrashed()->where('nombre', $nombre)->exists()) {
+            $this->command?->info('✓ '.$nombre.' ya existía.');
 
             return;
         }
@@ -84,14 +88,14 @@ final class InsumosDelLaboratorioSeeder extends Seeder
         $caja = Unidad::query()->where('codigo', 'CAJA')->first();
 
         if (! $categoria instanceof CategoriaItem || ! $caja instanceof Unidad) {
-            $this->command?->warn('  Falta la categoría del tubo o la unidad CAJA: la lámina no se creó.');
+            $this->command?->warn("  Falta la categoría del tubo o la unidad CAJA: {$nombre} no se creó.");
 
             return;
         }
 
         $lamina = Item::query()->create([
             'codigo'                    => app(AsignadorDeCodigoDeItem::class)->siguiente($categoria),
-            'nombre'                    => self::LAMINA,
+            'nombre'                    => $nombre,
             'tipo'                      => TipoItem::Insumo,
             'se_almacena'               => true,
             'stock_infinito'            => false,
@@ -118,6 +122,6 @@ final class InsumosDelLaboratorioSeeder extends Seeder
             sueltaPrincipal: true,
         );
 
-        $this->command?->info("✓ {$lamina->codigo} ".self::LAMINA.': CAJA X 50, por unidad, solo laboratorio, stock real.');
+        $this->command?->info("✓ {$lamina->codigo} {$nombre}: CAJA X 50, por unidad, solo laboratorio, stock real.");
     }
 }
