@@ -53,6 +53,17 @@ enum TipoDeAjuste: string
      */
     case ConsumoDelTurno = 'consumo_del_turno';
 
+    /**
+     * Lo que había en el estante el día que un producto empezó a llevar
+     * existencia (21-dic-2026): el producto pasa de stock infinito a real,
+     * o nunca le entró nada a ese almacén. Una sola vez por producto y
+     * almacén (`RegistradorDeAjuste::exigirQueSeaLaPrimeraCarga()`); lo
+     * que llega después entra por Recibir mercadería y lo que no cuadra se
+     * corrige con un conteo físico. No se ofrece en la pantalla de ajustes:
+     * pide lotes nuevos y nace del botón «Cargar lo que hay» de Existencias.
+     */
+    case InventarioInicial = 'inventario_inicial';
+
     public function etiqueta(): string
     {
         return match ($this) {
@@ -61,6 +72,7 @@ enum TipoDeAjuste: string
             self::Vencimiento        => 'Baja por vencimiento',
             self::Correccion         => 'Corrección',
             self::ConsumoDelTurno    => 'Consumo del turno',
+            self::InventarioInicial  => 'Inventario inicial',
         };
     }
 
@@ -73,7 +85,9 @@ enum TipoDeAjuste: string
             self::Vencimiento     => 'Lote vencido que sale del estante. Es lo que mira una inspección.',
             self::Correccion      => 'Un dato mal digitado que hay que arreglar. Siempre con explicación.',
             self::ConsumoDelTurno => 'Lo que se gastó en el turno y no se cobró: tubos, pruebas repetidas, '
-                .'kits dañados, controles, lo entregado a hospitalización.',
+                .'kits dañados, controles.',
+            self::InventarioInicial => 'Lo que había en el estante el día que el producto empezó a llevar '
+                .'existencia. Una sola vez por producto y almacén.',
         };
     }
 
@@ -85,6 +99,7 @@ enum TipoDeAjuste: string
             self::Vencimiento        => 'danger',
             self::Correccion         => 'info',
             self::ConsumoDelTurno    => 'gray',
+            self::InventarioInicial  => 'success',
         };
     }
 
@@ -102,6 +117,18 @@ enum TipoDeAjuste: string
     }
 
     /**
+     * ¿Se ofrece en el formulario de «Nuevo ajuste»?
+     *
+     * El inventario inicial se crea a mano, pero no ahí: lleva lotes que
+     * todavía no existen y su propia regla de una sola vez, y nace del
+     * botón «Cargar lo que hay» de Existencias (`CargadorDeInventarioInicial`).
+     */
+    public function seOfreceEnAjustes(): bool
+    {
+        return $this->seCreaAMano() && $this !== self::InventarioInicial;
+    }
+
+    /**
      * Los motivos que admite este tipo de documento.
      *
      * @return list<MotivoDeAjuste>
@@ -110,7 +137,7 @@ enum TipoDeAjuste: string
     {
         return array_values(array_filter(
             MotivoDeAjuste::cases(),
-            fn (MotivoDeAjuste $motivo): bool => $motivo->tipo() === $this,
+            fn (MotivoDeAjuste $motivo): bool => $motivo->tipo() === $this && $motivo->seOfrece(),
         ));
     }
 

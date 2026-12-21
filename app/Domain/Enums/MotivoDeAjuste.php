@@ -98,8 +98,12 @@ enum MotivoDeAjuste: string
     case UsoEnElLaboratorio = 'uso_en_el_laboratorio';
 
     /**
-     * Entregado a admisión u hospitalización: allá se cobra a la cuenta
-     * del paciente; acá solo sale del estante.
+     * ⚠️ RETIRADO el mismo 21-dic-2026, antes de usarse: lo que se entrega
+     * a hospitalización se cobra a la cuenta del paciente, y ese cargo YA
+     * lo saca del estante del laboratorio. Bajarlo además en el descargo
+     * lo descontaba dos veces. Lo que se entrega y no se cobra es «Uso en
+     * el laboratorio». El caso queda para leer lo que ya se hubiera
+     * guardado con él (`seOfrece()`).
      */
     case EntregadoAHospitalizacion = 'entregado_a_hospitalizacion';
 
@@ -111,6 +115,11 @@ enum MotivoDeAjuste: string
 
     /** Pruebas usadas para el control de calidad del equipo. */
     case ControlDeCalidad = 'control_de_calidad';
+
+    // ── Inventario inicial (21-dic-2026) ──────────────────────────────
+
+    /** Lo que había en el estante el día que empezó a llevar existencia. */
+    case InventarioInicial = 'inventario_inicial';
 
     public function etiqueta(): string
     {
@@ -130,6 +139,7 @@ enum MotivoDeAjuste: string
             self::PruebaRepetida            => 'Prueba repetida o de más',
             self::KitDanado                 => 'Kit dañado',
             self::ControlDeCalidad          => 'Control de calidad',
+            self::InventarioInicial         => 'Inventario inicial',
         };
     }
 
@@ -158,6 +168,8 @@ enum MotivoDeAjuste: string
             self::PruebaRepetida,
             self::KitDanado,
             self::ControlDeCalidad => TipoDeAjuste::ConsumoDelTurno,
+
+            self::InventarioInicial => TipoDeAjuste::InventarioInicial,
         };
     }
 
@@ -172,14 +184,41 @@ enum MotivoDeAjuste: string
     {
         return match ($this) {
             self::SobranteDeConteo,
-            self::ErrorDeRegistro => true,
-            default               => false,
+            self::ErrorDeRegistro,
+            self::InventarioInicial => true,
+            default                 => false,
         };
     }
 
     public function admiteSalida(): bool
     {
-        return $this !== self::SobranteDeConteo;
+        return $this !== self::SobranteDeConteo && $this !== self::InventarioInicial;
+    }
+
+    /**
+     * ¿Se ofrece para un ajuste nuevo? Todos menos el retirado (ver
+     * `EntregadoAHospitalizacion`). El que ya se guardó con él se sigue
+     * leyendo.
+     */
+    public function seOfrece(): bool
+    {
+        return $this !== self::EntregadoAHospitalizacion;
+    }
+
+    /**
+     * ¿Hay que escribir qué pasó? (21-dic-2026)
+     *
+     * En lo que se pierde —una rotura, un derrame, un kit dañado— o se
+     * corrige, sí: el motivo dice la categoría y el texto dice el caso
+     * (§9.F13). En el consumo del turno y en el vencido el caso ya está
+     * dicho: se usó, o pasó la fecha.
+     */
+    public function pideExplicacion(): bool
+    {
+        return match ($this->tipo()) {
+            TipoDeAjuste::Merma, TipoDeAjuste::Correccion => true,
+            default                                       => $this === self::KitDanado,
+        };
     }
 
     /**
@@ -214,10 +253,11 @@ enum MotivoDeAjuste: string
     public function color(): string
     {
         return match ($this) {
-            self::SobranteDeConteo => 'success',
-            self::ErrorDeRegistro  => 'info',
-            self::Vencido          => 'danger',
-            default                => 'warning',
+            self::SobranteDeConteo,
+            self::InventarioInicial => 'success',
+            self::ErrorDeRegistro   => 'info',
+            self::Vencido           => 'danger',
+            default                 => 'warning',
         };
     }
 

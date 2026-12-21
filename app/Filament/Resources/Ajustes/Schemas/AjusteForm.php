@@ -69,11 +69,11 @@ final class AjusteForm
                 Radio::make('tipo')
                     ->label('Tipo de ajuste')
                     ->options(fn (): array => collect(TipoDeAjuste::cases())
-                        ->filter(fn (TipoDeAjuste $t): bool => $t->seCreaAMano())
+                        ->filter(fn (TipoDeAjuste $t): bool => $t->seOfreceEnAjustes())
                         ->mapWithKeys(fn (TipoDeAjuste $t): array => [$t->value => $t->etiqueta()])
                         ->all())
                     ->descriptions(fn (): array => collect(TipoDeAjuste::cases())
-                        ->filter(fn (TipoDeAjuste $t): bool => $t->seCreaAMano())
+                        ->filter(fn (TipoDeAjuste $t): bool => $t->seOfreceEnAjustes())
                         ->mapWithKeys(fn (TipoDeAjuste $t): array => [$t->value => $t->descripcion()])
                         ->all())
                     /*

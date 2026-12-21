@@ -149,4 +149,109 @@ final class AjusteException extends SihlaException
             .'el paciente si el laboratorio manda a retirarlo.'
         );
     }
+
+    public static function motivoRetirado(string $motivo): self
+    {
+        return new self(
+            "El motivo «{$motivo}» ya no se usa. Lo que se entrega a hospitalización y se cobra a la "
+            .'cuenta del paciente ya sale del estante al cobrarlo; si además se baja acá, se descuenta '
+            .'dos veces. Lo que se entrega y no se cobra va como «Uso en el laboratorio».'
+        );
+    }
+
+    // ── El estante, desde Existencias (21-dic-2026) ───────────────────
+
+    public static function sinLotesContados(string $item): self
+    {
+        return new self(
+            "Falta anotar cuánto hay de {$item}: al menos un lote con su cantidad."
+        );
+    }
+
+    public static function aperturaEnElFuturo(string $item): self
+    {
+        return new self(
+            "La fecha de apertura de {$item} está en el futuro. Si el kit todavía no se abrió, dejala vacía."
+        );
+    }
+
+    public static function aperturaSinLote(string $item): self
+    {
+        return new self(
+            "Para anotar cuándo se abrió {$item} hace falta el número de lote: la apertura es de un lote, "
+            .'no del producto.'
+        );
+    }
+
+    public static function yaTuvoEntradas(string $item, string $almacen): self
+    {
+        return new self(
+            "{$item} ya tuvo entradas en {$almacen}: lo que llega se recibe por Recibir mercadería, y si "
+            .'el estante no cuadra con el sistema se corrige con un conteo físico. La carga inicial es '
+            .'solo para el día que un producto empieza a llevar existencia.'
+        );
+    }
+
+    public static function yaSeCargoElInicial(string $item, string $almacen): self
+    {
+        return new self(
+            "El inventario inicial de {$item} en {$almacen} ya se cargó. Se carga una sola vez: lo que "
+            .'llega después entra por Recibir mercadería, y si no cuadra se corrige con un conteo físico.'
+        );
+    }
+
+    public static function yaTieneExistencia(string $item, string $almacen): self
+    {
+        return new self(
+            "{$item} ya tiene existencia en {$almacen}. La carga inicial es para un estante que el sistema "
+            .'ve vacío; para corregir lo que ya hay está el conteo físico.'
+        );
+    }
+
+    public static function noPuedeQuitarleElInfinito(string $item, string $quienes): self
+    {
+        return new self(
+            "{$item} está en stock infinito y también lo maneja {$quienes}. Pasarlo a existencia real "
+            .'cambia cómo se cobra en todo el hospital: lo decide dirección desde Productos.'
+        );
+    }
+
+    public static function noAlcanza(string $item, string $hay, string $pedido): self
+    {
+        return new self(
+            "De {$item} hay {$hay} y anotaste {$pedido}. No se puede bajar más de lo que el sistema tiene: "
+            .'si en el estante hay más, entró algo sin recibirse; si hay menos, lo corrige un conteo físico.'
+        );
+    }
+
+    public static function soloQuedaVencido(string $item, string $sinVencer): self
+    {
+        return new self(
+            "De {$item} sin vencer solo hay {$sinVencer}. Lo vencido no se gasta: se baja con el motivo "
+            .'«Vencido», eligiendo su lote.'
+        );
+    }
+
+    public static function elLoteNoTieneEso(string $item, string $lote, string $hay): self
+    {
+        return new self(
+            "Del lote {$lote} de {$item} quedan {$hay}. Elegí otro lote o bajá menos."
+        );
+    }
+
+    public static function faltaLaExplicacion(string $motivo): self
+    {
+        return new self(
+            "Con el motivo «{$motivo}» hay que escribir qué pasó. El motivo dice la categoría; el texto, "
+            .'el caso, y es lo que va a quedar para entenderlo.'
+        );
+    }
+
+    public static function nadaQueBajar(): self
+    {
+        return new self(
+            'No anotaste ninguna cantidad. Escribí cuánto usaste de lo que corresponda; lo que no usaste '
+            .'dejalo vacío.'
+        );
+    }
 }

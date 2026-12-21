@@ -12,6 +12,7 @@ use App\Models\Ajuste;
 use App\Models\AjusteLinea;
 use App\Models\Almacen;
 use App\Models\Conteo;
+use App\Models\Existencia;
 use App\Models\User;
 use App\Support\AlmacenesDelUsuario;
 use App\Support\ProductosDelRol;
@@ -172,6 +173,10 @@ final class RegistradorDeAjuste
                     $total = $total->sumar($linea->valorAl($costo));
                 }
 
+                if ($tipo === TipoDeAjuste::InventarioInicial) {
+                    $this->exigirQueSeaLaPrimeraCarga($almacen, $lineas);
+                }
+
                 $this->exigirAutorizacionSiPasaElTope($total, $autorizador);
 
                 $ajuste = Ajuste::query()->create([
@@ -212,6 +217,58 @@ final class RegistradorDeAjuste
         }
 
         return $ajuste->refresh();
+    }
+
+    /**
+     * 🔴 El inventario inicial, una sola vez por producto y almacén, y
+     * sobre un estante que el sistema ve vacío (21-dic-2026).
+     *
+     * Es la única entrada que no viene de un proveedor, de otro almacén
+     * ni de un conteo: sin este candado sería la forma de sumar existencia
+     * sin papel detrás, que es «editar la existencia para que cuadre»
+     * (§9.G4). Corre DENTRO de la transacción, con el candado del costo de
+     * cada producto ya tomado: dos cargas simultáneas del mismo producto
+     * se hacen una detrás de otra, y la segunda ve la primera.
+     *
+     * @param list<LineaAjustada> $lineas
+     *
+     * @throws AjusteException
+     */
+    private function exigirQueSeaLaPrimeraCarga(Almacen $almacen, array $lineas): void
+    {
+        /** @var array<int, true> $vistos */
+        $vistos = [];
+
+        foreach ($lineas as $linea) {
+            $item = $linea->item;
+
+            if (isset($vistos[$item->id])) {
+                continue;
+            }
+
+            $vistos[$item->id] = true;
+
+            $yaSeCargo = AjusteLinea::query()
+                ->join('ajustes', 'ajustes.id', '=', 'ajuste_lineas.ajuste_id')
+                ->where('ajustes.tipo', TipoDeAjuste::InventarioInicial->value)
+                ->where('ajustes.almacen_id', $almacen->id)
+                ->where('ajuste_lineas.item_id', $item->id)
+                ->exists();
+
+            if ($yaSeCargo) {
+                throw AjusteException::yaSeCargoElInicial($item->etiqueta(), $almacen->nombre);
+            }
+
+            $tieneExistencia = Existencia::query()
+                ->where('item_id', $item->id)
+                ->where('almacen_id', $almacen->id)
+                ->conSaldo()
+                ->exists();
+
+            if ($tieneExistencia) {
+                throw AjusteException::yaTieneExistencia($item->etiqueta(), $almacen->nombre);
+            }
+        }
     }
 
     /**

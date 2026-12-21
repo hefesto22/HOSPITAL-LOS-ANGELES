@@ -119,6 +119,10 @@ final readonly class LineaAjustada
             throw AjusteException::esUnControlado($this->item->etiqueta());
         }
 
+        if (! $this->motivo->seOfrece()) {
+            throw AjusteException::motivoRetirado($this->motivo->etiqueta());
+        }
+
         if ($this->esEntrada && ! $this->motivo->admiteEntrada()) {
             throw AjusteException::elMotivoNoAdmiteEsaDireccion($this->motivo->etiqueta(), true);
         }
