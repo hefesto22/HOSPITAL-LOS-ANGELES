@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
+use BezhanSalleh\FilamentShield\Support\Utils;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Collection;
 use Spatie\Permission\Models\Permission;
@@ -721,6 +722,22 @@ class MatrizDePermisosSeeder extends Seeder
             }
 
             $rol->syncPermissions($this->resolver($todos, $recursos)->all());
+        }
+
+        /*
+         * El de soporte, con todo (21-dic-2026). En este proyecto Shield
+         * no lo intercepta (`define_via_gate => false`): tiene lo que se
+         * le asignó al sembrarlo. Un permiso de pantalla nuevo
+         * —«Laboratorio en vivo»— no lo veía ni el dueño del sistema
+         * hasta que alguien volviera a correr Shield, que acá no se corre.
+         */
+        $soporte = Role::query()
+            ->where('name', Utils::getSuperAdminName())
+            ->where('guard_name', 'web')
+            ->first();
+
+        if ($soporte instanceof Role) {
+            $soporte->syncPermissions($todos->all());
         }
 
         app(PermissionRegistrar::class)->forgetCachedPermissions();

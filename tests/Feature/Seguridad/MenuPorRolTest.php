@@ -160,6 +160,10 @@ it('laboratorio en vivo: solo direccion', function (): void {
 
         expect(LaboratorioEnVivo::canAccess())->toBe($rol === 'direccion', $rol);
     }
+
+    entraAlMenuComo('super_admin');
+
+    expect(LaboratorioEnVivo::canAccess())->toBeTrue('super_admin, el de soporte, ve todo');
 })->note('Mauricio, 21-dic-2026: «un módulo de laboratorio en tiempo real, que lo verán la doctora Angela y el doctor Cardona», los dos con rol dirección. A otro rol se le da desde la matriz.');
 
 /*
