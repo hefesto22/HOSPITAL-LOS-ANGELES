@@ -9,6 +9,7 @@ use App\Models\Almacen;
 use App\Models\Existencia;
 use App\Models\Lote;
 use App\Support\AlmacenesDelUsuario;
+use App\Support\ProductosDelRol;
 use Carbon\CarbonInterface;
 
 /**
@@ -40,7 +41,7 @@ final class AnotadorDeApertura
             throw AperturaException::enElFuturo($lote->numero);
         }
 
-        if (! $this->estaEnUnEstanteSuyo($lote)) {
+        if (! $this->estaEnUnEstanteSuyo($lote) || ! ProductosDelRol::puedeManejar($lote->item)) {
             throw AperturaException::noEsDeSuEstante($lote->numero);
         }
 

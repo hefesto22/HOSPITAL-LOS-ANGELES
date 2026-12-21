@@ -166,7 +166,7 @@ final class ReactivosDeLaboratorioSeeder extends Seeder
                     'tipo'                      => TipoItem::Insumo,
                     'se_almacena'               => true,
                     'stock_infinito'            => $infinito,
-                    'lo_maneja_laboratorio'     => true,
+                    'manejan_inventario'        => ['laboratorio'],
                     'categoria_id'              => $categoria->id,
                     'regimen_isv'               => RegimenIsv::Exento,
                     'politica_cargo'            => PoliticaCargo::GastoDelServicio,

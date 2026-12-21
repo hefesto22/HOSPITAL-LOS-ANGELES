@@ -49,3 +49,6 @@ Desktop.ini
 
 # Entregas de Claude — no se versionan
 *.tgz
+
+# Archivos que deja Claude en la carpeta del proyecto (21-dic-2026)
+/Claude outputs/

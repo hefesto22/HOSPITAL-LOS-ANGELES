@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Domain\Exceptions\AjusteException;
 use App\Domain\Exceptions\RecepcionException;
 use App\Models\Item;
 use App\Models\User;
@@ -11,59 +12,76 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 
 /**
- * Qué productos le aparecen a cada rol en el inventario (21-dic-2026).
+ * Qué productos maneja cada área del inventario (21-dic-2026).
  *
  * ─────────────────────────────────────────────────────────────────────
- * AL LABORATORIO SOLO LE SALE LO DE LABORATORIO
+ * CADA PRODUCTO DICE QUIÉN MANEJA SU INVENTARIO
  * ─────────────────────────────────────────────────────────────────────
  *
- * Mauricio: «al usuario de laboratorio solo le debe de salir lo de
- * laboratorio», y «habrá productos como tubos y otros que se manejará el
- * stock desde laboratorio». El estante ya lo tenía (`AlmacenesDelUsuario`),
- * pero al recibir mercadería el buscador ofrecía el catálogo entero.
+ * Mauricio: «que se seleccione desde dónde se maneja el inventario —
+ * laboratorio, farmacia, bodega—, porque si lo maneja laboratorio los
+ * otros no pueden tocar esas existencias». Cada producto lleva la lista
+ * de áreas (`items.manejan_inventario`): lo de siempre, farmacia y
+ * bodega; los kits y los tubos, laboratorio.
  *
- * Lo de laboratorio es lo que tiene marcado `lo_maneja_laboratorio` en la
- * ficha: los kits y los tubos son de categorías distintas, así que la
- * categoría no alcanza. Los roles restringidos están en
- * `sihla.inventario.solo_lo_que_maneja_laboratorio`; gana el permiso más
- * amplio, igual que en los otros mapas. Sin usuario no se filtra.
+ * Un área que no está en la lista no recibe, no mueve, no cuenta y no
+ * ajusta ese producto. Verlo en Existencias sí: ver no descuadra nada.
+ *
+ * Las áreas son los roles de `sihla.inventario.areas_de_inventario`, los
+ * mismos de `almacenes_por_rol`. Un usuario con algún rol que no es un
+ * área —dirección— no tiene restricción: gana el permiso más amplio,
+ * igual que en los otros mapas. Sin usuario —consola, colas, seeders— no
+ * se filtra.
  */
 final class ProductosDelRol
 {
-    public static function soloLoDelLaboratorio(?User $usuario = null): bool
+    /**
+     * Las áreas de inventario de ese usuario, o null si no tiene
+     * restricción.
+     *
+     * @return list<string>|null
+     */
+    public static function areasDe(?User $usuario = null): ?array
     {
         $usuario ??= self::usuario();
 
         if (! $usuario instanceof User) {
-            return false;
+            return null;
         }
 
-        $roles = config('sihla.inventario.solo_lo_que_maneja_laboratorio', []);
+        $areas = array_keys(self::nombres());
 
-        if (! is_array($roles) || $roles === []) {
-            return false;
+        if ($areas === []) {
+            return null;
         }
 
-        $restringido = false;
+        $suyas = [];
 
         foreach ($usuario->getRoleNames() as $rol) {
             if (! is_string($rol) || RolesQueSeSuman::esUno($rol)) {
                 continue;
             }
 
-            if (! in_array($rol, $roles, true)) {
-                return false;
+            if (! in_array($rol, $areas, true)) {
+                return null;
             }
 
-            $restringido = true;
+            $suyas[] = $rol;
         }
 
-        return $restringido;
+        return $suyas === [] ? null : array_values(array_unique($suyas));
+    }
+
+    public static function puedeManejar(Item $item, ?User $usuario = null): bool
+    {
+        $suyas = self::areasDe($usuario);
+
+        return $suyas === null || array_intersect($suyas, $item->areasQueManejan()) !== [];
     }
 
     /**
-     * Acota una consulta de ítems a lo que ese usuario ve. En la consulta
-     * y no después: el `limit` del buscador corta antes.
+     * Acota una consulta de ítems a lo que maneja el área de ese usuario.
+     * En la consulta y no después: el `limit` del buscador corta antes.
      *
      * @template TModelo of Item
      *
@@ -71,29 +89,98 @@ final class ProductosDelRol
      */
     public static function filtrar(Builder $consulta, ?User $usuario = null): void
     {
-        if (self::soloLoDelLaboratorio($usuario)) {
-            $consulta->where($consulta->qualifyColumn('lo_maneja_laboratorio'), true);
+        $suyas = self::areasDe($usuario);
+
+        if ($suyas === null) {
+            return;
         }
+
+        $columna = $consulta->qualifyColumn('manejan_inventario');
+
+        $consulta->where(function (Builder $sub) use ($suyas, $columna): void {
+            foreach ($suyas as $area) {
+                $sub->orWhereJsonContains($columna, $area);
+            }
+        });
     }
 
     public static function puedeRecibir(Item $item, ?User $usuario = null): bool
     {
-        return ! self::soloLoDelLaboratorio($usuario) || $item->lo_maneja_laboratorio;
+        return self::puedeManejar($item, $usuario);
     }
 
     /**
-     * Lo mismo, del lado del servicio: el id del producto llega del
-     * navegador, y lo que entra al estante se decide donde se escribe.
+     * Al recibir, del lado del servicio: el id del producto llega del
+     * navegador.
      *
      * @throws RecepcionException
      */
     public static function exigirQuePuedaRecibir(Item $item): void
     {
-        if (self::puedeRecibir($item)) {
+        if (self::puedeManejar($item)) {
             return;
         }
 
-        throw RecepcionException::noEsDeSuArea($item->etiqueta());
+        throw RecepcionException::noEsDeSuArea($item->etiqueta(), self::quienesLoManejan($item));
+    }
+
+    /**
+     * Al mover, contar o ajustar. Va en el servicio y no solo en la
+     * pantalla: un comando o un import llaman directo (§9.L5).
+     *
+     * @throws AjusteException
+     */
+    public static function exigirQuePuedaManejar(Item $item): void
+    {
+        if (self::puedeManejar($item)) {
+            return;
+        }
+
+        throw AjusteException::noLoManejaSuArea($item->etiqueta(), self::quienesLoManejan($item));
+    }
+
+    /**
+     * Las áreas con su nombre para la pantalla: clave = rol.
+     *
+     * @return array<string, string>
+     */
+    public static function nombres(): array
+    {
+        $areas = config('sihla.inventario.areas_de_inventario', []);
+
+        if (! is_array($areas)) {
+            return [];
+        }
+
+        $nombres = [];
+
+        foreach ($areas as $clave => $nombre) {
+            if (is_string($clave) && is_string($nombre)) {
+                $nombres[$clave] = $nombre;
+            }
+        }
+
+        return $nombres;
+    }
+
+    /**
+     * «FARMACIA Y BODEGA», «LABORATORIO».
+     */
+    public static function quienesLoManejan(Item $item): string
+    {
+        $nombres = self::nombres();
+        $quienes = array_map(
+            static fn (string $area): string => mb_strtoupper($nombres[$area] ?? $area),
+            $item->areasQueManejan(),
+        );
+
+        if (count($quienes) <= 1) {
+            return implode('', $quienes);
+        }
+
+        $ultimo = array_pop($quienes);
+
+        return implode(', ', $quienes).' Y '.$ultimo;
     }
 
     private static function usuario(): ?User

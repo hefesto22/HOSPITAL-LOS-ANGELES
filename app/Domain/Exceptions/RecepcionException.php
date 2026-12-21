@@ -101,10 +101,11 @@ final class RecepcionException extends SihlaException
     /**
      * Laboratorio recibe solo lo suyo (21-dic-2026).
      */
-    public static function noEsDeSuArea(string $item): self
+    public static function noEsDeSuArea(string $item, string $quienes): self
     {
         return new self(
-            "{$item} no es de tu área, así que no lo podés recibir. Lo recibe bodega o farmacia."
+            "{$item} no lo maneja tu área, así que no lo podés recibir. Lo maneja {$quienes}: se "
+            .'cambia en su ficha, en «¿Quién maneja su inventario?».'
         );
     }
 

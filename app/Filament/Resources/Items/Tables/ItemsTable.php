@@ -14,15 +14,15 @@ use App\Models\CategoriaItem;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Services\CambiadorDeStockInfinito;
+use App\Support\ProductosDelRol;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\EditAction;
-use Filament\Forms\Components\ToggleButtons;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Notifications\Notification;
 use Filament\Support\Enums\FontFamily;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Columns\ToggleColumn;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
@@ -249,20 +249,18 @@ final class ItemsTable
                     ->toggleable(),
 
                 /*
-                 * Quién maneja el inventario (21-dic-2026), con un
-                 * interruptor en la fila. Mauricio: «un botoncito ahí donde
-                 * seleccione de dónde se maneja el inventario». Prendido, lo
-                 * recibe, lo cuenta y responde por él laboratorio, y al
-                 * laboratorista le salen solo esos (`ProductosDelRol`).
-                 * Apagado, farmacia y bodega. Para muchos de una vez está la
-                 * acción en bloque.
+                 * Quién maneja el inventario (21-dic-2026): una insignia
+                 * por área. Se cambia en la ficha o, para muchos de una
+                 * vez, con la acción en bloque.
                  */
-                ToggleColumn::make('lo_maneja_laboratorio')
-                    ->label('Lo maneja laboratorio')
-                    ->onIcon('heroicon-m-beaker')
-                    ->onColor('info')
-                    ->tooltip('Prendido: lo recibe, lo cuenta y responde por él laboratorio. Apagado: farmacia y bodega.')
-                    ->disabled(fn (Item $record): bool => ! $record->mueveInventario() || ! Gate::allows('update', $record))
+                TextColumn::make('manejan_inventario')
+                    ->label('Lo maneja')
+                    ->state(fn (Item $record): array => array_map(
+                        static fn (string $area): string => ProductosDelRol::nombres()[$area] ?? $area,
+                        $record->areasQueManejan(),
+                    ))
+                    ->badge()
+                    ->color(fn (string $state): string => $state === (ProductosDelRol::nombres()['laboratorio'] ?? 'Laboratorio') ? 'info' : 'gray')
                     ->alignCenter()
                     ->grow(false)
                     ->visible($esFarmacia)
@@ -468,26 +466,22 @@ final class ItemsTable
                 ->icon('heroicon-o-beaker')
                 ->color('gray')
                 ->modalHeading('¿Quién maneja el inventario de estos productos?')
-                ->modalDescription('Laboratorio los recibe en su estante, los cuenta y responde por ellos. Al laboratorista le salen solo los suyos.')
+                ->modalDescription('Las áreas marcadas los reciben, los mueven, los cuentan y los ajustan. Las demás los ven y no los tocan.')
                 ->schema([
-                    ToggleButtons::make('lo_maneja')
+                    CheckboxList::make('areas')
                         ->hiddenLabel()
-                        ->options([
-                            'laboratorio' => 'Laboratorio',
-                            'farmacia'    => 'Farmacia y bodega',
-                        ])
-                        ->icons([
-                            'laboratorio' => 'heroicon-o-beaker',
-                            'farmacia'    => 'heroicon-o-building-storefront',
-                        ])
-                        ->default('laboratorio')
-                        ->inline()
+                        ->options(fn (): array => ProductosDelRol::nombres())
+                        ->columns(3)
                         ->required(),
                 ])
                 ->modalSubmitActionLabel('Guardar')
                 ->deselectRecordsAfterCompletion()
                 ->action(function (Collection $records, array $data): void {
-                    self::cambiarQuienLoManeja($records, ($data['lo_maneja'] ?? null) === 'laboratorio');
+                    $areas = is_array($data['areas'] ?? null)
+                        ? array_values(array_intersect(array_keys(ProductosDelRol::nombres()), $data['areas']))
+                        : [];
+
+                    self::cambiarQuienLoManeja($records, $areas);
                 }),
         ];
     }
@@ -497,26 +491,33 @@ final class ItemsTable
      * cuándo, y el modelo deja afuera lo que no tiene estante.
      *
      * @param Collection<int, Item> $records
+     * @param list<string> $areas
      */
-    private static function cambiarQuienLoManeja(Collection $records, bool $laboratorio): void
+    private static function cambiarQuienLoManeja(Collection $records, array $areas): void
     {
+        if ($areas === []) {
+            return;
+        }
+
         $cambiados = 0;
 
         foreach ($records as $item) {
-            if (! Gate::allows('update', $item) || ! $item->mueveInventario() || $item->lo_maneja_laboratorio === $laboratorio) {
+            if (! Gate::allows('update', $item) || ! $item->mueveInventario() || $item->areasQueManejan() === $areas) {
                 continue;
             }
 
-            $item->lo_maneja_laboratorio = $laboratorio;
+            $item->manejan_inventario = $areas;
             $item->save();
             $cambiados++;
         }
+
+        $nombres = array_map(static fn (string $area): string => ProductosDelRol::nombres()[$area] ?? $area, $areas);
 
         Notification::make()
             ->success()
             ->title($cambiados === 0
                 ? 'No hubo nada que cambiar'
-                : $cambiados.' producto(s) los maneja ahora '.($laboratorio ? 'laboratorio' : 'farmacia y bodega'))
+                : $cambiados.' producto(s) los maneja ahora: '.implode(', ', $nombres))
             ->send();
     }
 

@@ -872,8 +872,8 @@ final class RecepcionForm
     {
         Notification::make()
             ->warning()
-            ->title($item->nombre.' no lo maneja laboratorio')
-            ->body('Acá te salen solo los productos marcados «El inventario lo maneja laboratorio». Si sí es de ustedes, que lo marquen en su ficha.')
+            ->title($item->nombre.' no lo maneja tu área')
+            ->body('Lo maneja '.ProductosDelRol::quienesLoManejan($item).'. Si sí es de ustedes, se cambia en su ficha, en «¿Quién maneja su inventario?».')
             ->persistent()
             ->send();
     }

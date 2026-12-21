@@ -454,12 +454,22 @@ return [
         'ven_solo_su_almacen' => ['laboratorio'],
 
         /*
-         * Los roles a los que, al recibir mercadería, les sale solo lo que
-         * tiene marcado «El inventario lo maneja laboratorio» (21-dic-2026).
-         * Mauricio: «al usuario de laboratorio solo le debe de salir lo de
-         * laboratorio» (`ProductosDelRol`).
+         * Quién maneja el inventario de cada producto (21-dic-2026).
+         * Mauricio: «que se seleccione desde dónde se maneja el inventario
+         * —laboratorio, farmacia, bodega—; si lo maneja laboratorio, los
+         * otros no pueden tocar esas existencias». La clave es el ROL, el
+         * mismo de `almacenes_por_rol`; el valor, cómo se lee en pantalla.
+         * Cada producto guarda su lista en `items.manejan_inventario`
+         * (`ProductosDelRol`).
          */
-        'solo_lo_que_maneja_laboratorio' => ['laboratorio'],
+        'areas_de_inventario' => [
+            'farmacia'    => 'Farmacia',
+            'bodega'      => 'Bodega',
+            'laboratorio' => 'Laboratorio',
+        ],
+
+        /* Lo de siempre: lo reciben, lo mueven y lo cuentan farmacia y bodega. */
+        'areas_por_defecto' => ['farmacia', 'bodega'],
     ],
 
     /*

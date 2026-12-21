@@ -21,6 +21,7 @@ use App\Services\TrasladadorDeExistencias;
 use App\Services\UbicadorDeProducto;
 use App\Support\AlmacenesDelUsuario;
 use App\Support\NumeroDeFormulario;
+use App\Support\ProductosDelRol;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -1081,6 +1082,7 @@ class Existencias extends Page implements HasTable
             ->modalSubmitActionLabel('Mover')
             ->visible(fn (Item $record): bool => ! $record->tieneStockInfinito()
                 && Gate::allows('create', Ajuste::class)
+                && ProductosDelRol::puedeManejar($record)
                 && $this->tieneAlgoQuePuedaMover($record))
             ->fillForm(function (Item $record): array {
                 $lote = $this->loteSugerido($record);
@@ -1487,6 +1489,7 @@ class Existencias extends Page implements HasTable
             ->modalSubmitActionLabel('Mover')
             ->visible(fn (Item $record): bool => $record->tieneStockInfinito()
                 && Gate::allows('create', Ajuste::class)
+                && ProductosDelRol::puedeManejar($record)
                 && $this->tieneAlgoQuePuedaMover($record))
             ->fillForm(fn (Item $record): array => [
                 'movimiento' => [
@@ -1546,7 +1549,8 @@ class Existencias extends Page implements HasTable
             ->modalWidth('3xl')
             ->modalSubmitActionLabel('Guardar')
             ->visible(fn (Item $record): bool => $record->tieneStockInfinito()
-                && Gate::allows('create', Ajuste::class))
+                && Gate::allows('create', Ajuste::class)
+                && ProductosDelRol::puedeManejar($record))
             ->fillForm(fn (Item $record): array => [
                 'lugares' => $this->lugaresParaElFormulario($record),
             ])

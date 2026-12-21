@@ -105,6 +105,17 @@ final class AjusteException extends SihlaException
         );
     }
 
+    /**
+     * Quién maneja el inventario de cada producto (21-dic-2026).
+     */
+    public static function noLoManejaSuArea(string $item, string $quienes): self
+    {
+        return new self(
+            "{$item} no lo maneja tu área: su inventario es de {$quienes}. Lo recibe, lo mueve, lo "
+            .'cuenta y lo ajusta quien lo maneja.'
+        );
+    }
+
     public static function noEsSuAlmacen(string $almacen): self
     {
         return new self(

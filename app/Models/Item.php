@@ -45,7 +45,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property TipoItem $tipo
  * @property bool $se_almacena
  * @property bool $stock_infinito
- * @property bool $lo_maneja_laboratorio
+ * @property list<string>|null $manejan_inventario
  * @property bool $precio_modificable
  * @property bool $factura_envase_entero
  * @property int|null $categoria_id
@@ -131,7 +131,7 @@ class Item extends Model
         'tipo',
         'se_almacena',
         'stock_infinito',
-        'lo_maneja_laboratorio',
+        'manejan_inventario',
         'precio_modificable',
         'factura_envase_entero',
         'categoria_id',
@@ -325,9 +325,13 @@ class Item extends Model
                 $item->stock_infinito = false;
             }
 
-            /* Lo que no tiene estante no tiene quién lo maneje (21-dic-2026). */
-            if (! $item->mueveInventario()) {
-                $item->lo_maneja_laboratorio = false;
+            /*
+             * Sin áreas, las de siempre (21-dic-2026): un producto sin
+             * nadie que maneje su inventario no lo podría tocar nadie.
+             * La base lo vuelve a exigir con un CHECK.
+             */
+            if ($item->manejan_inventario === null || $item->manejan_inventario === []) {
+                $item->manejan_inventario = self::areasPorDefecto();
             }
 
             /*
@@ -432,7 +436,7 @@ class Item extends Model
             'tipo'                      => TipoItem::class,
             'se_almacena'               => 'boolean',
             'stock_infinito'            => 'boolean',
-            'lo_maneja_laboratorio'     => 'boolean',
+            'manejan_inventario'        => 'array',
             'precio_modificable'        => 'boolean',
             'factura_envase_entero'     => 'boolean',
             'categoria_ambito'          => AmbitoCatalogo::class,
@@ -970,6 +974,36 @@ class Item extends Model
         return (bool) $this->stock_infinito
             && $this->mueveInventario()
             && ! $this->es_controlado;
+    }
+
+    /**
+     * Quién maneja el inventario de este producto (21-dic-2026): las
+     * áreas que lo reciben, lo mueven, lo cuentan y lo ajustan. Las demás
+     * lo ven y no lo tocan (`ProductosDelRol`). Sin nada guardado —un
+     * modelo recién creado, que no trae el default de la base (§9.C6)—,
+     * las de siempre.
+     *
+     * @return list<string>
+     */
+    public function areasQueManejan(): array
+    {
+        $areas = $this->manejan_inventario;
+
+        if ($areas === null || $areas === []) {
+            return self::areasPorDefecto();
+        }
+
+        return array_values($areas);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function areasPorDefecto(): array
+    {
+        $areas = config('sihla.inventario.areas_por_defecto', ['farmacia', 'bodega']);
+
+        return is_array($areas) ? array_values(array_filter($areas, 'is_string')) : ['farmacia', 'bodega'];
     }
 
     /**

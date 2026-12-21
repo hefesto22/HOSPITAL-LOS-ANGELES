@@ -14,6 +14,7 @@ use App\Models\Almacen;
 use App\Models\Conteo;
 use App\Models\User;
 use App\Support\AlmacenesDelUsuario;
+use App\Support\ProductosDelRol;
 use App\Support\UsuarioAutenticado;
 use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
@@ -95,6 +96,11 @@ final class RegistradorDeAjuste
          * control de cuatro ojos.
          */
         AlmacenesDelUsuario::exigirAcceso($almacen);
+
+        /* Y solo lo que maneja su área (21-dic-2026). */
+        foreach ($lineas as $linea) {
+            ProductosDelRol::exigirQuePuedaManejar($linea->item);
+        }
 
         $this->verificar($tipo, $lineas, $motivo, $autorizador, $conteo);
 

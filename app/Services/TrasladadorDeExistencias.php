@@ -12,6 +12,7 @@ use App\Models\Item;
 use App\Models\Lote;
 use App\Models\MovimientoKardex;
 use App\Support\AlmacenesDelUsuario;
+use App\Support\ProductosDelRol;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
@@ -88,6 +89,9 @@ final class TrasladadorDeExistencias
         ?CarbonInterface $ocurridoEn = null,
     ): array {
         $this->verificar($origen, $destino, $cantidad);
+
+        /* Lo mueve solo quien maneja su inventario (21-dic-2026). */
+        ProductosDelRol::exigirQuePuedaManejar($item);
 
         $cuando = $ocurridoEn ?? now();
         $referencia = $this->referencia($origen, $destino, $cuando);

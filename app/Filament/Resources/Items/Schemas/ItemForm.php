@@ -27,6 +27,7 @@ use App\Services\AsignadorDeCodigoDeItem;
 use App\Services\BuscadorDeProductosParecidos;
 use App\Services\PreciosDeLaFicha;
 use App\Services\UbicadorDeProducto;
+use App\Support\ProductosDelRol;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
@@ -224,7 +225,7 @@ final class ItemForm
 
             self::campoStockInfinito(),
             self::campoDondeHay(),
-            self::campoLoManejaLaboratorio(),
+            self::campoQuienManejaElInventario(),
 
             self::campoSeAlmacena(AmbitoCatalogo::Productos),
         ];
@@ -584,16 +585,19 @@ final class ItemForm
     }
 
     /**
-     * El inventario lo maneja laboratorio (Mauricio, 21-dic-2026): los
-     * kits, los tubos y lo que el laboratorio recibe y cuenta en su
-     * estante. Al laboratorista le sale solo lo marcado.
+     * Quién maneja el inventario (Mauricio, 21-dic-2026): «laboratorio,
+     * farmacia, bodega; si lo maneja laboratorio los otros no pueden tocar
+     * esas existencias». Una o varias áreas (`ProductosDelRol`).
      */
-    private static function campoLoManejaLaboratorio(): Toggle
+    private static function campoQuienManejaElInventario(): CheckboxList
     {
-        return Toggle::make('lo_maneja_laboratorio')
-            ->label('El inventario lo maneja laboratorio')
-            ->helperText('Kits, tubos y lo que laboratorio recibe y cuenta en su estante. Al laboratorista le sale solo lo marcado.')
-            ->default(false)
+        return CheckboxList::make('manejan_inventario')
+            ->label('¿Quién maneja su inventario?')
+            ->helperText('Las áreas marcadas lo reciben, lo mueven, lo cuentan y lo ajustan. Las demás lo ven y no lo tocan.')
+            ->options(fn (): array => ProductosDelRol::nombres())
+            ->default(fn (): array => Item::areasPorDefecto())
+            ->columns(3)
+            ->required()
             ->columnSpanFull();
     }
 

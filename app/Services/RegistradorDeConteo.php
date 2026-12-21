@@ -11,6 +11,7 @@ use App\Models\ConteoLinea;
 use App\Models\Item;
 use App\Models\Lote;
 use App\Support\AlmacenesDelUsuario;
+use App\Support\ProductosDelRol;
 use App\Support\UsuarioAutenticado;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -93,6 +94,9 @@ final class RegistradorDeConteo
         $conteo->loadMissing('almacen');
 
         AlmacenesDelUsuario::exigirAcceso($conteo->almacen);
+
+        /* Cuenta solo lo que maneja su área (21-dic-2026). */
+        ProductosDelRol::exigirQuePuedaManejar($item);
 
         $this->verificar($conteo, $item, $lote, $cantidad);
 
