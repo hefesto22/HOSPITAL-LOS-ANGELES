@@ -17,6 +17,7 @@ use App\Services\CambiadorDeStockInfinito;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Support\Enums\FontFamily;
 use Filament\Tables\Columns\IconColumn;
@@ -247,6 +248,22 @@ final class ItemsTable
                     ->toggleable(),
 
                 /*
+                 * Quién maneja el inventario (21-dic-2026): «LABORATORIO»
+                 * en lo que recibe, cuenta y responde laboratorio; lo demás
+                 * es de farmacia y bodega y no llama la atención.
+                 */
+                TextColumn::make('lo_maneja_laboratorio')
+                    ->label('Lo maneja')
+                    ->state(fn (Item $record): ?string => $record->lo_maneja_laboratorio ? 'Laboratorio' : null)
+                    ->badge()
+                    ->color('info')
+                    ->placeholder('Farmacia')
+                    ->alignCenter()
+                    ->grow(false)
+                    ->visible($esFarmacia)
+                    ->toggleable(),
+
+                /*
                  * ⚠️ Escondidas por defecto en farmacia y visibles en
                  * servicios, y no es capricho: la salud es exenta y casi
                  * todo medicamento cae en el mismo numeral del Art. 30,
@@ -430,7 +447,72 @@ final class ItemsTable
                 ->action(function (Collection $records): void {
                     self::cambiarElStock($records, false);
                 }),
+
+            /*
+             * ─────────────────────────────────────────────────────────
+             * QUIÉN MANEJA EL INVENTARIO, EN BLOQUE (21-dic-2026)
+             * ─────────────────────────────────────────────────────────
+             *
+             * Mauricio: «un botoncito donde seleccione de dónde se maneja
+             * el inventario». Se marcan los tubos, los kits, y listo: al
+             * laboratorista le salen solo esos (`ProductosDelRol`). No
+             * mueve el kardex: dice quién recibe, cuenta y responde.
+             */
+            BulkAction::make('quienManejaElInventario')
+                ->label('Quién maneja el inventario')
+                ->icon('heroicon-o-beaker')
+                ->color('gray')
+                ->modalHeading('¿Quién maneja el inventario de estos productos?')
+                ->modalDescription('Laboratorio los recibe en su estante, los cuenta y responde por ellos. Al laboratorista le salen solo los suyos.')
+                ->schema([
+                    ToggleButtons::make('lo_maneja')
+                        ->hiddenLabel()
+                        ->options([
+                            'laboratorio' => 'Laboratorio',
+                            'farmacia'    => 'Farmacia y bodega',
+                        ])
+                        ->icons([
+                            'laboratorio' => 'heroicon-o-beaker',
+                            'farmacia'    => 'heroicon-o-building-storefront',
+                        ])
+                        ->default('laboratorio')
+                        ->inline()
+                        ->required(),
+                ])
+                ->modalSubmitActionLabel('Guardar')
+                ->deselectRecordsAfterCompletion()
+                ->action(function (Collection $records, array $data): void {
+                    self::cambiarQuienLoManeja($records, ($data['lo_maneja'] ?? null) === 'laboratorio');
+                }),
         ];
+    }
+
+    /**
+     * Uno por uno y no con un `update()` en bloque: así queda quién y
+     * cuándo, y el modelo deja afuera lo que no tiene estante.
+     *
+     * @param Collection<int, Item> $records
+     */
+    private static function cambiarQuienLoManeja(Collection $records, bool $laboratorio): void
+    {
+        $cambiados = 0;
+
+        foreach ($records as $item) {
+            if (! Gate::allows('update', $item) || ! $item->mueveInventario() || $item->lo_maneja_laboratorio === $laboratorio) {
+                continue;
+            }
+
+            $item->lo_maneja_laboratorio = $laboratorio;
+            $item->save();
+            $cambiados++;
+        }
+
+        Notification::make()
+            ->success()
+            ->title($cambiados === 0
+                ? 'No hubo nada que cambiar'
+                : $cambiados.' producto(s) los maneja ahora '.($laboratorio ? 'laboratorio' : 'farmacia y bodega'))
+            ->send();
     }
 
     /**
