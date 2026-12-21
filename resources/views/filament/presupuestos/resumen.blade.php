@@ -50,6 +50,28 @@
     </div>
 
     {{--
+        Lo que se va a pagar de verdad (Mauricio, 21-dic-2026): el total
+        menos el descuento de ley de la tercera o cuarta edad, y con seguro
+        cuánto pone él y cuánto el paciente. Sale de
+        `ProyectorDeLaCotizacion`, la misma cuenta que va a hacer la cuenta.
+    --}}
+    @if ($aPagar)
+        <div class="psr-casilla psr-casilla-total psr-casilla-pagar">
+            <span class="psr-rotulo">{{ $aPagar['rotulo'] }}</span>
+            <strong class="psr-grande">L {{ $aPagar['monto'] }}</strong>
+            @if ($aPagar['ley'])
+                <span class="psr-nota psr-ley">Descuento de ley ({{ $aPagar['edad'] }}) − L {{ $aPagar['ley'] }}</span>
+            @endif
+            @if ($aPagar['seguro'])
+                <span class="psr-nota">{{ $aPagar['seguro'] }} cubre L {{ $aPagar['cubre'] }}</span>
+            @endif
+            @if ($aPagar['nota'])
+                <span class="psr-nota">{{ $aPagar['nota'] }}</span>
+            @endif
+        </div>
+    @endif
+
+    {{--
         Vigente · Enviado · Anulado (Mauricio, 3-dic-2026). Cada botón abre
         la acción de la página que hace el cambio; el que está puesto y los
         de una anulada no hacen nada. Las acciones las arma
@@ -80,6 +102,39 @@
             @endif
         </div>
     @endif
+
+    {{--
+        La edad (21-dic-2026): de quien no está registrado se elige con un
+        clic y la cotización vuelve a hacer la cuenta; la del paciente sale
+        de su ficha y solo se lee.
+    --}}
+    <div class="psr-casilla psr-casilla-estado">
+        <span class="psr-rotulo">Edad</span>
+        @if ($edad['opciones'])
+            <div class="psr-segmentos" role="group" aria-label="Edad de quien pide la cotización">
+                @foreach ($edad['opciones'] as $opcion)
+                    <button
+                        type="button"
+                        @class(['psr-segmento', 'es-el-actual' => $opcion['actual']])
+                        style="--c: {{ $opcion['actual'] && $opcion['valor'] !== 'normal' ? '#7c3aed' : '#52525b' }}"
+                        @if ($opcion['accion'])
+                            wire:click="mountAction('cambiarEdad', { rango: '{{ $opcion['valor'] }}' })"
+                        @else
+                            disabled
+                        @endif
+                        @if ($opcion['actual'])
+                            aria-pressed="true"
+                        @endif
+                    >{{ $opcion['etiqueta'] }}</button>
+                @endforeach
+            </div>
+        @else
+            <strong class="psr-mediana">{{ $edad['etiqueta'] }}</strong>
+        @endif
+        @if ($edad['nota'])
+            <span class="psr-nota">{{ $edad['nota'] }}</span>
+        @endif
+    </div>
 
     @if ($tope)
         <div class="psr-casilla psr-casilla-ancha">
@@ -183,6 +238,10 @@
     .psr-barra { height: .45rem; border-radius: 999px; background: rgb(228 228 231); overflow: hidden; }
     .psr-barra i { display: block; height: 100%; border-radius: 999px; background: var(--c); }
 
+    /* Lo que se va a pagar con la ley encima: verde, y la rebaja en violeta (21-dic-2026). */
+    .psr-casilla-pagar .psr-grande { color: #047857; }
+    .psr-ley { font-weight: 600; color: #6d28d9; }
+
     .dark .psr { background: rgb(255 255 255 / .1); box-shadow: 0 0 0 1px rgb(255 255 255 / .1); }
     .dark .psr-casilla { background: rgb(24 24 27); }
     .dark .psr-grande { color: rgb(250 250 250); }
@@ -195,4 +254,6 @@
     .dark .psr-segmento { color: rgb(212 212 216); }
     .dark .psr-segmento + .psr-segmento { box-shadow: inset 1px 0 0 rgb(255 255 255 / .15); }
     .dark .psr-segmento.es-el-actual { color: #fff; }
+    .dark .psr-casilla-pagar .psr-grande { color: #34d399; }
+    .dark .psr-ley { color: #c4b5fd; }
 </style>

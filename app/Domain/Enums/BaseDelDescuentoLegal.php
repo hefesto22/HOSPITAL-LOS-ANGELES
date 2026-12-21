@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Domain\Enums;
 
+use App\Domain\ValueObjects\CoberturaAplicada;
+use App\Domain\ValueObjects\Decimal;
+
 /**
  * Sobre qué monto se calcula el descuento del adulto mayor cuando la
  * factura NO la paga el paciente.
@@ -88,6 +91,35 @@ enum BaseDelDescuentoLegal: string
     public function aplica(): bool
     {
         return $this !== self::NoAplica;
+    }
+
+    /**
+     * Qué parte del descuento de ley llega de verdad, como FRACCIÓN del
+     * valor del renglón.
+     *
+     * Vive acá —y no solo en `CalculadoraDeCargo`— porque la cotización
+     * tiene que adelantar el mismo número que va a dar la cuenta
+     * (21-dic-2026): dos copias de esta regla se separan el día que se
+     * toque una.
+     *
+     *   · «No aplica»: cero, aunque al paciente le tocara.
+     *   · «Sobre lo que paga el paciente»: si el seguro cubre el 80 %, la
+     *     ley se calcula sobre el 20 % que queda.
+     *   · «Sobre el total facturado» (el Hospital Militar): el porcentaje
+     *     entero sobre el valor entero; lo que aprueba el pagador se
+     *     resta después.
+     */
+    public function fraccionQueLlega(Decimal $fraccion, CoberturaAplicada $cobertura): Decimal
+    {
+        if ($fraccion->esCero() || ! $this->aplica()) {
+            return Decimal::cero();
+        }
+
+        if ($this === self::SobreLoQuePagaElPaciente && $cobertura->elegible) {
+            return $fraccion->por(Decimal::de('1')->restar($cobertura->fraccion));
+        }
+
+        return $fraccion;
     }
 
     /**

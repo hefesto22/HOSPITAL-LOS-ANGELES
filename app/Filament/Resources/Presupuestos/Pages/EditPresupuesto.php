@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Presupuestos\Pages;
 
 use App\Domain\Enums\EstadoPresupuesto;
+use App\Domain\Enums\RangoEdad;
 use App\Domain\Exceptions\PresupuestoException;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Resources\Presupuestos\Actions\AgregarALaCuentaAction;
@@ -191,6 +192,42 @@ class EditPresupuesto extends EditRecord
                 }
 
                 Notification::make()->success()->title('De vuelta a vigente')->send();
+            });
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * LA EDAD, CON UN CLIC (Mauricio, 21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * La abren los tres botones de edad de la franja de arriba
+     * (`PresupuestoForm::edad()`) con `mountAction('cambiarEdad', {rango})`.
+     * Los renglones no se tocan: cambia lo que la cotización adelanta, y
+     * el panel de renglones se vuelve a pintar con la columna de la ley.
+     */
+    public function cambiarEdadAction(): Action
+    {
+        return Action::make('cambiarEdad')
+            ->visible(fn (): bool => $this->puedeSeguirLaCotizacion())
+            ->action(function (array $arguments): void {
+                $presupuesto = $this->presupuesto();
+                $rango = RangoEdad::tryFrom(is_string($arguments['rango'] ?? null) ? $arguments['rango'] : '');
+
+                if (! $presupuesto instanceof Presupuesto || ! $rango instanceof RangoEdad) {
+                    return;
+                }
+
+                abort_unless(Gate::allows('update', $presupuesto), 403);
+
+                try {
+                    app(CotizadorDePresupuesto::class)->cambiarEdad($presupuesto, $rango);
+                } catch (PresupuestoException $e) {
+                    Notification::make()->danger()->title('No se cambió la edad')->body($e->getMessage())->send();
+
+                    return;
+                }
+
+                $this->dispatch('edad-de-la-cotizacion-cambio');
             });
     }
 

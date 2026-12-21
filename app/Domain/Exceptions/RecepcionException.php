@@ -82,6 +82,39 @@ final class RecepcionException extends SihlaException
         );
     }
 
+    public static function aperturaSinLote(string $item): self
+    {
+        return new self(
+            "Pusiste fecha de apertura para {$item} pero no el número de lote. La apertura es de "
+            .'un kit en particular: sin el lote no hay a cuál ponérsela.'
+        );
+    }
+
+    public static function aperturaEnElFuturo(string $item): self
+    {
+        return new self(
+            "La fecha de apertura de {$item} es de un día que todavía no llegó. Si el kit está "
+            .'cerrado, dejala vacía: se anota sola con el primer examen, o desde Existencias.'
+        );
+    }
+
+    /**
+     * Laboratorio recibe solo lo suyo (21-dic-2026).
+     */
+    public static function noEsDeSuArea(string $item): self
+    {
+        return new self(
+            "{$item} no es de tu área, así que no lo podés recibir. Lo recibe bodega o farmacia."
+        );
+    }
+
+    public static function noEsSuAlmacen(string $almacen): self
+    {
+        return new self(
+            "No podés recibir en {$almacen}: solo en tu almacén."
+        );
+    }
+
     public static function laPresentacionEsDeOtroItem(string $item, string $presentacion): self
     {
         return new self(

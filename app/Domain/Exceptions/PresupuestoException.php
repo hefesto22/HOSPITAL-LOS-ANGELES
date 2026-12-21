@@ -44,6 +44,19 @@ final class PresupuestoException extends SihlaException
     }
 
     /**
+     * La edad de un paciente registrado sale de su fecha de nacimiento:
+     * elegir otra en la cotización adelantaría un descuento que la cuenta
+     * no le va a dar (21-dic-2026).
+     */
+    public static function laEdadEsDelPaciente(): self
+    {
+        return new self(
+            'La edad de este paciente sale de su fecha de nacimiento y no se cambia en la cotización. '
+            .'Si está mal, se corrige en su ficha de Pacientes.'
+        );
+    }
+
+    /**
      * Un presupuesto va a nombre de alguien: del paciente registrado, o
      * de quien solo vino a preguntar, escrito a mano (3-dic-2026).
      */

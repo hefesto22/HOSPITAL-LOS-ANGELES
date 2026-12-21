@@ -224,6 +224,7 @@ final class ItemForm
 
             self::campoStockInfinito(),
             self::campoDondeHay(),
+            self::campoLoManejaLaboratorio(),
 
             self::campoSeAlmacena(AmbitoCatalogo::Productos),
         ];
@@ -580,6 +581,20 @@ final class ItemForm
     {
         return Hidden::make('se_almacena')
             ->default($ambito->seAlmacena());
+    }
+
+    /**
+     * El inventario lo maneja laboratorio (Mauricio, 21-dic-2026): los
+     * kits, los tubos y lo que el laboratorio recibe y cuenta en su
+     * estante. Al laboratorista le sale solo lo marcado.
+     */
+    private static function campoLoManejaLaboratorio(): Toggle
+    {
+        return Toggle::make('lo_maneja_laboratorio')
+            ->label('El inventario lo maneja laboratorio')
+            ->helperText('Kits, tubos y lo que laboratorio recibe y cuenta en su estante. Al laboratorista le sale solo lo marcado.')
+            ->default(false)
+            ->columnSpanFull();
     }
 
     /**

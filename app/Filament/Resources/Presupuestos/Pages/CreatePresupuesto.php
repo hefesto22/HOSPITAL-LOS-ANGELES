@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Presupuestos\Pages;
 
+use App\Domain\Enums\RangoEdad;
 use App\Domain\Exceptions\PresupuestoException;
 use App\Filament\Resources\Presupuestos\PresupuestoResource;
 use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
@@ -68,6 +69,7 @@ class CreatePresupuesto extends CreateRecord
         $notas = is_string($data['notas'] ?? null) ? $data['notas'] : null;
         $aNombreDe = ! $deUnPaciente && is_string($data['a_nombre_de'] ?? null) ? $data['a_nombre_de'] : null;
         $telefono = ! $deUnPaciente && is_string($data['telefono'] ?? null) ? $data['telefono'] : null;
+        $rangoEdad = ! $deUnPaciente && is_string($data['rango_edad'] ?? null) ? RangoEdad::tryFrom($data['rango_edad']) : null;
 
         $plantilla = isset($data['plantilla_id']) && is_numeric($data['plantilla_id'])
             ? PlantillaPresupuesto::query()->with('lineas.item')->find((int) $data['plantilla_id'])
@@ -85,6 +87,7 @@ class CreatePresupuesto extends CreateRecord
                     titulo: $titulo,
                     aNombreDe: $aNombreDe,
                     telefono: $telefono,
+                    rangoEdad: $rangoEdad,
                 )
                 : $cotizador->abrirBorrador(
                     expediente: $expediente,
@@ -94,6 +97,7 @@ class CreatePresupuesto extends CreateRecord
                     encuentro: $encuentro,
                     aNombreDe: $aNombreDe,
                     telefono: $telefono,
+                    rangoEdad: $rangoEdad,
                 );
         } catch (PresupuestoException $e) {
             Notification::make()

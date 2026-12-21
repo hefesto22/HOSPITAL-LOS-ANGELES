@@ -91,6 +91,18 @@ final class ConsultorDeExistencias
      * salir: primero el que vence antes.
      *
      * ─────────────────────────────────────────────────────────────────
+     * 🔴 SALVO QUE HAYA UNO ABIERTO (21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Con un kit abierto, las pruebas salen de ese aunque haya otro
+     * sellado que venza antes: nadie abre el segundo con el primero a la
+     * mitad. Si el sistema descontara del sellado, cada lote quedaría con
+     * un saldo que no es el del estante y el primer conteo lo vería como
+     * faltante en uno y sobrante en el otro. Entre dos abiertos, el que se
+     * abrió primero. Lo que nunca se marcó abierto —casi todo lo de
+     * farmacia— sigue saliendo FEFO, igual que antes.
+     *
+     * ─────────────────────────────────────────────────────────────────
      * POR QUÉ TODAS LAS COLUMNAS LLEVAN SU TABLA ADELANTE
      * ─────────────────────────────────────────────────────────────────
      *
@@ -114,6 +126,7 @@ final class ConsultorDeExistencias
             ->where('existencias.item_id', $item->id)
             ->where('existencias.almacen_id', $almacen->id)
             ->conSaldo()
+            ->orderByRaw('lotes.fecha_apertura asc nulls last')
             ->orderByRaw('lotes.fecha_vencimiento asc nulls last')
             ->orderBy('existencias.id')
             ->select('existencias.*')

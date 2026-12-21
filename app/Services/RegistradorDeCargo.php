@@ -349,6 +349,7 @@ final class RegistradorDeCargo
                  */
                 presentacion: $this->presentacionDelCargo($item, $linea),
                 envases: $envases,
+                leyPorRenglon: $linea->leyPorRenglon,
             ),
             precio: $precio,
             descuentoLegal: $descuento,

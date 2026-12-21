@@ -14,6 +14,7 @@ use App\Domain\ValueObjects\Monto;
 use App\Models\Concerns\GuardaEnMayusculas;
 use App\Support\CatalogoDelRol;
 use App\Support\NormalizadorDeTexto;
+use App\Support\ProductosDelRol;
 use App\Traits\HasAuditFields;
 use Carbon\CarbonInterface;
 use Database\Factories\ItemFactory;
@@ -44,6 +45,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property TipoItem $tipo
  * @property bool $se_almacena
  * @property bool $stock_infinito
+ * @property bool $lo_maneja_laboratorio
  * @property bool $precio_modificable
  * @property bool $factura_envase_entero
  * @property int|null $categoria_id
@@ -129,6 +131,7 @@ class Item extends Model
         'tipo',
         'se_almacena',
         'stock_infinito',
+        'lo_maneja_laboratorio',
         'precio_modificable',
         'factura_envase_entero',
         'categoria_id',
@@ -322,6 +325,11 @@ class Item extends Model
                 $item->stock_infinito = false;
             }
 
+            /* Lo que no tiene estante no tiene quién lo maneje (21-dic-2026). */
+            if (! $item->mueveInventario()) {
+                $item->lo_maneja_laboratorio = false;
+            }
+
             /*
              * Un controlado exige receta siempre. Es requisito ante ARSA,
              * no preferencia: la base también lo obliga.
@@ -424,6 +432,7 @@ class Item extends Model
             'tipo'                      => TipoItem::class,
             'se_almacena'               => 'boolean',
             'stock_infinito'            => 'boolean',
+            'lo_maneja_laboratorio'     => 'boolean',
             'precio_modificable'        => 'boolean',
             'factura_envase_entero'     => 'boolean',
             'categoria_ambito'          => AmbitoCatalogo::class,
@@ -741,12 +750,13 @@ class Item extends Model
         bool $soloDelRol = false,
         bool $soloLoQueSeCobra = false,
         bool $sinPaquetes = false,
+        bool $soloLoQueRecibe = false,
     ): EloquentCollection {
         $clave = NormalizadorDeTexto::clave($termino);
 
         $consulta = static::query()->buscar($termino);
 
-        self::acotarLaBusqueda($consulta, $soloVigentes, $soloDelRol, $soloLoQueSeCobra, $sinPaquetes);
+        self::acotarLaBusqueda($consulta, $soloVigentes, $soloDelRol, $soloLoQueSeCobra, $sinPaquetes, $soloLoQueRecibe);
 
         if ($clave !== '') {
             $consulta->orderByRaw('similarity(nombre_busqueda, ?) desc', [$clave]);
@@ -793,6 +803,7 @@ class Item extends Model
         bool $soloDelRol,
         bool $soloLoQueSeCobra,
         bool $sinPaquetes = false,
+        bool $soloLoQueRecibe = false,
     ): void {
         /*
          * ─────────────────────────────────────────────────────────────
@@ -859,6 +870,17 @@ class Item extends Model
          */
         if ($sinPaquetes) {
             $consulta->where('tipo', '!=', TipoItem::Paquete->value);
+        }
+
+        /*
+         * Recibir mercadería (21-dic-2026): lo que se guarda en un estante,
+         * y de eso, lo del área de quien recibe —al laboratorio, sus kits—
+         * (`ProductosDelRol`). En la consulta, por la misma razón que
+         * `$soloDelRol`: el `limit` corta antes.
+         */
+        if ($soloLoQueRecibe) {
+            $consulta->where($consulta->qualifyColumn('se_almacena'), true);
+            ProductosDelRol::filtrar($consulta);
         }
     }
 

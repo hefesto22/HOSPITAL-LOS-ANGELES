@@ -57,6 +57,7 @@ final readonly class LineaRecibida
         public ?string $numeroLote = null,
         public ?CarbonInterface $vencimiento = null,
         public ?string $notas = null,
+        public ?CarbonInterface $apertura = null,
     ) {
         $this->verificar();
     }
@@ -151,6 +152,18 @@ final readonly class LineaRecibida
 
         if ($this->vencimiento instanceof CarbonInterface && ! $this->tieneLote()) {
             throw RecepcionException::vencimientoSinLote($this->item->etiqueta());
+        }
+
+        /*
+         * La fecha de apertura es del LOTE (21-dic-2026): sin número no
+         * hay a qué kit ponérsela. Y un kit no se abre mañana.
+         */
+        if ($this->apertura instanceof CarbonInterface && ! $this->tieneLote()) {
+            throw RecepcionException::aperturaSinLote($this->item->etiqueta());
+        }
+
+        if ($this->apertura instanceof CarbonInterface && $this->apertura->copy()->startOfDay()->isAfter(now()->startOfDay())) {
+            throw RecepcionException::aperturaEnElFuturo($this->item->etiqueta());
         }
 
         if ($this->presentacion instanceof ItemPresentacion

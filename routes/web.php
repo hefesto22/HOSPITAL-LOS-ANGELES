@@ -29,6 +29,7 @@ use App\Models\Presupuesto;
 use App\Models\PrincipioActivo;
 use App\Models\Sede;
 use App\Models\TurnoDeCaja;
+use App\Services\ProyectorDeLaCotizacion;
 use App\Support\ArqueoDelTurno;
 use App\Support\BitacoraDeLectura;
 use App\Support\NumeroEnLetras;
@@ -208,7 +209,7 @@ Route::middleware(['web', 'auth'])->group(function (): void {
 
         $presupuesto->load([
             'detalle.item:id,codigo',
-            'convenio:id,codigo,nombre',
+            'convenio',
             'expediente:id,numero',
             'persona',
             'createdBy:id,name',
@@ -216,10 +217,18 @@ Route::middleware(['web', 'auth'])->group(function (): void {
 
         $sede = Sede::query()->findOrFail($presupuesto->sede_id);
 
+        /*
+         * Lo que la cotización adelanta (21-dic-2026): el descuento de ley
+         * de la tercera o cuarta edad renglón por renglón, y con seguro
+         * cuánto pone él. «Son…» dice lo que se va a pagar.
+         */
+        $proyeccion = app(ProyectorDeLaCotizacion::class)->de($presupuesto, now());
+
         return view('presupuestos.imprimir', [
             'presupuesto' => $presupuesto,
             'sede'        => $sede,
-            'enLetras'    => NumeroEnLetras::lempiras($presupuesto->total),
+            'proyeccion'  => $proyeccion,
+            'enLetras'    => NumeroEnLetras::lempiras($proyeccion->aPagar->redondeado(2)),
             'incrustada'  => $peticion->boolean('incrustada'),
         ]);
     })->name('presupuestos.imprimir');

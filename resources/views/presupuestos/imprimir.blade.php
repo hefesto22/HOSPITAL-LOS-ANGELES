@@ -11,6 +11,11 @@
     con que se cotizó cada uno. Lo único que se lee del sistema son los
     datos del hospital, igual que en la factura.
 
+    Con la tercera o cuarta edad (21-dic-2026) cada renglón lleva su
+    descuento de ley con el porcentaje que le da el Art. 30, y con seguro
+    se dice cuánto pone él y cuánto el paciente. Lo calcula
+    `ProyectorDeLaCotizacion`, la misma cuenta que después hace la cuenta.
+
     ⚠️ Estilos propios y nada de Tailwind: se abre en una pestaña o en un
     iframe, fuera del CSS del panel.
 --}}
@@ -20,6 +25,9 @@
 @php($anulado = $presupuesto->estado === \App\Domain\Enums\EstadoPresupuesto::Anulado)
 @php($descuento = (float) $presupuesto->total_descuento)
 @php($isv = (float) $presupuesto->total_isv)
+@php($conLey = $proyeccion->llevaDescuentoDeLey())
+@php($columnas = $conLey ? 6 : 5)
+@php($porPorcentaje = $proyeccion->seguro === \App\Domain\ValueObjects\ProyeccionDeLaCotizacion::SEGURO_POR_PORCENTAJE)
 @php($creador = $presupuesto->created_by === null ? null : $presupuesto->createdBy)
 @php($alPie = str_replace(['"', '\\', '<', '>', "\n", "\r"], '', 'Cotización '.$presupuesto->numero.' · '.$presupuesto->nombreDelCliente()))
 <!DOCTYPE html>
@@ -150,6 +158,15 @@
         }
         .detalle .vacio td { padding: 4mm 2mm; text-align: center; color: var(--suave); }
         .num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .detalle td.ley { color: #6d28d9; }
+        .detalle td.ley .pct { display: block; font-size: 7.4px; color: var(--suave); }
+        .cuentas .fila.ley { color: #6d28d9; }
+        .cuentas .fila.ley b { color: #6d28d9; }
+        .reparto { margin-top: 1.6mm; }
+        .reparto .fila { font-size: 8.8px; }
+        .reparto .fila.paciente { color: var(--tinta); font-weight: 600; }
+        .reparto .fila.paciente b { font-weight: 700; }
+        .reparto p { margin: 1.4mm 0 0; font-size: 8px; color: var(--suave); }
 
         .cierre { display: grid; grid-template-columns: 1fr 78mm; gap: 6mm; margin-top: 4mm; }
         .cierre-izquierda { display: flex; flex-direction: column; }
@@ -252,6 +269,9 @@
                     @if (filled($presupuesto->telefono))
                         <span>Tel. <b>{{ $presupuesto->telefono }}</b></span>
                     @endif
+                    @if ($proyeccion->rango->tieneDescuentoLegal())
+                        <span>Edad <b>{{ $proyeccion->etiquetaDeLaEdad() }}</b></span>
+                    @endif
                 </div>
             </div>
 
@@ -272,7 +292,7 @@
         @php($corte = max(0, $lineas->count() - 2))
         <table class="detalle">
             <colgroup>
-                <col style="width: 20mm"><col><col style="width: 16mm"><col style="width: 24mm"><col style="width: 24mm">
+                <col style="width: 20mm"><col><col style="width: 16mm"><col style="width: 24mm">@if ($conLey)<col style="width: 22mm">@endif<col style="width: 24mm">
             </colgroup>
             <thead>
                 <tr>
@@ -280,12 +300,15 @@
                     <th>Descripción</th>
                     <th class="num">Cant.</th>
                     <th class="num">Precio unit.</th>
+                    @if ($conLey)
+                        <th class="num">Desc. ley</th>
+                    @endif
                     <th class="num">Importe</th>
                 </tr>
             </thead>
             <tbody>
                 @if ($lineas->isEmpty())
-                    <tr class="vacio"><td colspan="5">Sin renglones</td></tr>
+                    <tr class="vacio"><td colspan="{{ $columnas }}">Sin renglones</td></tr>
             </tbody>
         </table>
 
@@ -301,7 +324,7 @@
         <div class="final">
         <table class="detalle continua">
             <colgroup>
-                <col style="width: 20mm"><col><col style="width: 16mm"><col style="width: 24mm"><col style="width: 24mm">
+                <col style="width: 20mm"><col><col style="width: 16mm"><col style="width: 24mm">@if ($conLey)<col style="width: 22mm">@endif<col style="width: 24mm">
             </colgroup>
             <tbody>
                     @endif
@@ -315,7 +338,18 @@
                         </td>
                         <td class="num">{{ number_format((float) $linea->cantidad, 2) }}</td>
                         <td class="num">{{ number_format((float) $linea->precio_unitario, 2) }}</td>
-                        <td class="num total">{{ number_format((float) $linea->total, 2) }}</td>
+                        @php($ley = $proyeccion->delRenglon($linea->id))
+                        @if ($conLey)
+                            <td class="num ley">
+                                @if ($ley)
+                                    − {{ number_format((float) $ley['monto']->redondeado(2), 2) }}
+                                    <span class="pct">{{ $ley['fraccion']->comoPorcentaje() }}</span>
+                                @else
+                                    —
+                                @endif
+                            </td>
+                        @endif
+                        <td class="num total">{{ number_format((float) ($ley ? \App\Domain\ValueObjects\Decimal::de($linea->total)->restar($ley['monto'])->redondeado(2) : $linea->total), 2) }}</td>
                     </tr>
                 @endforeach
             </tbody>
@@ -365,12 +399,36 @@
                             <b>{{ number_format($isv, 2) }}</b>
                         </div>
                     @endif
+                    @if ($conLey)
+                        <div class="fila ley">
+                            <span>Descuento de ley · {{ mb_strtolower($proyeccion->etiquetaDeLaEdad()) }}</span>
+                            <b>− {{ number_format((float) $proyeccion->descuentoDeLey->redondeado(2), 2) }}</b>
+                        </div>
+                    @endif
                 </div>
 
                 <div class="pagar">
-                    <span>Total</span>
-                    <strong>L {{ number_format((float) $presupuesto->total, 2) }}</strong>
+                    <span>{{ $conLey || $proyeccion->seguro !== null ? 'Total a pagar' : 'Total' }}</span>
+                    <strong>L {{ number_format((float) $proyeccion->aPagar->redondeado(2), 2) }}</strong>
                 </div>
+
+                @if ($proyeccion->seguro !== null)
+                    <div class="cuentas reparto">
+                        @if ($porPorcentaje)
+                            <div class="fila">
+                                <span>Cubre {{ $proyeccion->pagador }} ({{ $proyeccion->fraccionDelSeguro->comoPorcentaje() }})</span>
+                                <b>{{ number_format((float) $proyeccion->cubreElSeguro->redondeado(2), 2) }}</b>
+                            </div>
+                            <div class="fila paciente">
+                                <span>Paga el paciente</span>
+                                <b>L {{ number_format((float) $proyeccion->pagaElPaciente->redondeado(2), 2) }}</b>
+                            </div>
+                            <p>Sujeto a las condiciones de la póliza.</p>
+                        @else
+                            <p>{{ $proyeccion->notaDelSeguro() }}</p>
+                        @endif
+                    </div>
+                @endif
             </div>
         </section>
 
@@ -378,7 +436,13 @@
             @if ($presupuesto->vence_el !== null)
                 <p>Precios válidos hasta el {{ $presupuesto->vence_el->format('d/m/Y') }}. Después de esa fecha se vuelve a cotizar.</p>
             @endif
-            <p>A los pacientes de la tercera y cuarta edad se les aplica su descuento de ley al facturar.</p>
+            @if ($conLey)
+                <p>Incluye el descuento de la {{ mb_strtolower($proyeccion->etiquetaDeLaEdad()) }} del Art. 30 del Decreto 199-2006, reformado por el Decreto 59-2023: cada renglón con el porcentaje que le da la ley.</p>
+            @elseif ($proyeccion->elPagadorNoAceptaLaLey())
+                <p>{{ $proyeccion->pagador }} no acepta el descuento de ley de la tercera y cuarta edad.</p>
+            @else
+                <p>A los pacientes de la tercera y cuarta edad se les aplica su descuento de ley.</p>
+            @endif
             <div class="no-es-factura">ESTE DOCUMENTO NO ES UNA FACTURA</div>
         </footer>
         </div>

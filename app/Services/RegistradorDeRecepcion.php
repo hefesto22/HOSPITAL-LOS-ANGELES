@@ -19,6 +19,8 @@ use App\Models\Proveedor;
 use App\Models\Recepcion;
 use App\Models\RecepcionLinea;
 use App\Models\Tarifario;
+use App\Support\AlmacenesDelUsuario;
+use App\Support\ProductosDelRol;
 use App\Support\UsuarioAutenticado;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -89,6 +91,8 @@ final class RegistradorDeRecepcion
             throw RecepcionException::sinLineas();
         }
 
+        $this->exigirQueSeaLoSuyo($almacen, $lineas);
+
         $fecha ??= now();
 
         /** @var Recepcion $recepcion */
@@ -119,6 +123,33 @@ final class RegistradorDeRecepcion
     }
 
     /**
+     * ─────────────────────────────────────────────────────────────────
+     * QUIEN VE SOLO LO SUYO, RECIBE SOLO LO SUYO (21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * La pantalla ya le ofrece al laboratorio solo su estante y sus kits.
+     * Esto es lo mismo del lado del servicio: el almacén y el producto
+     * llegan del navegador. Bodega y farmacia no cambian: ven todo y
+     * reciben en cualquier almacén que recibe del proveedor.
+     *
+     * @param list<LineaRecibida> $lineas
+     *
+     * @throws RecepcionException
+     */
+    private function exigirQueSeaLoSuyo(Almacen $almacen, array $lineas): void
+    {
+        $visibles = AlmacenesDelUsuario::idsQueVe();
+
+        if ($visibles !== null && ! in_array($almacen->id, $visibles, true)) {
+            throw RecepcionException::noEsSuAlmacen($almacen->nombre);
+        }
+
+        foreach ($lineas as $linea) {
+            ProductosDelRol::exigirQuePuedaRecibir($linea->item);
+        }
+    }
+
+    /**
      * Una línea: lote, kardex, costo promedio y la fila congelada.
      */
     private function asentar(
@@ -143,6 +174,12 @@ final class RegistradorDeRecepcion
                  * pueda leer en frascos y no solo en mililitros.
                  */
                 presentacion: $linea->presentacion,
+
+                /*
+                 * El kit que ya estaba abierto cuando se carga el
+                 * inventario del laboratorio (21-dic-2026).
+                 */
+                apertura: $linea->apertura,
             );
 
         $unidades = $linea->cantidadEnUnidades();

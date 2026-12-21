@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Domain\Enums\RangoEdad;
 use App\Domain\Exceptions\FacturaException;
 use App\Domain\ValueObjects\Decimal;
 use App\Models\Cargo;
+use App\Models\Item;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
 
@@ -75,6 +77,10 @@ use App\Models\PresupuestoLinea;
  */
 final class DesglosadorDePaquete
 {
+    public function __construct(
+        private readonly LeyDeLosRenglones $ley,
+    ) {}
+
     /**
      * ¿Este cargo es el renglón de un paquete?
      *
@@ -128,7 +134,7 @@ final class DesglosadorDePaquete
             return null;
         }
 
-        return $this->repartir($paquete, $renglones, $base);
+        return $this->repartir($paquete, $presupuesto, $renglones, $base);
     }
 
     /**
@@ -237,7 +243,7 @@ final class DesglosadorDePaquete
      *
      * @return list<array{codigo: string|null, descripcion: string, cantidad: string, precio_unitario: string, bruto: string, descuento_legal: string, descuento_comercial: string, regimen_isv: string, tasa_isv: string, exento: string, gravado: string, isv: string, total: string}>
      */
-    private function repartir(Cargo $paquete, array $renglones, Decimal $base): array
+    private function repartir(Cargo $paquete, Presupuesto $presupuesto, array $renglones, Decimal $base): array
     {
         /*
          * A qué lado va el importe. Se pregunta por el CARGO y no por el
@@ -246,9 +252,11 @@ final class DesglosadorDePaquete
          */
         $vaGravado = Decimal::de($paquete->base_gravada)->mayorQue('0');
 
+        $pesos = array_map(static fn (array $renglon): Decimal => $renglon['base'], $renglones);
+        $mayor = $this->indiceDeLaMayor($pesos);
+
         $montos = [
             'bruto'               => Decimal::de($paquete->bruto),
-            'descuento_legal'     => Decimal::de($paquete->descuento_legal),
             'descuento_comercial' => Decimal::de($paquete->descuento_comercial),
         ];
 
@@ -256,7 +264,11 @@ final class DesglosadorDePaquete
             $montos['isv'] = Decimal::de($paquete->isv);
         }
 
-        $partes = $this->prorratear($montos, $renglones, $base, $this->indiceDeLaMayor($renglones));
+        $partes = $this->prorratear($montos, $pesos, $base, $mayor);
+
+        foreach ($this->repartirLaLey($paquete, $presupuesto, $renglones, $partes, $base, $mayor) as $i => $parte) {
+            $partes[$i]['descuento_legal'] = $parte;
+        }
 
         $lineas = [];
 
@@ -302,7 +314,112 @@ final class DesglosadorDePaquete
     }
 
     /**
-     * Reparte cada monto entre las líneas, proporcional a su base.
+     * ─────────────────────────────────────────────────────────────────
+     * 🔴 LA LEY SE REPARTE CON EL PORCENTAJE DE CADA RENGLÓN (21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * El descuento de ley del paquete ya es la suma de lo que el Art. 30
+     * le da a cada renglón con su categoría (`LeyPorRenglon`). Repartirlo
+     * parejo por valor lo dejaría al mismo porcentaje en todas las
+     * líneas, y la factura diría 29.87 % en el laboratorio y en la gasa
+     * cuando la ley dice 30 % y 25 %. Se reparte con el peso de la ley de
+     * cada renglón: valor × su porcentaje.
+     *
+     * Vuelve al reparto parejo cuando no hay con qué pesar (sin ley, sin
+     * edad congelada en el cargo) y cuando el peso dejaría alguna línea
+     * con más descuento que valor —un paquete con renglones sin derecho a
+     * ley y otros entregados a medias—. El total es el mismo en los dos
+     * casos: lo que cambia es dónde se ve.
+     *
+     * @param list<array{linea: PresupuestoLinea, cantidad: Decimal, base: Decimal}> $renglones
+     * @param array<int, array<string, string>> $partes
+     *
+     * @return array<int, string>
+     */
+    private function repartirLaLey(
+        Cargo $paquete,
+        Presupuesto $presupuesto,
+        array $renglones,
+        array $partes,
+        Decimal $base,
+        int $mayor,
+    ): array {
+        $legal = Decimal::de($paquete->descuento_legal);
+        $pesosDeLaBase = array_map(static fn (array $renglon): Decimal => $renglon['base'], $renglones);
+
+        $parejo = array_map(
+            static fn (array $parte): string => $parte['descuento_legal'],
+            $this->prorratear(['descuento_legal' => $legal], $pesosDeLaBase, $base, $mayor),
+        );
+
+        $pesos = $this->pesosDeLaLey($paquete, $presupuesto, $renglones);
+
+        if ($pesos === null) {
+            return $parejo;
+        }
+
+        $totalDeLosPesos = Decimal::cero();
+
+        foreach ($pesos as $peso) {
+            $totalDeLosPesos = $totalDeLosPesos->sumar($peso);
+        }
+
+        if (! $totalDeLosPesos->mayorQue('0')) {
+            return $parejo;
+        }
+
+        $porLey = array_map(
+            static fn (array $parte): string => $parte['descuento_legal'],
+            $this->prorratear(['descuento_legal' => $legal], $pesos, $totalDeLosPesos, $this->indiceDeLaMayor($pesos)),
+        );
+
+        foreach ($porLey as $i => $parte) {
+            $queda = Decimal::de($partes[$i]['bruto'])
+                ->restar($partes[$i]['descuento_comercial'])
+                ->restar($parte);
+
+            if (Decimal::de($parte)->esNegativo() || $queda->esNegativo()) {
+                return $parejo;
+            }
+        }
+
+        return $porLey;
+    }
+
+    /**
+     * El peso de la ley en cada renglón entregado: su valor por el
+     * porcentaje de su categoría, con la edad que quedó congelada en el
+     * cargo y en la fecha del cargo.
+     *
+     * @param list<array{linea: PresupuestoLinea, cantidad: Decimal, base: Decimal}> $renglones
+     *
+     * @return list<Decimal>|null
+     */
+    private function pesosDeLaLey(Cargo $paquete, Presupuesto $presupuesto, array $renglones): ?array
+    {
+        $rango = $paquete->categoria_legal;
+
+        if (! Decimal::de($paquete->descuento_legal)->mayorQue('0') || ! $rango instanceof RangoEdad) {
+            return null;
+        }
+
+        $item = $paquete->item;
+
+        $ley = $this->ley->de(
+            $presupuesto,
+            $rango,
+            $item instanceof Item ? $item->categoria_legal_descuento : $this->ley->categoriaDelPaquete($presupuesto),
+            $paquete->ocurrido_en,
+        );
+
+        return array_map(
+            static fn (array $renglon): Decimal => $renglon['base']->por($ley->fraccionDeLaLey($renglon['linea']->id)),
+            $renglones,
+        );
+    }
+
+    /**
+     * Reparte cada monto entre las líneas, proporcional a su peso.
      *
      * La línea mayor NO se calcula: se despeja. Así la suma cierra
      * exacta por construcción y no por suerte del redondeo, y el centavo
@@ -310,11 +427,11 @@ final class DesglosadorDePaquete
      * renglón (§8.6.2-4).
      *
      * @param array<string, Decimal> $montos
-     * @param list<array{linea: PresupuestoLinea, cantidad: Decimal, base: Decimal}> $renglones
+     * @param list<Decimal> $pesos
      *
      * @return array<int, array<string, string>>
      */
-    private function prorratear(array $montos, array $renglones, Decimal $base, int $mayor): array
+    private function prorratear(array $montos, array $pesos, Decimal $total, int $mayor): array
     {
         /** @var array<int, array<string, string>> $partes */
         $partes = [];
@@ -322,12 +439,12 @@ final class DesglosadorDePaquete
         foreach ($montos as $clave => $monto) {
             $repartido = Decimal::cero();
 
-            foreach ($renglones as $i => $renglon) {
+            foreach ($pesos as $i => $peso) {
                 if ($i === $mayor) {
                     continue;
                 }
 
-                $parte = $monto->por($renglon['base'])->entre($base)->redondeado(2);
+                $parte = $monto->por($peso)->entre($total)->redondeado(2);
 
                 $partes[$i][$clave] = $parte;
                 $repartido = $repartido->sumar($parte);
@@ -345,14 +462,14 @@ final class DesglosadorDePaquete
      * En la más grande un centavo es ruido; en la más chica puede ser un
      * porcentaje visible del renglón (§8.6.2-4).
      *
-     * @param list<array{linea: PresupuestoLinea, cantidad: Decimal, base: Decimal}> $renglones
+     * @param list<Decimal> $pesos
      */
-    private function indiceDeLaMayor(array $renglones): int
+    private function indiceDeLaMayor(array $pesos): int
     {
         $mayor = 0;
 
-        foreach ($renglones as $i => $renglon) {
-            if ($renglon['base']->mayorQue($renglones[$mayor]['base'])) {
+        foreach ($pesos as $i => $peso) {
+            if ($peso->mayorQue($pesos[$mayor])) {
                 $mayor = $i;
             }
         }

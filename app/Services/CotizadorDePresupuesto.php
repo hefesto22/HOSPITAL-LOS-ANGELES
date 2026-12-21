@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Domain\Enums\EstadoPresupuesto;
 use App\Domain\Enums\OrigenLineaPresupuesto;
+use App\Domain\Enums\RangoEdad;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\TipoCorrelativo;
 use App\Domain\Exceptions\PresupuestoException;
@@ -94,6 +95,7 @@ final class CotizadorDePresupuesto
         ?string $titulo = null,
         ?string $aNombreDe = null,
         ?string $telefono = null,
+        ?RangoEdad $rangoEdad = null,
     ): Presupuesto {
         return DB::transaction(function () use (
             $plantilla,
@@ -104,7 +106,8 @@ final class CotizadorDePresupuesto
             $encuentro,
             $titulo,
             $aNombreDe,
-            $telefono
+            $telefono,
+            $rangoEdad
         ): Presupuesto {
             $presupuesto = $this->abrirBorrador(
                 expediente: $expediente,
@@ -115,6 +118,7 @@ final class CotizadorDePresupuesto
                 plantilla: $plantilla,
                 aNombreDe: $aNombreDe,
                 telefono: $telefono,
+                rangoEdad: $rangoEdad,
             );
 
             $orden = 0;
@@ -177,11 +181,18 @@ final class CotizadorDePresupuesto
         ?PlantillaPresupuesto $plantilla = null,
         ?string $aNombreDe = null,
         ?string $telefono = null,
+        ?RangoEdad $rangoEdad = null,
     ): Presupuesto {
         $aQuien = $this->aQuien($expediente, $aNombreDe, $telefono);
 
         return Presupuesto::create([
             ...$aQuien,
+
+            /*
+             * La edad elegida es de quien no está registrado: con
+             * paciente sale de su fecha de nacimiento (21-dic-2026).
+             */
+            'rango_edad'   => $expediente instanceof Expediente ? null : $rangoEdad,
             'sede_id'      => $sede->id,
             'numero'       => $this->correlativos->siguiente($sede, TipoCorrelativo::Presupuesto),
             'encuentro_id' => $expediente instanceof Expediente ? $encuentro?->id : null,
@@ -278,6 +289,34 @@ final class CotizadorDePresupuesto
             'enviado_en'  => null,
             'enviado_por' => null,
         ]);
+
+        return $presupuesto->refresh();
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * LA EDAD DE QUIEN NO ESTÁ REGISTRADO (Mauricio, 21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * «¿Y si es de la tercera edad?» se pregunta con la cotización ya
+     * armada: un clic y el papel sale con su descuento de ley. No toca
+     * ningún renglón —siguen en precio de lista—; cambia lo que la
+     * cotización adelanta (`ProyectorDeLaCotizacion`).
+     *
+     * Con un paciente que tiene fecha de nacimiento no se elige: se lee,
+     * y es la misma que va a usar la cuenta.
+     */
+    public function cambiarEdad(Presupuesto $presupuesto, RangoEdad $rango): Presupuesto
+    {
+        if ($presupuesto->estado !== EstadoPresupuesto::Borrador) {
+            throw PresupuestoException::yaNoSeToca($presupuesto->etiquetaDelEstado());
+        }
+
+        if ($presupuesto->laEdadSaleDelPaciente(now())) {
+            throw PresupuestoException::laEdadEsDelPaciente();
+        }
+
+        $presupuesto->update(['rango_edad' => $rango]);
 
         return $presupuesto->refresh();
     }

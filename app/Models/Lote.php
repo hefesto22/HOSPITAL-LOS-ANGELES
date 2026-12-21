@@ -28,6 +28,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property string $numero
  * @property CarbonInterface|null $fecha_vencimiento
  * @property CarbonInterface|null $fecha_fabricacion
+ * @property CarbonInterface|null $fecha_apertura
  * @property string|null $registro_sanitario
  * @property string|null $proveedor
  * @property string|null $notas
@@ -51,6 +52,7 @@ class Lote extends Model
         'numero',
         'fecha_vencimiento',
         'fecha_fabricacion',
+        'fecha_apertura',
         'registro_sanitario',
         'proveedor',
         'notas',
@@ -64,6 +66,7 @@ class Lote extends Model
         return [
             'fecha_vencimiento' => 'date',
             'fecha_fabricacion' => 'date',
+            'fecha_apertura'    => 'date',
         ];
     }
 
@@ -153,6 +156,30 @@ class Lote extends Model
          */
         return (int) $fecha->copy()->startOfDay()
             ->diffInDays($this->fecha_vencimiento->copy()->startOfDay(), false);
+    }
+
+    /**
+     * ¿Ya se abrió? (21-dic-2026)
+     *
+     * Es del kit del laboratorio: el reactivo abierto dura menos, y
+     * mientras hay uno abierto las pruebas salen de ese.
+     */
+    public function estaAbierto(): bool
+    {
+        return $this->fecha_apertura !== null;
+    }
+
+    /**
+     * Días que lleva abierto, o `null` si no se ha abierto.
+     */
+    public function diasAbiertoAl(CarbonInterface $fecha): ?int
+    {
+        if ($this->fecha_apertura === null) {
+            return null;
+        }
+
+        return (int) $this->fecha_apertura->copy()->startOfDay()
+            ->diffInDays($fecha->copy()->startOfDay(), false);
     }
 
     /**

@@ -9,6 +9,7 @@ use App\Domain\Enums\OrigenLineaPresupuesto;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\PresupuestoException;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\ProyeccionDeLaCotizacion;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
@@ -17,6 +18,7 @@ use App\Models\PresupuestoLinea;
 use App\Services\AgregadorDePresupuestoALaCuenta;
 use App\Services\ConsultorDeExistencias;
 use App\Services\CotizadorDePresupuesto;
+use App\Services\ProyectorDeLaCotizacion;
 use App\Services\ResolutorDePrecio;
 use App\Support\AlmacenesDelUsuario;
 use Closure;
@@ -111,6 +113,11 @@ class RenglonesRelationManager extends RelationManager
      */
     private array $restantesDelBuscador = [];
 
+    /**
+     * @var array{huella: string, proyeccion: ProyeccionDeLaCotizacion}|null
+     */
+    private ?array $proyeccionHecha = null;
+
     public function table(Table $table): Table
     {
         return $table
@@ -178,13 +185,38 @@ class RenglonesRelationManager extends RelationManager
                     ->visible(fn (): bool => ! $this->esBorrador())
                     ->state(fn (PresupuestoLinea $record): string => self::lempiras($record->precio_unitario)),
 
+                /*
+                 * Lo de las cotizaciones de antes, que traían la ley
+                 * restada adentro del renglón. Las de ahora cotizan en
+                 * bruto y la ley va en la columna de al lado.
+                 */
                 TextColumn::make('descuento')
-                    ->label('Desc. ley')
+                    ->label('Desc.')
                     ->alignEnd()
                     ->grow(false)
                     ->formatStateUsing(fn (mixed $state): string => self::lempiras($state))
                     ->placeholder('—')
                     ->visible(fn (): bool => Decimal::de($this->presupuesto()->total_descuento)->mayorQue('0')),
+
+                /*
+                 * ─────────────────────────────────────────────────────
+                 * LA LEY DE CADA RENGLÓN (Mauricio, 21-dic-2026)
+                 * ─────────────────────────────────────────────────────
+                 *
+                 * Con la tercera o cuarta edad, lo que el Art. 30 le
+                 * rebaja a cada renglón con su porcentaje: el laboratorio
+                 * al 30 %, el material al 25 %. Es lo que dice el papel y
+                 * lo que va a cobrar la cuenta.
+                 */
+                TextColumn::make('ley_del_renglon')
+                    ->label('Desc. ley')
+                    ->alignEnd()
+                    ->grow(false)
+                    ->color('primary')
+                    ->state(fn (PresupuestoLinea $record): ?string => $this->leyDelRenglon($record, 'monto'))
+                    ->description(fn (PresupuestoLinea $record): ?string => $this->leyDelRenglon($record, 'fraccion'))
+                    ->placeholder('—')
+                    ->visible(fn (): bool => $this->proyeccion()->llevaDescuentoDeLey()),
 
                 TextColumn::make('total')
                     ->label('Importe')
@@ -1317,6 +1349,53 @@ class RenglonesRelationManager extends RelationManager
     public function alCambiarLoQueSeCobra(): void
     {
         $this->presupuesto()->refresh();
+    }
+
+    /**
+     * La página cambió la edad de la cotización: la columna de la ley se
+     * vuelve a calcular con la nueva (21-dic-2026).
+     */
+    #[On('edad-de-la-cotizacion-cambio')]
+    public function alCambiarLaEdad(): void
+    {
+        $this->presupuesto()->refresh();
+        $this->proyeccionHecha = null;
+    }
+
+    /**
+     * Lo que la cotización adelanta, hecho UNA vez por pintada: cada
+     * renglón le pregunta por su ley. Se vuelve a hacer si el presupuesto
+     * cambió —se agregó o se quitó un renglón en esta misma petición—.
+     */
+    private function proyeccion(): ProyeccionDeLaCotizacion
+    {
+        $presupuesto = $this->presupuesto();
+        $huella = $presupuesto->total.'|'.$presupuesto->lineas.'|'.($presupuesto->rango_edad->value ?? '');
+
+        if ($this->proyeccionHecha === null || $this->proyeccionHecha['huella'] !== $huella) {
+            $this->proyeccionHecha = [
+                'huella'     => $huella,
+                'proyeccion' => app(ProyectorDeLaCotizacion::class)->de($presupuesto, now()),
+            ];
+        }
+
+        return $this->proyeccionHecha['proyeccion'];
+    }
+
+    /**
+     * «− 39.00» y «30 %» debajo, o nada si el renglón no lleva ley.
+     */
+    private function leyDelRenglon(PresupuestoLinea $linea, string $que): ?string
+    {
+        $ley = $this->proyeccion()->delRenglon($linea->id);
+
+        if ($ley === null) {
+            return null;
+        }
+
+        return $que === 'fraccion'
+            ? $ley['fraccion']->comoPorcentaje()
+            : '− '.self::lempiras($ley['monto']->redondeado(2));
     }
 
     /**

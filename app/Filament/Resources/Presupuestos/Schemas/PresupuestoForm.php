@@ -6,16 +6,20 @@ namespace App\Filament\Resources\Presupuestos\Schemas;
 
 use App\Domain\Enums\EstadoCuenta;
 use App\Domain\Enums\EstadoPresupuesto;
+use App\Domain\Enums\RangoEdad;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\ProyeccionDeLaCotizacion;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Convenio;
 use App\Models\Cuenta;
 use App\Models\Encuentro;
 use App\Models\Expediente;
+use App\Models\Persona;
 use App\Models\PlantillaPresupuesto;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
 use App\Models\User;
+use App\Services\ProyectorDeLaCotizacion;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -131,6 +135,27 @@ class PresupuestoForm
                             ->tel()
                             ->maxLength(30)
                             ->placeholder('Opcional'),
+
+                        /*
+                         * ─────────────────────────────────────────────
+                         * LA EDAD DE QUIEN PREGUNTA (Mauricio, 21-dic-2026)
+                         * ─────────────────────────────────────────────
+                         *
+                         * Con ella la cotización adelanta el descuento
+                         * del Art. 30, renglón por renglón. Con paciente
+                         * registrado no se pregunta: sale de su fecha de
+                         * nacimiento. Se cambia después con un clic en la
+                         * franja de arriba.
+                         */
+                        ToggleButtons::make('rango_edad')
+                            ->label('Edad')
+                            ->inline()
+                            ->grouped()
+                            ->options(self::opcionesDeEdad())
+                            ->default(RangoEdad::Normal->value)
+                            ->formatStateUsing(fn (mixed $state): mixed => $state instanceof RangoEdad ? $state->value : ($state ?? RangoEdad::Normal->value))
+                            ->visible(fn (Get $get): bool => ! self::esDeUnPaciente($get))
+                            ->hintIcon(Heroicon::OutlinedInformationCircle, 'A la tercera y cuarta edad la cotización les rebaja su descuento de ley (Art. 30), cada renglón con su porcentaje.'),
 
                         Select::make('expediente_id')
                             ->label('Paciente')
@@ -297,6 +322,20 @@ class PresupuestoForm
     }
 
     /**
+     * @return array<string, string>
+     */
+    public static function opcionesDeEdad(): array
+    {
+        $opciones = [];
+
+        foreach (RangoEdad::cases() as $rango) {
+            $opciones[$rango->value] = ProyeccionDeLaCotizacion::etiquetaDe($rango);
+        }
+
+        return $opciones;
+    }
+
+    /**
      * ¿Se eligió un paciente registrado, o se escribe el nombre a mano?
      */
     private static function esDeUnPaciente(Get $get): bool
@@ -321,6 +360,12 @@ class PresupuestoForm
         } else {
             $encuentro = $record->encuentro;
             $partes[] = $encuentro instanceof Encuentro ? 'Ingreso '.$encuentro->numero : 'Sin ingreso';
+        }
+
+        $rango = $record->rangoDeEdad(now());
+
+        if ($rango->tieneDescuentoLegal()) {
+            $partes[] = ProyeccionDeLaCotizacion::etiquetaDe($rango);
         }
 
         $plantilla = $record->plantilla;
@@ -387,6 +432,7 @@ class PresupuestoForm
         }
 
         $acuerdo = self::acuerdo($record);
+        $proyeccion = app(ProyectorDeLaCotizacion::class)->de($record, now());
 
         return new HtmlString(view('filament.presupuestos.resumen', [
             'estado'       => $record->etiquetaDelEstado(),
@@ -400,6 +446,8 @@ class PresupuestoForm
             'tope'         => $tramoDelTope,
             'consumo'      => $consumo,
             'vence'        => $record->vence_el?->format('d/m/Y'),
+            'edad'         => self::edad($record, $proyeccion),
+            'aPagar'       => self::aPagar($proyeccion),
         ])->render());
     }
 
@@ -477,6 +525,80 @@ class PresupuestoForm
 
         return 'Enviado el '.$enviadoEn->format('d/m/Y H:i')
             .($usuario instanceof User ? ' por '.$usuario->name : '');
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * LA EDAD, EN LA FRANJA (Mauricio, 21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Tres botones pegados, como los del estado: «¿y si es de la tercera
+     * edad?» se contesta con un clic (`EditPresupuesto::cambiarEdadAction`).
+     * Con paciente registrado no hay botones: su edad sale de la fecha de
+     * nacimiento y es la que va a usar la cuenta.
+     *
+     * @return array{etiqueta: string, nota: string|null, opciones: list<array{etiqueta: string, valor: string, actual: bool, accion: bool}>|null}
+     */
+    private static function edad(Presupuesto $presupuesto, ProyeccionDeLaCotizacion $proyeccion): array
+    {
+        $nota = $proyeccion->elPagadorNoAceptaLaLey()
+            ? $proyeccion->pagador.' no acepta el descuento de ley'
+            : null;
+
+        if ($proyeccion->edadDelPaciente) {
+            $persona = $presupuesto->persona;
+            $anios = $persona instanceof Persona ? $persona->fecha_nacimiento?->diffInYears(now()) : null;
+
+            return [
+                'etiqueta' => $proyeccion->etiquetaDeLaEdad(),
+                'nota'     => $nota ?? (is_numeric($anios) ? (int) $anios.' años, según su ficha' : null),
+                'opciones' => null,
+            ];
+        }
+
+        $puede = $presupuesto->estado === EstadoPresupuesto::Borrador && Gate::allows('update', $presupuesto);
+        $opciones = [];
+
+        foreach (self::opcionesDeEdad() as $valor => $etiqueta) {
+            $opciones[] = [
+                'etiqueta' => $etiqueta,
+                'valor'    => $valor,
+                'actual'   => $valor === $proyeccion->rango->value,
+                'accion'   => $puede && $valor !== $proyeccion->rango->value,
+            ];
+        }
+
+        return [
+            'etiqueta' => $proyeccion->etiquetaDeLaEdad(),
+            'nota'     => $nota,
+            'opciones' => $opciones,
+        ];
+    }
+
+    /**
+     * Lo que se va a pagar de verdad, cuando no es el total de lista: con
+     * el descuento de ley encima, o con un seguro que pone su parte.
+     *
+     * @return array{rotulo: string, monto: string, ley: string|null, edad: string, seguro: string|null, cubre: string|null, paciente: string|null, nota: string|null}|null
+     */
+    private static function aPagar(ProyeccionDeLaCotizacion $proyeccion): ?array
+    {
+        if (! $proyeccion->llevaDescuentoDeLey() && $proyeccion->seguro === null) {
+            return null;
+        }
+
+        $porPorcentaje = $proyeccion->seguro === ProyeccionDeLaCotizacion::SEGURO_POR_PORCENTAJE;
+
+        return [
+            'rotulo'   => $porPorcentaje ? 'Paga el paciente' : 'A pagar',
+            'monto'    => self::lempiras($porPorcentaje ? $proyeccion->pagaElPaciente : $proyeccion->aPagar),
+            'ley'      => $proyeccion->llevaDescuentoDeLey() ? self::lempiras($proyeccion->descuentoDeLey) : null,
+            'edad'     => mb_strtolower($proyeccion->etiquetaDeLaEdad()),
+            'seguro'   => $porPorcentaje ? $proyeccion->pagador.' ('.$proyeccion->fraccionDelSeguro->comoPorcentaje().')' : null,
+            'cubre'    => $porPorcentaje ? self::lempiras($proyeccion->cubreElSeguro) : null,
+            'paciente' => $porPorcentaje ? self::lempiras($proyeccion->pagaElPaciente) : null,
+            'nota'     => $porPorcentaje ? null : $proyeccion->notaDelSeguro(),
+        ];
     }
 
     /**

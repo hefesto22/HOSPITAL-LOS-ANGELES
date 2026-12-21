@@ -14,6 +14,7 @@ use App\Models\Proveedor;
 use App\Models\Unidad;
 use App\Services\AvisoDeLoQueSeDebe;
 use App\Support\AlmacenesDelUsuario;
+use App\Support\ProductosDelRol;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
@@ -94,6 +95,14 @@ final class RecepcionForm
      * @var array<string, array<int, string>>
      */
     private static array $encontradosPorTexto = [];
+
+    /**
+     * Los almacenes ya preguntados, por id: la tabla y cada línea lo
+     * preguntan en cada pintada.
+     *
+     * @var array<int, bool>
+     */
+    private static array $esDelLaboratorio = [];
 
     /** Cuántos botones de resultado se ofrecen debajo del buscador. */
     private const RESULTADOS_A_LA_VISTA = 8;
@@ -192,6 +201,8 @@ final class RecepcionForm
                     ->preload()
                     ->required()
                     ->native(false)
+                    /* En vivo: entrando a LABORATORIO aparece «Se abrió el» (21-dic-2026). */
+                    ->live()
                     ->helperText('Lo del proveedor normalmente entra a BODEGA; de ahí se baja a farmacia. Los kits de laboratorio entran a LABORATORIO.'),
 
                 DatePicker::make('fecha_recepcion')
@@ -350,13 +361,27 @@ final class RecepcionForm
                      * cuentan. Un campo de más se queda sin columna y no se
                      * dibuja.
                      */
-                    ->table([
-                        TableColumn::make('¿Qué llegó?')->width('42%')->markAsRequired(),
-                        TableColumn::make('¿Cuántas?')->width('15%')->markAsRequired(),
-                        TableColumn::make('Entran')->width('11%'),
-                        TableColumn::make('Lote')->width('16%'),
-                        TableColumn::make('Vence el')->width('16%'),
-                    ])
+                    /*
+                     * Entrando a LABORATORIO va una columna más, «Se abrió
+                     * el» (21-dic-2026): el kit que ya estaba abierto al
+                     * cargar el inventario. Va última, igual que su campo.
+                     */
+                    ->table(fn (Get $get): array => self::entraAlLaboratorio($get('almacen_id'))
+                        ? [
+                            TableColumn::make('¿Qué llegó?')->width('34%')->markAsRequired(),
+                            TableColumn::make('¿Cuántas?')->width('13%')->markAsRequired(),
+                            TableColumn::make('Entran')->width('10%'),
+                            TableColumn::make('Lote')->width('14%'),
+                            TableColumn::make('Vence el')->width('14%'),
+                            TableColumn::make('Se abrió el')->width('15%'),
+                        ]
+                        : [
+                            TableColumn::make('¿Qué llegó?')->width('42%')->markAsRequired(),
+                            TableColumn::make('¿Cuántas?')->width('15%')->markAsRequired(),
+                            TableColumn::make('Entran')->width('11%'),
+                            TableColumn::make('Lote')->width('16%'),
+                            TableColumn::make('Vence el')->width('16%'),
+                        ])
                     /*
                      * ─────────────────────────────────────────────────
                      * OTRO LOTE DE LO MISMO, A UN CLIC
@@ -605,7 +630,42 @@ final class RecepcionForm
             DatePicker::make('fecha_vencimiento')
                 ->hiddenLabel()
                 ->requiredWith('numero_lote'),
+
+            /*
+             * La fecha de apertura del lote (21-dic-2026), solo entrando a
+             * LABORATORIO. Vacía = el kit llega cerrado: se anota sola con
+             * el primer examen. Va ÚLTIMA: la tabla empareja por posición.
+             */
+            DatePicker::make('fecha_apertura')
+                ->hiddenLabel()
+                ->maxDate(now())
+                ->visible(fn (Get $get): bool => self::entraAlLaboratorio($get('../../almacen_id'))),
         ];
+    }
+
+    private static function entraAlLaboratorio(mixed $almacenId): bool
+    {
+        if (! is_numeric($almacenId)) {
+            return false;
+        }
+
+        $id = (int) $almacenId;
+
+        if (! array_key_exists($id, self::$esDelLaboratorio)) {
+            $almacen = Almacen::query()->find($id);
+            self::$esDelLaboratorio[$id] = $almacen instanceof Almacen && $almacen->esDelLaboratorio();
+        }
+
+        return self::$esDelLaboratorio[$id];
+    }
+
+    /**
+     * Lo que esta persona puede recibir: lo que se guarda en un estante
+     * y, a laboratorio, solo lo que maneja laboratorio (21-dic-2026).
+     */
+    private static function puedeLlegar(Item $item): bool
+    {
+        return (bool) $item->se_almacena && ProductosDelRol::puedeRecibir($item);
     }
 
     private static function lasNotas(): Section
@@ -676,6 +736,13 @@ final class RecepcionForm
 
         $presentacion = ItemPresentacion::query()->where('codigo_barras', $codigo)->first();
 
+        if ($presentacion instanceof ItemPresentacion && ! ProductosDelRol::puedeRecibir($presentacion->item)) {
+            $set('escaneo', null);
+            self::avisarQueNoEsDeSuArea($presentacion->item);
+
+            return;
+        }
+
         if ($presentacion instanceof ItemPresentacion) {
             $set('escaneo', null);
             self::abrirLinea($get, $set, presentacion: $presentacion);
@@ -736,7 +803,7 @@ final class RecepcionForm
         }
 
         $items = $principio->productosVigentes()
-            ->filter(fn (Item $item): bool => (bool) $item->se_almacena);
+            ->filter(fn (Item $item): bool => self::puedeLlegar($item));
 
         if ($items->isEmpty()) {
             Notification::make()
@@ -772,6 +839,12 @@ final class RecepcionForm
      */
     private static function abrirLineaDelProducto(Item $item, Get $get, Set $set): void
     {
+        if ($item->se_almacena && ! ProductosDelRol::puedeRecibir($item)) {
+            self::avisarQueNoEsDeSuArea($item);
+
+            return;
+        }
+
         if (! $item->se_almacena) {
             Notification::make()
                 ->warning()
@@ -792,6 +865,16 @@ final class RecepcionForm
             ->success()
             ->title($item->nombre)
             ->body('Elegí en «¿Qué llegó?» en qué envase vino.')
+            ->send();
+    }
+
+    private static function avisarQueNoEsDeSuArea(Item $item): void
+    {
+        Notification::make()
+            ->warning()
+            ->title($item->nombre.' no lo maneja laboratorio')
+            ->body('Acá te salen solo los productos marcados «El inventario lo maneja laboratorio». Si sí es de ustedes, que lo marquen en su ficha.')
+            ->persistent()
             ->send();
     }
 
@@ -854,8 +937,7 @@ final class RecepcionForm
     private static function buscarEnElCatalogo(string $texto): array
     {
         if (! array_key_exists($texto, self::$encontradosPorTexto)) {
-            self::$encontradosPorTexto[$texto] = Item::buscar($texto, limite: 25, soloVigentes: true)
-                ->filter(fn (Item $item): bool => (bool) $item->se_almacena)
+            self::$encontradosPorTexto[$texto] = Item::buscar($texto, limite: 25, soloVigentes: true, soloLoQueRecibe: true)
                 ->take(self::RESULTADOS_A_LA_VISTA)
                 ->mapWithKeys(fn (Item $item): array => [$item->id => $item->etiqueta()])
                 ->all();
@@ -964,6 +1046,7 @@ final class RecepcionForm
             'cantidad_presentacion' => '1',
             'numero_lote'           => null,
             'fecha_vencimiento'     => null,
+            'fecha_apertura'        => null,
             ...self::datosDeLaLinea($elegido, $presentacion),
         ];
 
@@ -1037,6 +1120,7 @@ final class RecepcionForm
                     'cantidad_presentacion' => '1',
                     'numero_lote'           => null,
                     'fecha_vencimiento'     => null,
+                    'fecha_apertura'        => null,
                 ];
             }
         }
@@ -1150,9 +1234,13 @@ final class RecepcionForm
      */
     private static function loQuePuedeLlegar(?string $termino = null): array
     {
-        $items = $termino === null || trim($termino) === ''
-            ? Item::query()->where('se_almacena', true)->orderBy('nombre')->limit(25)->get()
-            : Item::buscar($termino, soloVigentes: true)->where('se_almacena', true);
+        if ($termino === null || trim($termino) === '') {
+            $consulta = Item::query()->where('se_almacena', true);
+            ProductosDelRol::filtrar($consulta);
+            $items = $consulta->orderBy('nombre')->limit(25)->get();
+        } else {
+            $items = Item::buscar($termino, soloVigentes: true, soloLoQueRecibe: true);
+        }
 
         return self::opcionesDeItems($items);
     }
@@ -1191,7 +1279,7 @@ final class RecepcionForm
         }
 
         return self::opcionesDeItems(
-            $principio->productosVigentes()->filter(fn (Item $item): bool => (bool) $item->se_almacena)
+            $principio->productosVigentes()->filter(fn (Item $item): bool => self::puedeLlegar($item))
         );
     }
 

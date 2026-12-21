@@ -49,6 +49,7 @@ final class ResolutorDeLote
         ?CarbonInterface $vencimiento = null,
         ?string $proveedor = null,
         ?ItemPresentacion $presentacion = null,
+        ?CarbonInterface $apertura = null,
     ): Lote {
         /*
          * El número se canoniza acá y no en el modelo: viene tecleado
@@ -86,6 +87,20 @@ final class ResolutorDeLote
         if ($existente instanceof Lote) {
             $this->exigirQueElVencimientoCoincida($existente, $item, $vencimiento);
 
+            /*
+             * ─────────────────────────────────────────────────────────
+             * LA APERTURA SE ANOTA UNA VEZ (21-dic-2026)
+             * ─────────────────────────────────────────────────────────
+             *
+             * Un lote se abre una sola vez. Si ya tiene fecha, no la pisa
+             * una recepción: corregirla es de Existencias, donde se ve el
+             * lote y se sabe lo que se está cambiando.
+             */
+            if ($apertura instanceof CarbonInterface && $existente->fecha_apertura === null) {
+                $existente->fecha_apertura = $apertura;
+                $existente->save();
+            }
+
             return $existente;
         }
 
@@ -94,6 +109,7 @@ final class ResolutorDeLote
             'item_presentacion_id' => $presentacion?->id,
             'numero'               => $numero,
             'fecha_vencimiento'    => $vencimiento?->toDateString(),
+            'fecha_apertura'       => $apertura?->toDateString(),
             'proveedor'            => $proveedor,
         ]);
     }

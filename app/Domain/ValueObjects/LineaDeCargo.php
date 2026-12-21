@@ -159,6 +159,19 @@ final readonly class LineaDeCargo
          * abiertas: ahí ese descuento tiene motivo y autor en la cuenta.
          */
         public ?RubroDeDescuento $descuentoDeLaCuenta = null,
+
+        /*
+         * ─────────────────────────────────────────────────────────────
+         * LA LEY DEL PAQUETE, RENGLÓN POR RENGLÓN (21-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * Solo la pone `AgregadorDePresupuestoALaCuenta` en el renglón
+         * del paquete. Con ella, el descuento del Art. 30 es la suma de
+         * lo que la ley le da a cada renglón del presupuesto con SU
+         * categoría, y no el porcentaje de intervención quirúrgica
+         * aplicado parejo a todo (ver `LeyPorRenglon`).
+         */
+        public ?LeyPorRenglon $leyPorRenglon = null,
     ) {
         /*
          * Se valida contra la cantidad REDONDEADA a los cuatro decimales

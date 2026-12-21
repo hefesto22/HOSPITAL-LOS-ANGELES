@@ -464,9 +464,37 @@ final class GastosDelServicio
             );
 
             $this->anotar($cargo, $insumo, $almacen, $toma['lote'], $movimiento, $toma['cantidad'], $costo);
+
+            if (self::esDelLaboratorio($examen)) {
+                $this->marcarAbierto($toma['lote'], $cargo);
+            }
         }
 
         $this->costos->sincronizarCantidadBase($insumo, $almacen);
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * LA PRIMERA PRUEBA QUE SALE DE UN KIT, LO ABRE (21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Si nadie anotó la apertura, el día del primer examen es el día en
+     * que se abrió, a más tardar. Y desde ahí ese lote sale primero
+     * (`ConsultorDeExistencias::enOrdenFefo()`): sin esto, el kit que
+     * llegó después y vence antes se llevaría las pruebas del que está
+     * abierto en la mesa.
+     *
+     * Una fecha que ya está no se toca: la que anotó el laboratorio es la
+     * buena.
+     */
+    private function marcarAbierto(?Lote $lote, Cargo $cargo): void
+    {
+        if (! $lote instanceof Lote || $lote->fecha_apertura !== null) {
+            return;
+        }
+
+        $lote->fecha_apertura = $cargo->ocurrido_en->copy()->startOfDay();
+        $lote->save();
     }
 
     /**

@@ -452,6 +452,14 @@ return [
          * operan lo suyo; laboratorio ve sus kits (16-nov-2026).
          */
         'ven_solo_su_almacen' => ['laboratorio'],
+
+        /*
+         * Los roles a los que, al recibir mercadería, les sale solo lo que
+         * tiene marcado «El inventario lo maneja laboratorio» (21-dic-2026).
+         * Mauricio: «al usuario de laboratorio solo le debe de salir lo de
+         * laboratorio» (`ProductosDelRol`).
+         */
+        'solo_lo_que_maneja_laboratorio' => ['laboratorio'],
     ],
 
     /*

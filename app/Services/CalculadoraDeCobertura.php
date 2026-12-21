@@ -111,6 +111,41 @@ final class CalculadoraDeCobertura
     }
 
     /**
+     * ─────────────────────────────────────────────────────────────────
+     * LO QUE CUBRIRÍA EL SEGURO, ANTES DE QUE HAYA CUENTA (21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * La cotización adelanta cuánto pone el seguro y cuánto el paciente.
+     * Es la misma escalera que `para()`, para el renglón con que se cobra
+     * el paquete —que no tiene fila propia en el tarifario: su precio es
+     * el acordado—, con una diferencia: sin cuenta no hay tope del evento
+     * que mirar, y el papel lo dice («sujeto a las condiciones de la
+     * póliza»).
+     */
+    public function paraCotizar(Convenio $convenio): CoberturaAplicada
+    {
+        if (! $convenio->tipo->pagaUnTercero()) {
+            return CoberturaAplicada::ninguna(
+                'Paga el paciente: '.$convenio->nombre.' no es un pagador tercero.'
+            );
+        }
+
+        if (! $this->esElegible($convenio, null)) {
+            return CoberturaAplicada::ninguna(
+                $convenio->nombre.' no cubre este ítem: se cobra completo al paciente.'
+            );
+        }
+
+        $fraccion = $convenio->coberturaGeneral();
+
+        if (! $fraccion instanceof Decimal || $fraccion->esCero()) {
+            return CoberturaAplicada::seDecideAlFacturar($convenio);
+        }
+
+        return CoberturaAplicada::segunElConvenio($convenio, $fraccion, null);
+    }
+
+    /**
      * La fila firmada gana; si no la hay, la política general del
      * convenio. Nunca un `if` con el nombre de una aseguradora adentro
      * (§1.1).

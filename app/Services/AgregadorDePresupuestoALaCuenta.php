@@ -57,7 +57,7 @@ use RuntimeException;
  */
 final class AgregadorDePresupuestoALaCuenta
 {
-    private const CODIGO_DEL_PAQUETE = 'PKG-000';
+    public const string CODIGO_DEL_PAQUETE = 'PKG-000';
 
     public function __construct(
         private readonly RegistradorDeCargo $cargos,
@@ -66,6 +66,7 @@ final class AgregadorDePresupuestoALaCuenta
         private readonly AplicadorDeDescuentoDeLaCuenta $descuentos,
         private readonly RegistradorDePacientes $registrador,
         private readonly AbridorDeEncuentro $abridor,
+        private readonly LeyDeLosRenglones $leyDeLosRenglones,
     ) {}
 
     /**
@@ -200,7 +201,20 @@ final class AgregadorDePresupuestoALaCuenta
         $rebaja = $this->rebajaDelPaquete($presupuesto, $cuenta, $item, $total);
         $descuento = $rebaja['monto'];
 
-        return DB::transaction(function () use ($presupuesto, $cuenta, $item, $total, $descuento, $rebaja): ?Cargo {
+        /*
+         * La ley del paquete, renglón por renglón con su categoría
+         * (21-dic-2026), con la edad del paciente HOY: es la fecha del
+         * cargo que se asienta.
+         */
+        $ahora = now();
+        $ley = $this->leyDeLosRenglones->de(
+            $presupuesto,
+            $cuenta->encuentro->persona->rangoDeEdadEn($ahora),
+            $item->categoria_legal_descuento,
+            $ahora,
+        );
+
+        return DB::transaction(function () use ($presupuesto, $cuenta, $item, $total, $descuento, $rebaja, $ahora, $ley): ?Cargo {
             $vigente = $this->cargoVigente($presupuesto);
 
             if ($total->esCero()) {
@@ -283,7 +297,7 @@ final class AgregadorDePresupuestoALaCuenta
                 descuentoComercial: $descuento->esCero() ? null : Monto::de($descuento->redondeado(2)),
                 motivoDescuento: $descuento->esCero() ? null : $rebaja['motivo'],
                 autorizadoPor: $descuento->esCero() ? null : $rebaja['quien'],
-                ocurridoEn: now(),
+                ocurridoEn: $ahora,
                 precioAcordado: Monto::de($total->redondeado(2)),
                 referenciaAcordada: $presupuesto->numero,
                 presupuestoId: $presupuesto->id,
@@ -297,6 +311,7 @@ final class AgregadorDePresupuestoALaCuenta
                  * porcentaje o su reparto.
                  */
                 descuentoDeLaCuenta: $descuento->esCero() ? null : $rebaja['rubro'],
+                leyPorRenglon: $ley,
             ));
 
             $cargo = $cargos->first();

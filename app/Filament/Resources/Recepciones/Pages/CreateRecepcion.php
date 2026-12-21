@@ -152,6 +152,9 @@ class CreateRecepcion extends CreateRecord
                 vencimiento: is_string($vencimiento) && $vencimiento !== ''
                     ? Carbon::parse($vencimiento)
                     : null,
+                apertura: is_string($cruda['fecha_apertura'] ?? null) && $cruda['fecha_apertura'] !== ''
+                    ? Carbon::parse($cruda['fecha_apertura'])
+                    : null,
             );
         }
 

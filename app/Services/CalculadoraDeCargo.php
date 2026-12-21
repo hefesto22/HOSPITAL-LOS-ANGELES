@@ -13,6 +13,7 @@ use App\Domain\ValueObjects\CargoCalculado;
 use App\Domain\ValueObjects\CoberturaAplicada;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\DescuentoAplicable;
+use App\Domain\ValueObjects\LeyPorRenglon;
 use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\PrecioResuelto;
@@ -91,6 +92,31 @@ final class CalculadoraDeCargo
         $fraccionLegal = $descuentoLegal->aplica() ? $descuentoLegal->fraccion : Decimal::cero();
         $fraccionAplicada = $this->fraccionLegalAplicada($fraccionLegal, $base, $cobertura);
         $montoLegal = Monto::de($bruto->cantidad()->por($fraccionAplicada)->redondeado(2));
+        $fraccionQueSeGuarda = $fraccionLegal;
+
+        /*
+         * ─────────────────────────────────────────────────────────────
+         * EL PAQUETE: CADA RENGLÓN CON SU PORCENTAJE (21-dic-2026)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * El descuento es la suma de lo que la ley le da a cada renglón
+         * del presupuesto —el laboratorio al 30 %, el material al 25 %—,
+         * no el porcentaje de intervención quirúrgica parejo para todo.
+         * Es el mismo número que la cotización le adelantó a la familia.
+         *
+         * La fracción que se guarda es la efectiva (le tocaba ÷ bruto).
+         * A la política del hospital se le sigue pasando la del renglón
+         * del paquete como «le tocaba»: la ley efectiva nunca es mayor,
+         * así que el tope que ofrece el mostrador nunca queda por encima
+         * del que se acepta acá.
+         */
+        if ($linea->leyPorRenglon instanceof LeyPorRenglon && ! $bruto->esCero()) {
+            $llega = $linea->leyPorRenglon->llega($base, $cobertura);
+
+            $montoLegal = Monto::de($llega->redondeado(2));
+            $fraccionAplicada = $llega->entre($bruto->cantidad());
+            $fraccionQueSeGuarda = $linea->leyPorRenglon->leTocaba()->entre($bruto->cantidad());
+        }
 
         // 3 ── Descuento comercial, el que decide el hospital
         $montoComercial = $this->descuentoComercial($linea, $bruto);
@@ -158,7 +184,7 @@ final class CalculadoraDeCargo
                 ? Decimal::de((string) $condicion->factor_sobre_lista)
                 : null,
             categoriaLegal: $descuentoLegal->rango instanceof RangoEdad ? $descuentoLegal->rango : null,
-            descuentoLegalFraccion: $fraccionLegal,
+            descuentoLegalFraccion: $fraccionQueSeGuarda,
             baseDescuentoLegal: $base,
             descuentoLegal: $montoLegal,
             descuentoComercial: $montoComercial,
@@ -486,23 +512,16 @@ final class CalculadoraDeCargo
         BaseDelDescuentoLegal $base,
         CoberturaAplicada $cobertura,
     ): Decimal {
-        if ($fraccion->esCero() || ! $base->aplica()) {
-            return Decimal::cero();
-        }
-
         /*
-         * «Sobre lo que paga el paciente»: si el seguro cubre el 80 %, el
-         * descuento de ley se calcula sobre el 20 % restante. Es la
-         * lectura más conservadora para el hospital y la que más de un
-         * pagador exige por contrato — y por eso mismo es una decisión
-         * declarada por convenio y no una regla del código.
-         */
-        /*
-         * ⚠️ Deuda declarada: se usa el porcentaje PACTADO, no el que la
-         * aseguradora termina poniendo de verdad. Cuando el tope por
-         * evento ya está agotado, la aseguradora pone menos que su 80 % y
-         * el paciente paga más, así que el descuento de ley que le
-         * corresponde es mayor que el que se calcula acá.
+         * La regla vive en `BaseDelDescuentoLegal::fraccionQueLlega()`:
+         * la cotización adelanta el mismo número (21-dic-2026).
+         *
+         * ⚠️ Deuda declarada: con «sobre lo que paga el paciente» se usa
+         * el porcentaje PACTADO, no el que la aseguradora termina poniendo
+         * de verdad. Cuando el tope por evento ya está agotado, la
+         * aseguradora pone menos que su 80 % y el paciente paga más, así
+         * que el descuento de ley que le corresponde es mayor que el que
+         * se calcula acá.
          *
          * Resolverlo exacto es circular —el descuento cambia el total, el
          * total cambia la cobertura— y se cierra junto con el deducible
@@ -510,17 +529,6 @@ final class CalculadoraDeCargo
          * completo. Mientras tanto la desviación existe solo con el tope
          * agotado y siempre en contra del hospital, nunca del paciente.
          */
-        if ($base === BaseDelDescuentoLegal::SobreLoQuePagaElPaciente && $cobertura->elegible) {
-            return $fraccion->por(Decimal::de('1')->restar($cobertura->fraccion));
-        }
-
-        /*
-         * «Sobre el total facturado» (el Hospital Militar, 9-oct-2026):
-         * cada línea con el porcentaje de SU categoría del Art. 30 sobre
-         * el bruto entero, lo cubra quien lo cubra. La suma de las líneas
-         * es el descuento sobre el total de la factura, y lo que aprueba
-         * el pagador se resta DESPUÉS, en `Cuenta::repartir()`.
-         */
-        return $fraccion;
+        return $base->fraccionQueLlega($fraccion, $cobertura);
     }
 }

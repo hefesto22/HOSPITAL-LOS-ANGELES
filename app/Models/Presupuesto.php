@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Domain\Enums\EstadoCargo;
 use App\Domain\Enums\EstadoCuenta;
 use App\Domain\Enums\EstadoPresupuesto;
+use App\Domain\Enums\RangoEdad;
 use App\Domain\ValueObjects\Decimal;
 use App\Models\Concerns\BelongsToSede;
 use App\Traits\HasAuditFields;
@@ -52,6 +53,7 @@ use Illuminate\Support\Collection;
  * @property int|null $persona_id
  * @property string|null $a_nombre_de
  * @property string|null $telefono
+ * @property RangoEdad|null $rango_edad
  * @property int|null $encuentro_id
  * @property int $convenio_id
  * @property int|null $plantilla_id
@@ -101,6 +103,13 @@ class Presupuesto extends Model
          */
         'a_nombre_de',
         'telefono',
+
+        /*
+         * La edad de quien no está registrado: menos de 60, tercera o
+         * cuarta (21-dic-2026). Con paciente sale de su fecha de
+         * nacimiento — ver `rangoDeEdad()`.
+         */
+        'rango_edad',
         'encuentro_id',
         'convenio_id',
         'plantilla_id',
@@ -151,6 +160,7 @@ class Presupuesto extends Model
     {
         return [
             'estado'     => EstadoPresupuesto::class,
+            'rango_edad' => RangoEdad::class,
             'emitido_en' => 'datetime',
             'vence_el'   => 'date',
             'firmado_en' => 'datetime',
@@ -281,6 +291,48 @@ class Presupuesto extends Model
     public function esDeUnPaciente(): bool
     {
         return $this->expediente_id !== null;
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * LA EDAD CON QUE SE COTIZA (Mauricio, 21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Con un paciente registrado sale de su fecha de nacimiento, en la
+     * fecha que se pregunte: es la misma regla con que la cuenta le va a
+     * aplicar el Art. 30. Sin paciente —o con uno sin fecha de
+     * nacimiento— es la que se eligió en la cotización, y si no se eligió
+     * ninguna, menos de 60.
+     */
+    public function rangoDeEdad(CarbonInterface $fecha): RangoEdad
+    {
+        $delPaciente = $this->rangoDelPaciente($fecha);
+
+        if ($delPaciente instanceof RangoEdad) {
+            return $delPaciente;
+        }
+
+        return $this->rango_edad ?? RangoEdad::Normal;
+    }
+
+    /**
+     * ¿La edad sale de la fecha de nacimiento del paciente? Entonces no
+     * se elige en la cotización: se lee.
+     */
+    public function laEdadSaleDelPaciente(CarbonInterface $fecha): bool
+    {
+        return $this->rangoDelPaciente($fecha) instanceof RangoEdad;
+    }
+
+    private function rangoDelPaciente(CarbonInterface $fecha): ?RangoEdad
+    {
+        if ($this->persona_id === null) {
+            return null;
+        }
+
+        $persona = $this->persona;
+
+        return $persona instanceof Persona ? $persona->rangoDeEdadEn($fecha) : null;
     }
 
     public function fueEnviado(): bool
