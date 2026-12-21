@@ -105,11 +105,11 @@ it('caja no toca el inventario', function (): void {
         ->and($caja->can('create', Ajuste::class))->toBeFalse('caja no debería ajustar');
 });
 
-it('laboratorio descarga el consumo de su turno, pero no cuenta', function (): void {
+it('laboratorio descarga el consumo de su turno y cuenta su estante', function (): void {
     $laboratorio = conElRolDeInventario('laboratorio');
 
     expect($laboratorio->can('create', Ajuste::class))->toBeTrue('laboratorio descarga lo que gastó en su turno')
-        ->and($laboratorio->can('viewAny', Conteo::class))->toBeFalse('laboratorio todavía no cuenta');
+        ->and($laboratorio->can('viewAny', Conteo::class))->toBeTrue('laboratorio cuenta su estante');
 })->note('Mauricio, 21-dic-2026: «laboratorio es quien maneja el stock y el responsable de inventario de esos productos»; al final del turno baja del stock lo que usó. Lo acota a su estante `almacenes_por_rol` y a sus productos `ProductosDelRol`.');
 
 it('auditoria lee conteos y ajustes pero no los escribe', function (): void {

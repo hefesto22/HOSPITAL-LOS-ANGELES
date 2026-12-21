@@ -7,6 +7,7 @@ use App\Filament\Pages\CuentasAbiertas;
 use App\Filament\Pages\HonorariosPorMedico;
 use App\Filament\Pages\ReporteDelMes;
 use App\Filament\Resources\ActivityLogResource;
+use App\Filament\Resources\Almacenes\AlmacenResource;
 use App\Filament\Resources\CategoriasItem\CategoriaItemResource;
 use App\Filament\Resources\Convenios\ConvenioResource;
 use App\Filament\Resources\Cuentas\CuentaResource;
@@ -181,6 +182,12 @@ it('🔴 laboratorio y consulta externa ya no ven el catalogo, los precios, los 
     expect(BasesDePrecios::canAccess())->toBeFalse("{$rol} no debería ver las bases de precios");
 })->with(['laboratorio', 'consulta_externa'])
     ->note('El examen o la consulta lo buscan desde la cuenta, que ya les muestra el precio; esa búsqueda no pasa por `ViewAny:Item`.');
+
+it('laboratorio no ve la lista de almacenes del hospital', function (): void {
+    entraAlMenuComo('laboratorio');
+
+    expect(AlmacenResource::canAccess())->toBeFalse();
+})->note('Mauricio, 21-dic-2026: «que no vea el de Hospital › Almacenes». Ve su estante en Existencias.');
 
 it('🔴 sin esos listados siguen abriendo la cuenta y cargandole', function (string $rol): void {
     entraAlMenuComo($rol);

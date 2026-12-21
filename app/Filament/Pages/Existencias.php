@@ -16,6 +16,7 @@ use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Lote;
 use App\Models\Unidad;
+use App\Services\AnotadorDeApertura;
 use App\Services\FormasDeCobro;
 use App\Services\TrasladadorDeExistencias;
 use App\Services\UbicadorDeProducto;
@@ -25,9 +26,12 @@ use App\Support\ProductosDelRol;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\ViewField;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\TextColumn;
@@ -216,6 +220,21 @@ class Existencias extends Page implements HasTable
      * @var array<int, list<array{id: int, almacen: int, sede: int, titulo: string, detalle: string, vence: string|null, color: string, formas: list<array{clave: string, nombre: string, detalle: string, contenido: string, max: string, entero: bool}>}>>
      */
     private array $lotesPorItem = [];
+
+    /**
+     * Los estantes del laboratorio que esta persona opera, una vez por
+     * pintada (21-dic-2026).
+     *
+     * @var list<int>|null
+     */
+    private ?array $laboratoriosQueOpera = null;
+
+    /**
+     * Los lotes a los que se les puede anotar la apertura, por producto.
+     *
+     * @var array<int, array<int, Lote>>
+     */
+    private array $lotesParaAbrirPorItem = [];
 
     public static function getNavigationLabel(): string
     {
@@ -411,6 +430,7 @@ class Existencias extends Page implements HasTable
             ->columns($this->columnas())
             ->recordActions([
                 $this->lotesAction(),
+                $this->aperturaAction(),
                 $this->lugaresAction(),
                 $this->moverAction(),
                 $this->moverInfinitoAction(),
@@ -1009,7 +1029,7 @@ class Existencias extends Page implements HasTable
     }
 
     /**
-     * @return list<array{almacen: string, lote: string, envase: string|null, vence: string|null, color: string, cuanto: string|null, cantidad: string, enEnvases: string|null}>
+     * @return list<array{almacen: string, lote: string, envase: string|null, vence: string|null, color: string, cuanto: string|null, cantidad: string, enEnvases: string|null, abierto: string|null}>
      */
     private function lotesDe(Item $item): array
     {
@@ -1035,8 +1055,229 @@ class Existencias extends Page implements HasTable
                 'cuanto'    => self::cuantoLeQueda($fila),
                 'cantidad'  => self::cuantoHay($fila),
                 'enEnvases' => self::enCuantosEnvases($fila),
+                'abierto'   => self::cuandoSeAbrio($fila),
             ])
             ->all());
+    }
+
+    // ── La apertura del lote ──────────────────────────────────────────
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * CUÁNDO SE ABRIÓ EL KIT (21-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * La apertura se anota al recibir o sola con el primer examen. Esto es
+     * para anotarla antes —se abrió para calibrar— o corregir la que puso
+     * el sistema. No mueve el kardex. Solo en el estante del laboratorio
+     * y solo para quien maneja ese producto (`AnotadorDeApertura`).
+     */
+    private function aperturaAction(): Action
+    {
+        return Action::make('apertura')
+            ->label('Apertura')
+            ->icon(Heroicon::OutlinedCalendarDays)
+            ->color('gray')
+            ->link()
+            ->modalIcon(Heroicon::OutlinedCalendarDays)
+            ->modalHeading(fn (Item $record): string => 'Apertura · '.$record->nombre)
+            ->modalDescription('Cuándo se abrió el kit. Mientras haya uno abierto, las pruebas salen de ese.')
+            ->modalWidth('lg')
+            ->modalSubmitActionLabel('Guardar')
+            ->visible(fn (Item $record): bool => ! $record->tieneStockInfinito()
+                && ProductosDelRol::puedeManejar($record)
+                && $this->estaEnUnLaboratorioQueOpera($record))
+            ->fillForm(function (Item $record): array {
+                $lotes = $this->lotesParaAbrir($record);
+                $elegido = null;
+
+                foreach ($lotes as $id => $lote) {
+                    if ($lote->fecha_apertura === null) {
+                        $elegido = $id;
+
+                        break;
+                    }
+                }
+
+                $elegido ??= array_key_first($lotes);
+                $lote = $elegido === null ? null : $lotes[$elegido];
+
+                return [
+                    'lote_id'        => $elegido,
+                    'fecha_apertura' => ($lote->fecha_apertura ?? now())->format('Y-m-d'),
+                ];
+            })
+            ->schema(fn (Item $record): array => [
+                Select::make('lote_id')
+                    ->label('Lote')
+                    ->options(fn (): array => array_map(
+                        static fn (Lote $lote): string => self::comoSeLeeElLote($lote),
+                        $this->lotesParaAbrir($record),
+                    ))
+                    ->required()
+                    ->native(false)
+                    ->live()
+                    ->afterStateUpdated(function (mixed $state, Set $set) use ($record): void {
+                        $lote = is_numeric($state) ? ($this->lotesParaAbrir($record)[(int) $state] ?? null) : null;
+
+                        $set('fecha_apertura', ($lote->fecha_apertura ?? now())->format('Y-m-d'));
+                    }),
+
+                DatePicker::make('fecha_apertura')
+                    ->label('Se abrió el')
+                    ->maxDate(now())
+                    ->helperText('Dejala vacía si el kit sigue cerrado.'),
+            ])
+            ->action(function (array $data, Item $record, Action $action): void {
+                $lote = is_numeric($data['lote_id'] ?? null)
+                    ? ($this->lotesParaAbrir($record)[(int) $data['lote_id']] ?? null)
+                    : null;
+
+                $escrita = $data['fecha_apertura'] ?? null;
+                $fecha = is_string($escrita) && $escrita !== '' ? CarbonImmutable::parse($escrita) : null;
+
+                if (! $this->anotarLaApertura($lote, $fecha)) {
+                    $action->halt();
+                }
+            });
+    }
+
+    /**
+     * Anota y avisa. `false` deja el modal abierto con el motivo.
+     */
+    private function anotarLaApertura(?Lote $lote, ?CarbonImmutable $fecha): bool
+    {
+        if (! $lote instanceof Lote) {
+            Notification::make()->danger()->title('Elegí uno de los lotes de la lista.')->send();
+
+            return false;
+        }
+
+        try {
+            app(AnotadorDeApertura::class)->anotar($lote, $fecha);
+        } catch (SihlaException $e) {
+            Notification::make()->danger()->title('No se anotó')->body($e->getMessage())->persistent()->send();
+
+            return false;
+        }
+
+        $this->lotesParaAbrirPorItem = [];
+
+        Notification::make()
+            ->success()
+            ->title($fecha === null
+                ? 'Lote '.$lote->numero.': sin abrir'
+                : 'Lote '.$lote->numero.': abierto el '.$fecha->format('d/m/Y'))
+            ->send();
+
+        return true;
+    }
+
+    /**
+     * «Abierto el 18/12/2026», para el modal de Lotes, o nada.
+     */
+    private static function cuandoSeAbrio(Existencia $fila): ?string
+    {
+        $apertura = $fila->lote?->fecha_apertura;
+
+        return $apertura === null ? null : 'Abierto el '.$apertura->format('d/m/Y');
+    }
+
+    /**
+     * «L-123 · vence 30/06/2027 · abierto el 18/12/2026».
+     */
+    private static function comoSeLeeElLote(Lote $lote): string
+    {
+        return $lote->numero
+            .($lote->fecha_vencimiento === null ? '' : ' · vence '.$lote->fecha_vencimiento->format('d/m/Y'))
+            .($lote->fecha_apertura === null ? ' · sin abrir' : ' · abierto el '.$lote->fecha_apertura->format('d/m/Y'));
+    }
+
+    /**
+     * ¿Tiene existencia en un estante del laboratorio que esta persona
+     * opera? Sale de lo que ya se leyó para la página.
+     */
+    private function estaEnUnLaboratorioQueOpera(Item $producto): bool
+    {
+        $laboratorios = $this->laboratoriosQueOpera();
+
+        if ($laboratorios === []) {
+            return false;
+        }
+
+        foreach ($this->lugaresDe($producto) as $lugar) {
+            if (in_array($lugar['almacen'], $laboratorios, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function laboratoriosQueOpera(): array
+    {
+        if ($this->laboratoriosQueOpera === null) {
+            $ids = [];
+
+            foreach (Almacen::query()->delLaboratorio()->get() as $almacen) {
+                if (AlmacenesDelUsuario::puedeOperarEn($almacen)) {
+                    $ids[] = (int) $almacen->id;
+                }
+            }
+
+            $this->laboratoriosQueOpera = $ids;
+        }
+
+        return $this->laboratoriosQueOpera;
+    }
+
+    /**
+     * Los lotes del producto con saldo en el laboratorio: el abierto
+     * primero, después el que vence antes.
+     *
+     * @return array<int, Lote>
+     */
+    private function lotesParaAbrir(Item $producto): array
+    {
+        $id = (int) $producto->id;
+
+        if (array_key_exists($id, $this->lotesParaAbrirPorItem)) {
+            return $this->lotesParaAbrirPorItem[$id];
+        }
+
+        $lotes = [];
+        $laboratorios = $this->laboratoriosQueOpera();
+
+        if ($laboratorios !== []) {
+            $filas = Existencia::query()
+                ->with('lote')
+                ->where('item_id', $id)
+                ->whereIn('almacen_id', $laboratorios)
+                ->whereNotNull('lote_id')
+                ->conSaldo()
+                ->get();
+
+            foreach ($filas as $fila) {
+                if ($fila->lote instanceof Lote) {
+                    $lotes[(int) $fila->lote->id] = $fila->lote;
+                }
+            }
+
+            uasort($lotes, static fn (Lote $uno, Lote $otro): int => [
+                $uno->fecha_apertura === null ? 1 : 0,
+                $uno->fecha_apertura?->format('Y-m-d') ?? '',
+                $uno->fecha_vencimiento?->format('Y-m-d') ?? '9999-12-31',
+            ] <=> [
+                $otro->fecha_apertura === null ? 1 : 0,
+                $otro->fecha_apertura?->format('Y-m-d') ?? '',
+                $otro->fecha_vencimiento?->format('Y-m-d') ?? '9999-12-31',
+            ]);
+        }
+
+        return $this->lotesParaAbrirPorItem[$id] = $lotes;
     }
 
     // ── Mover lo que tiene existencia ─────────────────────────────────

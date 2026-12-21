@@ -33,6 +33,9 @@
                                 @if ($lote['envase'] !== null)
                                     <span class="sh-tabla-detalle">{{ $lote['envase'] }}</span>
                                 @endif
+                                @if (($lote['abierto'] ?? null) !== null)
+                                    <span class="sh-tabla-detalle">{{ $lote['abierto'] }}</span>
+                                @endif
                             </td>
                             <td>
                                 @if ($lote['vence'] !== null)

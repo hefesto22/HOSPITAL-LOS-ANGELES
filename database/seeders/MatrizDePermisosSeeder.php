@@ -563,8 +563,13 @@ class MatrizDePermisosSeeder extends Seeder
              * productos». Baja lo que gastó y no se cobró con un ajuste
              * «Consumo del turno». Solo en su estante (`almacenes_por_rol`)
              * y solo lo que maneja laboratorio (`ProductosDelRol`).
+             *
+             * Y cuenta su estante (21-dic-2026): `Update:Conteo` es contar
+             * y cerrar, y cerrar lo sigue frenando el CHECK de cuatro ojos
+             * —lo cierra otro laboratorista o dirección—.
              */
             'Ajuste' => ['ViewAny', 'View', 'Create'],
+            'Conteo' => ['ViewAny', 'View', 'Create', 'Update'],
         ],
 
         /*

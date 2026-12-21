@@ -61,6 +61,17 @@ class AlmacenResource extends Resource
     }
 
     /**
+     * Quien ve solo su estante —laboratorio— no ve la lista de almacenes
+     * del hospital (Mauricio, 21-dic-2026: «que no vea el de Hospital ›
+     * Almacenes»). Su permiso de ver almacenes es la puerta de
+     * «Existencias», no de este catálogo.
+     */
+    public static function canAccess(): bool
+    {
+        return AlmacenesDelUsuario::idsQueVe() === null && parent::canAccess();
+    }
+
+    /**
      * Vive en Inventario y no en Configuración desde que el hospital
      * separó farmacia de bodega: crear «CARRITO ROJO 1» dejó de ser algo
      * que se hace una vez al instalar y pasó a ser algo que hace bodega
