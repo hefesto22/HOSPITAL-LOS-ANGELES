@@ -250,8 +250,9 @@ final class ItemsTable
 
                 /*
                  * Quién maneja el inventario (21-dic-2026): una insignia
-                 * por área. Se cambia en la ficha o, para muchos de una
-                 * vez, con la acción en bloque.
+                 * por área, y un clic en ellas abre las casillas para
+                 * cambiarlo ahí mismo (Mauricio: «que se pueda seleccionar
+                 * desde ahí»). Para muchos de una vez, la acción en bloque.
                  */
                 TextColumn::make('manejan_inventario')
                     ->label('Lo maneja')
@@ -261,6 +262,25 @@ final class ItemsTable
                     ))
                     ->badge()
                     ->color(fn (string $state): string => $state === (ProductosDelRol::nombres()['laboratorio'] ?? 'Laboratorio') ? 'info' : 'gray')
+                    ->tooltip('Clic para cambiar quién maneja su inventario')
+                    ->action(
+                        Action::make('cambiarQuienLoManejaEnLaFila')
+                            ->modalHeading(fn (Item $record): string => '¿Quién maneja el inventario de '.$record->nombre.'?')
+                            ->modalDescription('Las áreas marcadas lo reciben, lo mueven, lo cuentan y lo ajustan. Las demás lo ven y no lo tocan.')
+                            ->authorize(fn (Item $record): bool => $record->mueveInventario() && Gate::allows('update', $record))
+                            ->fillForm(fn (Item $record): array => ['areas' => $record->areasQueManejan()])
+                            ->schema([
+                                CheckboxList::make('areas')
+                                    ->hiddenLabel()
+                                    ->options(fn (): array => ProductosDelRol::nombres())
+                                    ->columns(3)
+                                    ->required(),
+                            ])
+                            ->modalSubmitActionLabel('Guardar')
+                            ->action(function (Item $record, array $data): void {
+                                self::cambiarQuienLoManeja(new Collection([$record]), self::areasElegidas($data));
+                            }),
+                    )
                     ->alignCenter()
                     ->grow(false)
                     ->visible($esFarmacia)
@@ -477,13 +497,24 @@ final class ItemsTable
                 ->modalSubmitActionLabel('Guardar')
                 ->deselectRecordsAfterCompletion()
                 ->action(function (Collection $records, array $data): void {
-                    $areas = is_array($data['areas'] ?? null)
-                        ? array_values(array_intersect(array_keys(ProductosDelRol::nombres()), $data['areas']))
-                        : [];
-
-                    self::cambiarQuienLoManeja($records, $areas);
+                    self::cambiarQuienLoManeja($records, self::areasElegidas($data));
                 }),
         ];
+    }
+
+    /**
+     * Las áreas marcadas, solo las que existen y en el orden de la
+     * configuración: lo que llega del navegador no se guarda tal cual.
+     *
+     * @param array<array-key, mixed> $data
+     *
+     * @return list<string>
+     */
+    private static function areasElegidas(array $data): array
+    {
+        $marcadas = is_array($data['areas'] ?? null) ? $data['areas'] : [];
+
+        return array_values(array_intersect(array_keys(ProductosDelRol::nombres()), $marcadas));
     }
 
     /**
