@@ -22,6 +22,7 @@ use Filament\Notifications\Notification;
 use Filament\Support\Enums\FontFamily;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\ToggleColumn;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
@@ -248,16 +249,20 @@ final class ItemsTable
                     ->toggleable(),
 
                 /*
-                 * Quién maneja el inventario (21-dic-2026): «LABORATORIO»
-                 * en lo que recibe, cuenta y responde laboratorio; lo demás
-                 * es de farmacia y bodega y no llama la atención.
+                 * Quién maneja el inventario (21-dic-2026), con un
+                 * interruptor en la fila. Mauricio: «un botoncito ahí donde
+                 * seleccione de dónde se maneja el inventario». Prendido, lo
+                 * recibe, lo cuenta y responde por él laboratorio, y al
+                 * laboratorista le salen solo esos (`ProductosDelRol`).
+                 * Apagado, farmacia y bodega. Para muchos de una vez está la
+                 * acción en bloque.
                  */
-                TextColumn::make('lo_maneja_laboratorio')
-                    ->label('Lo maneja')
-                    ->state(fn (Item $record): ?string => $record->lo_maneja_laboratorio ? 'Laboratorio' : null)
-                    ->badge()
-                    ->color('info')
-                    ->placeholder('Farmacia')
+                ToggleColumn::make('lo_maneja_laboratorio')
+                    ->label('Lo maneja laboratorio')
+                    ->onIcon('heroicon-m-beaker')
+                    ->onColor('info')
+                    ->tooltip('Prendido: lo recibe, lo cuenta y responde por él laboratorio. Apagado: farmacia y bodega.')
+                    ->disabled(fn (Item $record): bool => ! $record->mueveInventario() || ! Gate::allows('update', $record))
                     ->alignCenter()
                     ->grow(false)
                     ->visible($esFarmacia)
