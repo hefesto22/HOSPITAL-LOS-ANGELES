@@ -524,6 +524,23 @@ class Existencias extends Page implements HasTable
                                         ->where('ubicaciones_de_producto.almacen_id', $almacen));
                             });
                     });
+
+                /*
+                 * ─────────────────────────────────────────────────────
+                 * QUIEN VE SOLO SU ESTANTE VE TODO LO QUE MANEJA
+                 * ─────────────────────────────────────────────────────
+                 *
+                 * Mauricio (21-dic-2026): al laboratorista le tiene que
+                 * aparecer la lista de lo que él maneja, para manejarlo
+                 * desde acá, aunque todavía no tenga nada: lo que entra lo
+                 * carga después por Recibir mercadería. Sin esto, un tubo
+                 * en cero o recién marcado no aparecía en ningún lado.
+                 */
+                if ($this->soloVe() !== null && ProductosDelRol::areasDe() !== null) {
+                    $consulta->orWhere(function (Builder $suyos): void {
+                        ProductosDelRol::filtrar($suyos);
+                    });
+                }
             });
     }
 
@@ -976,6 +993,11 @@ class Existencias extends Page implements HasTable
         }
 
         $lotes = array_sum(array_column($this->lugaresAContar($item), 'lotes'));
+
+        /* Lo que maneja y todavía no tiene (21-dic-2026): dice cómo entra. */
+        if ($lotes === 0) {
+            return 'Sin existencia · entra por Recibir mercadería';
+        }
 
         return $lotes === 1 ? '1 lote' : $lotes.' lotes';
     }
