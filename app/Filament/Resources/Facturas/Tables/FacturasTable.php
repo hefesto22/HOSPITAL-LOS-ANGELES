@@ -119,7 +119,8 @@ class FacturasTable
                     ->alignEnd()
                     ->weight('bold')
                     ->sortable()
-                    ->grow(false),
+                    ->grow(false)
+                    ->description(fn (Factura $record): ?string => self::loGuardado($record)),
 
                 /*
                  * ─────────────────────────────────────────────────────
@@ -377,6 +378,24 @@ class FacturasTable
         return new HtmlString($factura->fecha_original === null
             ? $emision
             : $factura->fecha_original->format('d/m/Y · H:i').'<br>Emitida '.$emision);
+    }
+
+    /**
+     * Lo que se guardó en el borrador y todavía no se emitió. Sin esto,
+     * quien guarda un cambio ve el total de antes y cree que se perdió
+     * (Mauricio, 22-dic-2026). El de arriba sigue siendo el de la factura.
+     */
+    private static function loGuardado(Factura $factura): ?string
+    {
+        $borrador = $factura->borrador;
+
+        if (! $borrador instanceof FacturaBorrador || $borrador->datos === null || ! Gate::allows('hacerBorrador', $factura)) {
+            return null;
+        }
+
+        return $borrador->total === null
+            ? 'Borrador sin terminar'
+            : 'Borrador: L '.number_format((float) $borrador->total, 2);
     }
 
     private static function situacion(Factura $factura): string

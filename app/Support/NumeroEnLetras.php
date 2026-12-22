@@ -28,6 +28,17 @@ final class NumeroEnLetras
         'DIECIOCHO', 'DIECINUEVE', 'VEINTE',
     ];
 
+    /**
+     * Escritos enteros: pegados cambian el acento —DOS, VEINTIDÓS— y
+     * armarlos en dos partes dejaba «VEINTIdos» en el papel (22-dic-2026).
+     *
+     * @var array<int, string>
+     */
+    private const VEINTES = [
+        21 => 'VEINTIUNO', 22 => 'VEINTIDÓS', 23 => 'VEINTITRÉS', 24 => 'VEINTICUATRO', 25 => 'VEINTICINCO',
+        26 => 'VEINTISÉIS', 27 => 'VEINTISIETE', 28 => 'VEINTIOCHO', 29 => 'VEINTINUEVE',
+    ];
+
     /** @var array<int, string> */
     private const DECENAS = [
         3 => 'TREINTA', 4 => 'CUARENTA', 5 => 'CINCUENTA', 6 => 'SESENTA',
@@ -118,8 +129,7 @@ final class NumeroEnLetras
         }
 
         if ($numero < 30) {
-            /* Veintiuno, veintidós… van pegados. */
-            return 'VEINTI'.mb_strtolower(self::UNIDADES[$numero - 20]);
+            return self::VEINTES[$numero];
         }
 
         $decena = intdiv($numero, 10);

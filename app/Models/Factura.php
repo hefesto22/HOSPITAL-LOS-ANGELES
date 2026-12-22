@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * El documento fiscal emitido. Todo lo suyo está congelado.
@@ -176,6 +177,16 @@ class Factura extends Model
     public function anuladaPor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'anulada_por');
+    }
+
+    /**
+     * El borrador que la corrige y todavía no se emitió, si hay uno.
+     *
+     * @return HasOne<FacturaBorrador, $this>
+     */
+    public function borrador(): HasOne
+    {
+        return $this->hasOne(FacturaBorrador::class);
     }
 
     public function importe(): Monto

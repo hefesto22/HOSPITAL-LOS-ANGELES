@@ -609,6 +609,9 @@ it('🔴 el lapiz de Facturas abre el modal, y guardar no emite', function (): v
     $modal->call('guardar')->assertNotified('Borrador guardado')->assertDispatched('borrador-cerrado');
 
     expect($borrador->refresh()->total)->toBe('900.00')->and($factura->refresh()->total)->toBe('800.00');
+
+    /* La lista dice las dos cosas: lo que vale la factura y lo que quedó guardado. */
+    Livewire::test(ListFacturas::class)->assertSeeInOrder(['L 800.00', 'Borrador: L 900.00']);
 });
 
 it('🔴 emitir desde el modal cobra lo que dice el boton y anula la anterior', function (): void {

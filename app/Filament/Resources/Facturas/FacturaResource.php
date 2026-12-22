@@ -61,7 +61,7 @@ class FacturaResource extends Resource
         /** @var Builder<Factura> $consulta */
         $consulta = parent::getEloquentQuery();
 
-        return $consulta->with(['cuenta:id,numero', 'persona:id,primer_nombre,primer_apellido']);
+        return $consulta->with(['cuenta:id,numero', 'persona:id,primer_nombre,primer_apellido', 'borrador']);
     }
 
     public static function table(Table $table): Table
