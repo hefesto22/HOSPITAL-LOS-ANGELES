@@ -9,7 +9,6 @@ use App\Models\RangoCai;
 use App\Models\Sede;
 use App\Models\Tarifario;
 use App\Models\User;
-use App\Services\EmisorDeBorrador;
 use Database\Seeders\FacturasDePruebaSeeder;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Support\Facades\DB;
@@ -53,7 +52,7 @@ beforeEach(function (): void {
     DB::table('tarifarios')->update(['vigencia_desde' => '2026-01-01']);
 });
 
-it('🔴 deja nueve facturas del 3 al 5 de diciembre, y se pueden corregir', function (): void {
+it('🔴 deja nueve facturas del 3 al 5 de diciembre, y las de seguro se pueden editar', function (): void {
     $this->seed(FacturasDePruebaSeeder::class);
 
     $facturas = Factura::query()->deTodasLasSedes()->orderBy('id')->get();
@@ -67,7 +66,7 @@ it('🔴 deja nueve facturas del 3 al 5 de diciembre, y se pueden corregir', fun
         ->and(DB::table('turnos_de_caja')->where('estado', 'abierto')->count())->toBe(0)
         /* El reloj vuelve a su lugar. */
         ->and(now()->format('d/m/Y'))->toBe('22/12/2026')
-        ->and(app(EmisorDeBorrador::class)->deLaFactura($facturas->firstOrFail())->exists)->toBeTrue();
+        ->and($facturas->filter(fn (Factura $factura): bool => $factura->esDeSeguro() && $factura->sePuedeAnular()))->toHaveCount(6);
 
     /* Otra vez: no duplica a nadie. */
     $this->seed(FacturasDePruebaSeeder::class);

@@ -8,21 +8,21 @@ use App\Domain\Exceptions\FacturaException;
 use Carbon\CarbonImmutable;
 
 /**
- * Hasta cuándo se puede trabajar con borradores de factura (ADR-0010).
+ * Hasta cuándo se puede editar una factura de seguro (ADR-0010).
  *
  * Es una función temporal: Mauricio la pidió hasta el 31 de diciembre de
  * 2026, inclusive. El último instante que vale es el final de ese día en
  * Honduras; un segundo después no hay botón, ni pantalla, ni servicio.
  *
  * 🔴 Una sola regla para la interfaz y el servidor. La preguntan las
- * policies y la exige `EmisorDeBorrador` en cada operación, así que una
- * pestaña abierta desde antes de medianoche tampoco guarda ni emite.
+ * policies y la exige `EditorDeFactura` en cada operación, así que una
+ * pestaña abierta desde antes de medianoche tampoco guarda.
  */
-final class PlazoDeBorradores
+final class PlazoDeEdicion
 {
     public static function hasta(): CarbonImmutable
     {
-        $dia = config('sihla.facturacion.borradores_hasta');
+        $dia = config('sihla.facturacion.edicion_hasta');
 
         return CarbonImmutable::parse(is_string($dia) ? $dia : '2026-12-31', 'America/Tegucigalpa')->endOfDay();
     }
@@ -38,7 +38,7 @@ final class PlazoDeBorradores
     public static function exigir(): void
     {
         if (! self::abierto()) {
-            throw FacturaException::terminoElPlazoDeLosBorradores(self::hasta()->format('d/m/Y'));
+            throw FacturaException::terminoElPlazoParaEditar(self::hasta()->format('d/m/Y'));
         }
     }
 }

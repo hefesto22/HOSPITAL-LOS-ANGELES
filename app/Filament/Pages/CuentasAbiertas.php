@@ -40,7 +40,6 @@ use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\PrecioResuelto;
 use App\Filament\Concerns\OperaElTurnoDeCaja;
 use App\Filament\Navegacion\GrupoDelMenu;
-use App\Filament\Resources\FacturaBorradores\Actions\BorradorEnModal;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Abono;
 use App\Models\Almacen;
@@ -54,7 +53,6 @@ use App\Models\Especialidad;
 use App\Models\Existencia;
 use App\Models\Expediente;
 use App\Models\Factura;
-use App\Models\FacturaBorrador;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Lote;
@@ -76,7 +74,6 @@ use App\Services\AplicadorDeDescuentoDeFarmacia;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
 use App\Services\CalculadoraDeCobertura;
 use App\Services\ConsultorDeExistencias;
-use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
 use App\Services\FormasDeCobro;
 use App\Services\GastosDelServicio;
@@ -849,16 +846,6 @@ class CuentasAbiertas extends Page
             'facturar' => $usuario instanceof User && $usuario->can('Create:Factura'),
             'clinicos' => $this->puedeDiagnosticar(),
         ];
-    }
-
-    /**
-     * ⏳ «Borrador de factura» en el «⋯». Aparte de los botones de la
-     * tarjeta porque es temporal: la policy lo apaga cuando vence el
-     * plazo (ADR-0010).
-     */
-    public function puedeHacerBorradores(): bool
-    {
-        return Gate::allows('create', FacturaBorrador::class);
     }
 
     /**
@@ -7303,22 +7290,6 @@ class CuentasAbiertas extends Page
                     ['renglon' => $this->renglonDeLaTanda],
                 );
             });
-    }
-
-    /**
-     * El borrador de factura de una cuenta sin facturar, en un modal como
-     * el de la cuenta (ADR-0010). Nada cambia en la cuenta hasta emitir.
-     */
-    public function borradorDeFacturaAction(): Action
-    {
-        return BorradorEnModal::vestir(
-            Action::make('borradorDeFactura')->label('Borrador de factura'),
-            function (array $arguments): ?FacturaBorrador {
-                $cuenta = $this->cuentaDe($arguments);
-
-                return $cuenta instanceof Cuenta ? app(EmisorDeBorrador::class)->deLaCuenta($cuenta) : null;
-            },
-        )->visible(fn (): bool => $this->puedeHacerBorradores());
     }
 
     /**

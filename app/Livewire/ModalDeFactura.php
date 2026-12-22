@@ -7,22 +7,18 @@ namespace App\Livewire;
 use App\Domain\Enums\FormaDePago;
 use App\Domain\Enums\RubroDeDescuento;
 use App\Domain\Enums\TipoItem;
-use App\Domain\Exceptions\FacturaException;
 use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\ResultadoDeCorreccion;
-use App\Filament\Resources\Facturas\FacturaResource;
 use App\Models\Cuenta;
 use App\Models\Factura;
-use App\Models\FacturaBorrador;
 use App\Models\User;
 use App\Services\AplicadorDeDescuentoDeFarmacia;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
-use App\Services\EmisorDeBorrador;
+use App\Services\EditorDeFactura;
 use App\Support\FormularioDeCorreccion;
 use App\Support\NumeroDeFormulario;
-use App\Support\PlazoDeBorradores;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
@@ -34,29 +30,30 @@ use Livewire\Component;
 use Marcelorodrigo\FilamentBarcodeScannerField\Forms\Components\BarcodeInput;
 
 /**
- * El borrador de factura, con la forma del modal de la cuenta (ADR-0010).
+ * Editar una factura de seguro, con la forma del modal de la cuenta
+ * (ADR-0010).
  *
- * Descuentos y buscador arriba, renglones con − y +, totales abajo. Lo tecleado vive
- * acá hasta «Guardar»: ni la cuenta ni la factura se enteran, y guardar
- * pisa lo anterior sin dejar historial.
+ * Descuentos y buscador arriba, renglones con − y +, totales abajo. Lo
+ * tecleado vive acá hasta «Guardar»; al guardar cambia la MISMA factura,
+ * con su número, su CAI y su fecha.
  *
  * Los números NO se calculan en esta clase: cada cambio le pregunta a
- * `EmisorDeBorrador::calcular()`, que hace el camino entero de emitir y lo
- * deshace. Lo que se ve es lo que va a salir.
+ * `EditorDeFactura::calcular()`, que hace el camino entero de guardar y lo
+ * deshace. Lo que se ve es lo que va a quedar.
  *
  * 🔴 Sus métodos públicos se llaman desde el navegador (§9.M30): por eso
  * `hydrate()` revisa el permiso en CADA petición, y no solo al abrir.
  */
-class ModalDeBorrador extends Component implements HasSchemas
+class ModalDeFactura extends Component implements HasSchemas
 {
     use InteractsWithSchemas;
 
     #[Locked]
-    public int $borradorId = 0;
+    public int $facturaId = 0;
 
     /**
-     * Los cargos que había al abrir. Si al guardar o emitir hay otros,
-     * alguien tocó la cuenta y no se factura a ciegas.
+     * Los cargos que había al abrir. Si al guardar hay otros,
+     * alguien más la editó y no se le pisa a ciegas.
      *
      * @var array<int, int>
      */
@@ -66,10 +63,6 @@ class ModalDeBorrador extends Component implements HasSchemas
     /** Hay algo cambiado sin guardar. */
     #[Locked]
     public bool $sucio = false;
-
-    /** Ya se guardó y se está confirmando la emisión. */
-    #[Locked]
-    public bool $emitiendo = false;
 
     /**
      * Lo último que dijo el motor, listo para mostrar.
@@ -86,15 +79,15 @@ class ModalDeBorrador extends Component implements HasSchemas
     public array $buscador = ['escaneo' => null];
 
     /** @var array<string, mixed> */
-    public array $cierre = ['motivo' => 'SE CORRIGE CON UNA FACTURA NUEVA', 'cobrar_con' => null, 'banco' => null];
+    public array $cierre = ['cobrar_con' => null, 'banco' => null];
 
-    public function mount(int $borrador): void
+    public function mount(int $factura): void
     {
-        $registro = FacturaBorrador::query()->findOrFail($borrador);
+        $registro = Factura::query()->with(['cuenta', 'convenio'])->findOrFail($factura);
 
-        Gate::authorize('update', $registro);
+        Gate::authorize('editar', $registro);
 
-        $this->borradorId = $registro->id;
+        $this->facturaId = $registro->id;
         $this->datos = FormularioDeCorreccion::llenar($registro);
 
         $vistos = $this->datos['cargos_vistos'] ?? [];
@@ -147,9 +140,8 @@ class ModalDeBorrador extends Component implements HasSchemas
     public function agregar(int $itemId): void
     {
         $item = FormularioDeCorreccion::item($itemId);
-        $borrador = $this->borrador();
 
-        if ($item === null || $borrador === null || $item->tipo === TipoItem::Paquete) {
+        if ($item === null || $item->tipo === TipoItem::Paquete) {
             return;
         }
 
@@ -165,7 +157,7 @@ class ModalDeBorrador extends Component implements HasSchemas
             }
         }
 
-        $nuevos[] = FormularioDeCorreccion::filaNueva($item, $borrador->sede_id);
+        $nuevos[] = FormularioDeCorreccion::filaNueva($item, $this->factura()->sede_id);
         $this->datos['nuevos'] = $nuevos;
         $this->cambio();
     }
@@ -219,133 +211,65 @@ class ModalDeBorrador extends Component implements HasSchemas
         $this->cambio();
     }
 
-    // ── Guardar, emitir, descartar ────────────────────────────────────
+    // ── Guardar ───────────────────────────────────────────────────────
 
+    /**
+     * Cambia la factura y cierra. Si al paciente le queda algo por pagar,
+     * el botón ya lo dijo y acá se cobra (§9.M14).
+     */
     public function guardar(): void
     {
-        $falta = $this->guardarLoTecleado();
-
-        if ($falta === false) {
-            return;
-        }
-
-        if ($falta === null) {
-            Notification::make()->success()->title('Borrador guardado')
-                ->body('Total: L '.self::cifra($this->calculo['total'] ?? null))->send();
-        } else {
-            Notification::make()->warning()->title('Guardado. Para emitirlo falta algo')->body($falta)->persistent()->send();
-        }
-
-        $this->dispatch('borrador-cerrado');
-    }
-
-    /** Guarda lo que se ve y pasa a confirmar: se emite lo que está en pantalla. */
-    public function prepararLaEmision(): void
-    {
-        $falta = $this->guardarLoTecleado();
-
-        if ($falta === false) {
-            return;
-        }
-
-        if ($falta !== null) {
-            $this->avisarQueNo('Todavía no se puede emitir', $falta);
-
-            return;
-        }
-
-        $this->emitiendo = true;
-    }
-
-    public function volver(): void
-    {
-        $this->emitiendo = false;
-    }
-
-    public function emitir(): void
-    {
-        $borrador = $this->borrador();
-
-        if (! $this->emitiendo || $borrador === null) {
-            return;
-        }
-
         $saldo = $this->calculo['saldo'] ?? null;
 
         try {
-            $resultado = app(EmisorDeBorrador::class)->emitir(
-                borrador: $borrador,
-                quien: $this->autorizadoAEmitir($borrador),
-                motivo: self::texto($this->cierre['motivo'] ?? null),
+            $resultado = app(EditorDeFactura::class)->editar(
+                factura: $this->factura(),
+                datos: $this->conLosCargos(),
+                quien: $this->quien(),
                 cobrarCon: FormaDePago::tryFrom(self::texto($this->cierre['cobrar_con'] ?? null)),
                 banco: self::texto($this->cierre['banco'] ?? null) ?: null,
                 loQueSeDijo: is_string($saldo) && is_numeric($saldo) ? Decimal::de($saldo) : null,
             );
         } catch (SihlaException $e) {
-            $this->avisarQueNo('No se emitió la factura', $e->getMessage());
+            Notification::make()->danger()->title('No se guardó')->body($e->getMessage())->persistent()->send();
             $this->recalcular();
 
             return;
         }
 
-        $this->avisarQueSalio($resultado);
-
-        /* Emitir abre el papel, como desde la cuenta (Mauricio, 11-oct-2026). */
-        $this->redirect(FacturaResource::getUrl('index', [
-            'tableAction'       => 'imprimir',
-            'tableActionRecord' => $resultado->factura?->getKey(),
-        ]));
-    }
-
-    public function descartar(): void
-    {
-        $borrador = $this->borrador();
-
-        if ($borrador !== null) {
-            Gate::authorize('delete', $borrador);
-
-            app(EmisorDeBorrador::class)->descartar($borrador);
-        }
-
-        $this->dispatch('borrador-cerrado');
+        $this->avisarQueQuedo($resultado);
+        $this->dispatch('factura-guardada');
     }
 
     // ── La vista ──────────────────────────────────────────────────────
 
     public function render(): View
     {
-        $borrador = $this->borrador();
-        $factura = $this->anterior($borrador);
-        $convenio = $borrador?->cuenta->convenio;
-        $corregida = $borrador?->factura_id === null ? null : $borrador->factura;
-        $original = $corregida instanceof Factura ? $corregida->fecha_original ?? $corregida->emitida_en : null;
+        $factura = $this->factura();
+        $convenio = $factura->cuenta->convenio;
         $escrito = self::texto($this->buscador['escaneo'] ?? null);
         $encontrados = FormularioDeCorreccion::encontrar($escrito);
 
-        return view('livewire.modal-de-borrador', [
-            'borrador'      => $borrador,
-            'anterior'      => $factura,
+        return view('livewire.modal-de-factura', [
+            'factura'       => $factura,
             'escrito'       => $escrito,
             'encontrados'   => $encontrados,
             'hayMas'        => count($encontrados) >= FormularioDeCorreccion::cuantosSeVen(),
-            'paquetes'      => $borrador === null ? [] : FormularioDeCorreccion::paquetes($borrador),
-            'opciones'      => $borrador === null ? [] : $this->opcionesDeLosNuevos($borrador),
-            'losDescuentos' => $borrador === null ? [] : $this->losDescuentos($borrador->cuenta),
+            'paquetes'      => FormularioDeCorreccion::paquetes($factura),
+            'opciones'      => $this->opcionesDeLosNuevos($factura),
+            'losDescuentos' => $this->losDescuentos($factura->cuenta),
             'delSeguro'     => $convenio?->tipo->facturaANombreDelSeguro() === true,
             'pagador'       => $convenio?->tipo->pagaUnTercero() === true ? $convenio->nombre : null,
             'documentos'    => self::documentos(),
-            'hoy'           => now()->format('d/m/Y'),
-            'original'      => $original?->format('d/m/Y · H:i'),
             'formasDePago'  => FormaDePago::paraSelector(),
             'bancos'        => FormularioDeCorreccion::bancos(),
             'cifra'         => self::cifra(...),
-            'puedeEmitir'   => $borrador !== null && Gate::allows('emitir', $borrador),
         ]);
     }
 
     /**
      * Lo que pide la sección «Descuentos» de la cuenta, que es la que se
-     * muestra: lo escrito sale del borrador y lo «aplicado», del motor.
+     * muestra: lo escrito sale del formulario y lo «aplicado», del motor.
      *
      * @return array<string, mixed>
      */
@@ -400,7 +324,7 @@ class ModalDeBorrador extends Component implements HasSchemas
      *
      * @return array<int, array{formas: array<string, string>, estantes: array<int, string>, medicos: array<int, string>, falta: string|null}>
      */
-    private function opcionesDeLosNuevos(FacturaBorrador $borrador): array
+    private function opcionesDeLosNuevos(Factura $factura): array
     {
         $opciones = [];
         $medicos = null;
@@ -410,9 +334,9 @@ class ModalDeBorrador extends Component implements HasSchemas
 
             $opciones[$posicion] = [
                 'formas'   => FormularioDeCorreccion::formas($item),
-                'estantes' => FormularioDeCorreccion::estantes($item, $borrador->sede_id),
+                'estantes' => FormularioDeCorreccion::estantes($item, $factura->sede_id),
                 'medicos'  => FormularioDeCorreccion::pideMedico($item) ? $medicos ??= FormularioDeCorreccion::medicos() : [],
-                'falta'    => FormularioDeCorreccion::loQueLeFalta($borrador, $fila),
+                'falta'    => FormularioDeCorreccion::loQueLeFalta($factura, $fila),
             ];
         }
 
@@ -424,10 +348,6 @@ class ModalDeBorrador extends Component implements HasSchemas
     private function cambio(): void
     {
         $this->sucio = true;
-
-        /* Lo que se confirmaba ya no es lo que está en pantalla. */
-        $this->emitiendo = false;
-
         $this->recalcular();
     }
 
@@ -438,19 +358,14 @@ class ModalDeBorrador extends Component implements HasSchemas
     private function recalcular(): void
     {
         $this->calculo = [];
-        $borrador = $this->borrador();
-
-        if ($borrador === null) {
-            return;
-        }
-
+        $factura = $this->factura();
         $datos = $this->conLosCargos();
         $posiciones = [];
         $listos = [];
         $aviso = null;
 
         foreach ($this->filas('nuevos') as $posicion => $fila) {
-            $falta = FormularioDeCorreccion::loQueLeFalta($borrador, $fila);
+            $falta = FormularioDeCorreccion::loQueLeFalta($factura, $fila);
 
             if ($falta === null) {
                 $posiciones[] = $posicion;
@@ -463,7 +378,7 @@ class ModalDeBorrador extends Component implements HasSchemas
         $datos['nuevos'] = $listos;
 
         try {
-            $resultado = app(EmisorDeBorrador::class)->calcular($borrador, $datos, $this->quien());
+            $resultado = app(EditorDeFactura::class)->calcular($factura, $datos, $this->quien());
         } catch (SihlaException $e) {
             $this->calculo = ['aviso' => $e->getMessage()];
 
@@ -505,29 +420,6 @@ class ModalDeBorrador extends Component implements HasSchemas
             'aplicados'  => $resultado->descuentos,
             'maximos'    => $resultado->maximos,
         ];
-    }
-
-    /**
-     * @return string|false|null lo que falta para emitir; nulo si nada, falso si no se guardó
-     */
-    private function guardarLoTecleado(): string|false|null
-    {
-        try {
-            $falta = app(EmisorDeBorrador::class)->guardar(
-                $this->borrador() ?? throw FacturaException::eseBorradorYaNoEsta(),
-                $this->conLosCargos(),
-                $this->quien(),
-            );
-        } catch (SihlaException $e) {
-            $this->avisarQueNo('No se guardó', $e->getMessage());
-
-            return false;
-        }
-
-        $this->sucio = false;
-        $this->recalcular();
-
-        return $falta;
     }
 
     private function cambiarCantidad(string $lista, int $posicion, int $paso): void
@@ -584,24 +476,9 @@ class ModalDeBorrador extends Component implements HasSchemas
         return [...$this->datos, 'cargos_vistos' => $this->cargosVistos];
     }
 
-    private function borrador(): ?FacturaBorrador
+    private function factura(): Factura
     {
-        return FacturaBorrador::query()->with(['cuenta.convenio', 'factura'])->find($this->borradorId);
-    }
-
-    private function anterior(?FacturaBorrador $borrador): ?Factura
-    {
-        $factura = $borrador?->factura_id === null ? null : $borrador->factura;
-
-        return $factura instanceof Factura && $factura->estaViva() ? $factura : null;
-    }
-
-    private function autorizadoAEmitir(FacturaBorrador $borrador): User
-    {
-        PlazoDeBorradores::exigir();
-        Gate::authorize('emitir', $borrador);
-
-        return $this->quien();
+        return Factura::query()->with(['cuenta.convenio', 'convenio'])->findOrFail($this->facturaId);
     }
 
     private function quien(): User
@@ -613,22 +490,16 @@ class ModalDeBorrador extends Component implements HasSchemas
         return $usuario;
     }
 
-    private function avisarQueNo(string $titulo, string $porQue): void
-    {
-        Notification::make()->danger()->title($titulo)->body($porQue)->persistent()->send();
-    }
-
-    private function avisarQueSalio(ResultadoDeCorreccion $resultado): void
+    private function avisarQueQuedo(ResultadoDeCorreccion $resultado): void
     {
         $sobra = $resultado->hayQueDevolver();
 
         Notification::make()
             ->success()
-            ->title('Factura '.$resultado->factura?->numero)
-            ->body('L '.self::cifra($resultado->total->redondeado(2)).'.'.($sobra === null
+            ->title('Factura '.$resultado->factura?->numero.' guardada')
+            ->body('Total: L '.self::cifra($resultado->total->redondeado(2)).'.'.($sobra === null
                 ? ''
                 : ' Al paciente le quedan L '.self::cifra($sobra->redondeado(2)).' a favor: hay que devolvérselos.'))
-            ->persistent()
             ->send();
     }
 

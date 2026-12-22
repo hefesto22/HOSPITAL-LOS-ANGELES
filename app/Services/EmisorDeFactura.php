@@ -69,8 +69,8 @@ use Illuminate\Support\Facades\DB;
  * lugar.
  *
  * Lo que es público además de `emitir()` y `anular()` lo usa
- * `EmisorDeBorrador` (ADR-0010) para mostrar cómo va a salir la factura
- * con estas mismas reglas, no con una copia.
+ * `EditorDeFactura` (ADR-0010), para que una factura editada salga con
+ * estas mismas reglas y no con una copia.
  */
 final class EmisorDeFactura
 {
@@ -87,9 +87,8 @@ final class EmisorDeFactura
         ?bool $desglosar = null,
         ?string $poliza = null,
         ?NumeroDelSeguro $tipoDePoliza = null,
-        ?Factura $corrige = null,
     ): Factura {
-        return DB::transaction(function () use ($cuenta, $cliente, $quien, $nota, $desglosar, $poliza, $tipoDePoliza, $corrige): Factura {
+        return DB::transaction(function () use ($cuenta, $cliente, $quien, $nota, $desglosar, $poliza, $tipoDePoliza): Factura {
             /** @var Cuenta $bloqueada */
             $bloqueada = Cuenta::query()->whereKey($cuenta->id)->lockForUpdate()->firstOrFail();
 
@@ -223,34 +222,6 @@ final class EmisorDeFactura
                 'fecha_operacion' => $ahora->toDateString(),
 
                 /*
-                 * La fecha de la que corrige se dice al lado; la de
-                 * emisión no se atrasa. Aunque se corrija varias veces,
-                 * la original sigue siendo la misma (22-dic-2026).
-                 */
-                'fecha_original' => $corrige instanceof Factura ? $corrige->fecha_original ?? $corrige->emitida_en : null,
-                'reemplaza_a'    => $corrige?->numero,
-
-                'bruto'               => $totales['bruto']->redondeado(2),
-                'descuento_legal'     => $totales['descuento_legal']->redondeado(2),
-                'descuento_comercial' => $totales['descuento_comercial']->redondeado(2),
-                'exonerado'           => $totales['exonerado']->redondeado(2),
-                'exento'              => $totales['exento']->redondeado(2),
-                'gravado'             => $totales['gravado']->redondeado(2),
-                'gravado_15'          => $totales['gravado_15']->redondeado(2),
-                'gravado_18'          => $totales['gravado_18']->redondeado(2),
-                'isv'                 => $totales['isv']->redondeado(2),
-                'isv_15'              => $totales['isv_15']->redondeado(2),
-                'isv_18'              => $totales['isv_18']->redondeado(2),
-                'total'               => $totales['total']->redondeado(2),
-
-                /*
-                 * Lo que se le facturó al seguro, congelado (6-nov-2026):
-                 * el reporte del mes suma esto por seguro. Antes vivía
-                 * solo como texto en «Comentarios».
-                 */
-                'a_cargo_del_seguro' => $this->aCargoDelSeguro($bloqueada, $totales['total'])->redondeado(2),
-
-                /*
                  * Términos y vencimiento salen del convenio: contado
                  * vence el mismo día, y un convenio con crédito a
                  * treinta vence a treinta. Es desde ahí que se cuenta la
@@ -259,24 +230,9 @@ final class EmisorDeFactura
                 'terminos'   => $this->terminosDe($bloqueada->convenio),
                 'vence_el'   => $this->venceEl($bloqueada->convenio, $ahora)?->toDateString(),
                 'facturador' => $this->nombreDelFacturador($quien),
+            ], $this->loQueSeEdita($bloqueada, $cargos, $renglones, $nota), $cliente->paraGuardar()));
 
-                /*
-                 * Los renglones que COBRAN. El título de una cirugía
-                 * desglosada no cuenta: quien lee «19 renglones» está
-                 * contando cosas que se le hicieron al paciente.
-                 */
-                'lineas'               => $renglones['cobrables'],
-                'paquetes_desglosados' => $renglones['hubo'],
-
-                'nota'        => TextoCanonico::parrafoEnMayusculas($nota),
-                'comentarios' => $this->comentariosDe($bloqueada, $totales['total'], $nota),
-            ], $cliente->paraGuardar()));
-
-            $orden = 1;
-
-            foreach ($renglones['lineas'] as $renglon) {
-                $factura->detalle()->create(['orden' => $orden++] + $renglon);
-            }
+            $this->escribirLosRenglones($factura, $renglones['lineas']);
 
             $rango->update(['siguiente' => $correlativo + 1]);
 
@@ -285,10 +241,7 @@ final class EmisorDeFactura
              * permite `pendiente → facturado`, así que esto no puede
              * tocar por accidente uno anulado ni uno trasladado.
              */
-            $bloqueada->cargos()
-                ->where('estado', EstadoCargo::Pendiente->value)
-                ->where('politica_cargo', PoliticaCargo::Cobrable->value)
-                ->update(['estado' => EstadoCargo::Facturado->value]);
+            $this->marcarFacturados($bloqueada);
 
             /*
              * ─────────────────────────────────────────────────────────
@@ -313,6 +266,100 @@ final class EmisorDeFactura
 
             return $factura;
         });
+    }
+
+    /**
+     * La misma factura con lo que la cuenta dice ahora (ADR-0010).
+     *
+     * 🔴 No toca el número, el CAI, las fechas, el vencimiento ni el
+     * paciente, y no consume correlativo. La llama `EditorDeFactura`, que
+     * es quien abre el trigger; sola, la base la rechaza.
+     */
+    public function reescribir(Factura $factura, Cuenta $cuenta, ClienteDeFactura $cliente, ?string $nota): void
+    {
+        $cargos = $this->cargosAFacturar($cuenta);
+
+        if ($cargos->isEmpty()) {
+            throw FacturaException::noHayNadaQueFacturar($cuenta->numero);
+        }
+
+        $renglones = $this->renglonesDelPapel($cargos, $factura->paquetes_desglosados);
+
+        /* El código del cliente es el expediente del paciente: no se edita. */
+        $delCliente = $cliente->paraGuardar();
+        unset($delCliente['cliente_codigo']);
+
+        $factura->detalle()->delete();
+        $factura->forceFill([...$this->loQueSeEdita($cuenta, $cargos, $renglones, $nota), ...$delCliente])->save();
+
+        $this->escribirLosRenglones($factura, $renglones['lineas']);
+        $this->marcarFacturados($cuenta);
+    }
+
+    /**
+     * Los montos y lo que sale de ellos: igual al emitir y al editar.
+     *
+     * @param ColeccionDeModelos<int, Cargo> $cargos
+     * @param array{lineas: list<array<string, mixed>>, cobrables: int, hubo: bool} $renglones
+     *
+     * @return array<string, mixed>
+     */
+    private function loQueSeEdita(Cuenta $cuenta, ColeccionDeModelos $cargos, array $renglones, ?string $nota): array
+    {
+        $totales = $this->sumar($cargos);
+
+        return [
+            'bruto'               => $totales['bruto']->redondeado(2),
+            'descuento_legal'     => $totales['descuento_legal']->redondeado(2),
+            'descuento_comercial' => $totales['descuento_comercial']->redondeado(2),
+            'exonerado'           => $totales['exonerado']->redondeado(2),
+            'exento'              => $totales['exento']->redondeado(2),
+            'gravado'             => $totales['gravado']->redondeado(2),
+            'gravado_15'          => $totales['gravado_15']->redondeado(2),
+            'gravado_18'          => $totales['gravado_18']->redondeado(2),
+            'isv'                 => $totales['isv']->redondeado(2),
+            'isv_15'              => $totales['isv_15']->redondeado(2),
+            'isv_18'              => $totales['isv_18']->redondeado(2),
+            'total'               => $totales['total']->redondeado(2),
+
+            /*
+             * Lo que se le facturó al seguro, congelado (6-nov-2026):
+             * el reporte del mes suma esto por seguro. Antes vivía
+             * solo como texto en «Comentarios».
+             */
+            'a_cargo_del_seguro' => $this->aCargoDelSeguro($cuenta, $totales['total'])->redondeado(2),
+
+            /*
+             * Los renglones que COBRAN. El título de una cirugía
+             * desglosada no cuenta: quien lee «19 renglones» está
+             * contando cosas que se le hicieron al paciente.
+             */
+            'lineas'               => $renglones['cobrables'],
+            'paquetes_desglosados' => $renglones['hubo'],
+
+            'nota'        => TextoCanonico::parrafoEnMayusculas($nota),
+            'comentarios' => $this->comentariosDe($cuenta, $totales['total'], $nota),
+        ];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $lineas
+     */
+    private function escribirLosRenglones(Factura $factura, array $lineas): void
+    {
+        $orden = 1;
+
+        foreach ($lineas as $renglon) {
+            $factura->detalle()->create(['orden' => $orden++] + $renglon);
+        }
+    }
+
+    private function marcarFacturados(Cuenta $cuenta): void
+    {
+        $cuenta->cargos()
+            ->where('estado', EstadoCargo::Pendiente->value)
+            ->where('politica_cargo', PoliticaCargo::Cobrable->value)
+            ->update(['estado' => EstadoCargo::Facturado->value]);
     }
 
     /**
@@ -470,7 +517,7 @@ final class EmisorDeFactura
      * con un error de índice único: la factura igual queda anulada, que
      * es lo que se pidió, y la cuenta se resuelve a mano.
      */
-    private function devolverLaCuentaAComoEstaba(Factura $factura): void
+    public function devolverLaCuentaAComoEstaba(Factura $factura): void
     {
         $cuenta = Cuenta::query()->whereKey($factura->cuenta_id)->lockForUpdate()->first();
 

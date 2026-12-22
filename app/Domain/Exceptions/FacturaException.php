@@ -176,45 +176,34 @@ final class FacturaException extends SihlaException
         return new self("La factura {$numero} ya está anulada.");
     }
 
-    // ── Borradores de factura (ADR-0010) ──────────────────────────────
+    // ── Editar una factura de seguro (ADR-0010) ───────────────────────
 
-    public static function terminoElPlazoDeLosBorradores(string $hasta): self
+    public static function terminoElPlazoParaEditar(string $hasta): self
+    {
+        return new self("Las facturas de seguro se podían editar hasta el {$hasta}.");
+    }
+
+    public static function soloSeEditanLasDeSeguro(): self
+    {
+        return new self('Solo se editan las facturas que paga un seguro.');
+    }
+
+    public static function cambioMientrasSeEditaba(string $numero): self
+    {
+        return new self("La factura {$numero} cambió mientras la editabas. Cerrá esta ventana y volvé a abrirla.");
+    }
+
+    public static function laCuentaNoSeAbreParaEditar(string $numero, string $estado): self
     {
         return new self(
-            "Los borradores de factura se podían usar hasta el {$hasta}. Para corregir una factura, anulala y "
-            .'emití otra desde la cuenta del paciente.'
-        );
-    }
-
-    public static function soloSeCorrigenFacturas(): self
-    {
-        return new self('El borrador solo se hace a partir de una factura, no de una nota de crédito o de débito.');
-    }
-
-    public static function eseBorradorYaNoEsta(): self
-    {
-        return new self('Ese borrador ya se emitió o se descartó. Buscá la factura en la lista.');
-    }
-
-    public static function laCuentaCambioDespuesDelBorrador(string $numero): self
-    {
-        return new self(
-            "La cuenta {$numero} cambió después de guardar este borrador. Volvé a abrirlo, revisá los "
-            .'renglones y guardalo otra vez.'
-        );
-    }
-
-    public static function laCuentaDelBorradorNoSeAbre(string $numero, string $estado): self
-    {
-        return new self(
-            "La cuenta {$numero} quedaría {$estado} y no se puede facturar otra vez. Si el paciente tiene otra "
-            .'cuenta abierta en esta atención, cerrala o facturala primero.'
+            "La cuenta {$numero} está {$estado}. Si el paciente tiene otra cuenta abierta en esta atención, "
+            .'cerrala o facturala primero.'
         );
     }
 
     public static function unRenglonSinCargo(string $descripcion): self
     {
-        return new self("El renglón «{$descripcion}» no tiene su cargo en la cuenta: esta factura se corrige anulándola a mano.");
+        return new self("El renglón «{$descripcion}» no tiene su cargo en la cuenta: esta factura no se puede editar.");
     }
 
     public static function eseRenglonNoSeCorrige(): self
@@ -235,9 +224,9 @@ final class FacturaException extends SihlaException
         return new self('Hay un renglón exonerado: escribí el número de constancia de exonerado del cliente.');
     }
 
-    public static function alEmitirElBorradorFaltaCobrar(string $saldo): self
+    public static function alEditarFaltaCobrar(string $saldo): self
     {
-        return new self("Al paciente le falta pagar L {$saldo}. Elegí con qué lo paga; no se emite con saldo del paciente.");
+        return new self("Al paciente le falta pagar L {$saldo}. Elegí con qué lo paga.");
     }
 
     public static function noSeEntiendeElNumero(string $deQue): self

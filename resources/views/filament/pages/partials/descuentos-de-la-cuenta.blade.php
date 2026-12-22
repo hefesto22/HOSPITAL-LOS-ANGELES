@@ -40,7 +40,7 @@
 
     /*
      * A qué propiedad de Livewire se ata cada campo. Sin decirlo, las de
-     * `CuentasAbiertas`; el borrador de factura manda las suyas.
+     * `CuentasAbiertas`; la edición de una factura manda las suyas.
      */
     $atados = $atados ?? [
         'farmacia'   => 'descuentoDeLaTanda', 'motivo_farmacia' => 'motivoDeLaTanda',

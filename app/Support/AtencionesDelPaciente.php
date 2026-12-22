@@ -86,7 +86,7 @@ final class AtencionesDelPaciente
             ->where('persona_id', $persona->id)
             ->where('estado', EstadoFactura::Emitida->value)
             ->whereNotNull('encuentro_id')
-            ->get(['id', 'encuentro_id', 'emitida_en', 'fecha_original']);
+            ->get(['id', 'encuentro_id', 'emitida_en']);
 
         if ($facturas->isEmpty()) {
             return [];
@@ -137,8 +137,7 @@ final class AtencionesDelPaciente
 
         foreach ($encuentros as $encuentro) {
             $suyas = $facturas->where('encuentro_id', $encuentro->id);
-            /* Corregir una factura no cambia cuándo se fue el paciente. */
-            $egreso = $suyas->max(static fn (Factura $factura): CarbonInterface => $factura->fecha_original ?? $factura->emitida_en);
+            $egreso = $suyas->max('emitida_en');
 
             if (! $egreso instanceof CarbonInterface) {
                 continue;

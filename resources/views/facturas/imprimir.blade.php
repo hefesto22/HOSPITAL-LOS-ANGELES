@@ -396,17 +396,6 @@
                         <td>Emisión</td>
                         <td>{{ $factura->emitida_en->format('d/m/Y') }}</td>
                     </tr>
-                    {{-- La que salió de un borrador dice la fecha de la que corrige, congelada al emitir (22-dic-2026). --}}
-                    @if ($factura->fecha_original !== null)
-                        <tr>
-                            <td>Fecha original</td>
-                            <td>{{ $factura->fecha_original->format('d/m/Y') }}</td>
-                        </tr>
-                        <tr>
-                            <td>Reemplaza a</td>
-                            <td>{{ $factura->reemplaza_a }}</td>
-                        </tr>
-                    @endif
                     {{-- Un seguro sin plazo fijo no vence: no se imprime una fecha que nadie pactó (6-nov-2026). --}}
                     @if ($factura->vence_el !== null)
                         <tr>

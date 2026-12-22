@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 use App\Filament\Pages\Escritorio;
-use App\Filament\Resources\FacturaBorradores\FacturaBorradorResource;
 use App\Filament\Widgets\AccesosDelEscritorio;
 use App\Filament\Widgets\CajaDelEscritorio;
 use App\Filament\Widgets\InventarioDelEscritorio;
@@ -211,8 +210,7 @@ return [
             ],
         ],
         'exclude' => [
-            /* Temporal, y va con `Editar:Factura`: sus propios permisos no decidirían nada (ADR-0010). */
-            FacturaBorradorResource::class,
+            //
         ],
     ],
 
@@ -304,7 +302,7 @@ return [
         'View:Cargo'                 => 'Ver un cargo',
         'Create:Cargo'               => 'Cargarle a una cuenta',
         'DescontarHonorarios:Cuenta' => 'Rebajar los honorarios de una cuenta',
-        'Editar:Factura'             => 'Usar borradores de factura',
+        'Editar:Factura'             => 'Editar facturas de seguro',
     ],
 
     /*

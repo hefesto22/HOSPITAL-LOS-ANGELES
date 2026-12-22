@@ -4,13 +4,12 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
-use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Models\Factura;
-use App\Models\FacturaBorrador;
 use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\AbridorDeTurnoDeCaja;
 use App\Support\ContextoSede;
+use App\Support\PlazoDeEdicion;
 use Illuminate\Auth\Access\HandlesAuthorization;
 use Illuminate\Foundation\Auth\User as AuthUser;
 
@@ -85,15 +84,15 @@ class FacturaPolicy
     }
 
     /**
-     * ¿Puede hacer un borrador a partir de ESTA factura? (ADR-0010)
-     *
-     * No la edita: el borrador la reemplaza anulándola, así que vale lo
-     * mismo que para anular —viva y sin declarar—, más el plazo.
+     * ¿Puede editar ESTA factura? (ADR-0010) Solo las de seguro, vivas y
+     * sin declarar, y hasta que venza el plazo. `EditorDeFactura` lo
+     * exige otra vez al guardar.
      */
-    public function hacerBorrador(AuthUser $authUser, Factura $Factura): bool
+    public function editar(AuthUser $authUser, Factura $Factura): bool
     {
-        return $authUser->can('create', FacturaBorrador::class)
-            && $Factura->tipo === TipoDocumentoDeVenta::Factura
+        return PlazoDeEdicion::abierto()
+            && $authUser->can('Editar:Factura')
+            && $Factura->esDeSeguro()
             && $Factura->sePuedeAnular();
     }
 

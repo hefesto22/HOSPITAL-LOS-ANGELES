@@ -17,7 +17,6 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * El documento fiscal emitido. Todo lo suyo está congelado.
@@ -57,8 +56,6 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property CarbonInterface $emitida_en
  * @property CarbonInterface $fecha_operacion
  * @property CarbonInterface|null $vence_el
- * @property CarbonInterface|null $fecha_original la de la factura que corrige; la de emisión es siempre la real
- * @property string|null $reemplaza_a el número de la que corrige
  * @property string|null $terminos
  * @property string|null $facturador
  * @property numeric-string $bruto
@@ -99,7 +96,7 @@ class Factura extends Model
         'cliente_nombre', 'cliente_documento', 'cliente_documento_tipo', 'cliente_direccion', 'cliente_telefono',
         'cliente_codigo', 'cliente_orden_exenta', 'cliente_constancia_exonerado', 'cliente_registro_sag',
         'paciente_nombre', 'paciente_documento', 'paciente_documento_tipo', 'paciente_poliza', 'paciente_poliza_tipo',
-        'emitida_en', 'fecha_operacion', 'fecha_original', 'reemplaza_a', 'vence_el', 'terminos', 'facturador',
+        'emitida_en', 'fecha_operacion', 'vence_el', 'terminos', 'facturador',
         'bruto', 'descuento_legal', 'descuento_comercial',
         'exonerado', 'exento', 'gravado', 'gravado_15', 'gravado_18', 'isv', 'isv_15', 'isv_18', 'total', 'a_cargo_del_seguro',
         'lineas', 'paquetes_desglosados', 'nota', 'comentarios', 'anulada_en', 'anulada_por', 'motivo_anulacion',
@@ -118,7 +115,6 @@ class Factura extends Model
             'estado'                  => EstadoFactura::class,
             'fecha_limite_emision'    => 'date',
             'emitida_en'              => 'datetime',
-            'fecha_original'          => 'datetime',
             'fecha_operacion'         => 'date',
             'vence_el'                => 'date',
             'anulada_en'              => 'datetime',
@@ -154,6 +150,19 @@ class Factura extends Model
     }
 
     /**
+     * ¿La paga un seguro? Son las únicas que se editan (ADR-0010). La de
+     * reembolso no: sale a nombre del seguro, pero la paga el paciente.
+     */
+    public function esDeSeguro(): bool
+    {
+        $convenio = $this->convenio_id === null ? null : $this->convenio;
+
+        return $this->tipo === TipoDocumentoDeVenta::Factura
+            && $convenio instanceof Convenio
+            && $convenio->tipo->pagaUnTercero();
+    }
+
+    /**
      * Quién pagaba cuando se emitió: el convenio de la cuenta ese día.
      *
      * @return BelongsTo<Convenio, $this>
@@ -177,16 +186,6 @@ class Factura extends Model
     public function anuladaPor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'anulada_por');
-    }
-
-    /**
-     * El borrador que la corrige y todavía no se emitió, si hay uno.
-     *
-     * @return HasOne<FacturaBorrador, $this>
-     */
-    public function borrador(): HasOne
-    {
-        return $this->hasOne(FacturaBorrador::class);
     }
 
     public function importe(): Monto

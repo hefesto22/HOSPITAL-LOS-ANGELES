@@ -8,7 +8,6 @@ use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\FormaDePago;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\RubroDeDescuento;
-use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\CargoException;
 use App\Domain\Exceptions\FacturaException;
@@ -16,7 +15,7 @@ use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\CorreccionDeFactura;
 use App\Domain\ValueObjects\Decimal;
-use App\Domain\ValueObjects\DescuentoDelBorrador;
+use App\Domain\ValueObjects\DescuentoEditado;
 use App\Domain\ValueObjects\LineaCorregida;
 use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\MedioDePago;
@@ -27,45 +26,58 @@ use App\Models\Abono;
 use App\Models\Cargo;
 use App\Models\Cuenta;
 use App\Models\Factura;
-use App\Models\FacturaBorrador;
+use App\Models\FacturaCopia;
+use App\Models\FacturaLinea;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\User;
 use App\Support\CatalogoDelRol;
 use App\Support\FormularioDeCorreccion;
-use App\Support\PlazoDeBorradores;
+use App\Support\PlazoDeEdicion;
 use Illuminate\Database\Eloquent\Collection as ColeccionDeModelos;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
- * Los borradores de factura, del primer clic a la factura (ADR-0010).
+ * Editar una factura de seguro ya emitida (ADR-0010).
  *
  * ─────────────────────────────────────────────────────────────────────
- * 🔴 EL BORRADOR ES LIBRE; LA FACTURA EMITIDA NO SE TOCA
+ * 🔴 ES LA MISMA FACTURA: MISMO NÚMERO, MISMO CAI, MISMA FECHA
  * ─────────────────────────────────────────────────────────────────────
  *
- * Mientras es borrador solo se guarda lo tecleado: se cambia cuantas
- * veces haga falta, sin motivo ni historial, y no se mueve nada más.
+ * Mauricio, 22-dic-2026: «se edita esa factura sin cambiar CAI ni número
+ * de factura ni fecha, solo se editan los datos». No se anula, no sale
+ * otra y no se consume un correlativo. Solo las de seguro: es el seguro
+ * el que las pide corregidas a fin de mes.
  *
- * Al EMITIR, en una sola transacción:
+ * En una sola transacción:
  *
- *   1. Si corrige una factura, esa se anula con `EmisorDeFactura::anular()`
- *      —con su motivo y su plazo de siempre— y queda guardada entera.
- *   2. Los cargos que cambiaron se anulan con su reversa y se asientan
- *      los corregidos (ADR-0004): existencia, honorarios y cuenta dicen
- *      lo mismo que el papel.
- *   3. Se cobra la diferencia, si la hay.
- *   4. Sale una factura nueva por `EmisorDeFactura::emitir()`, con el
- *      número que sigue y la fecha de hoy.
+ *   1. Se guarda cómo estaba (`factura_copias`). Es interna: ninguna
+ *      pantalla la muestra y no le pide nada a nadie. Sin ella la base no
+ *      deja tocar los montos.
+ *   2. La cuenta se abre, los cargos que cambiaron se anulan con su
+ *      reversa y se asientan los corregidos (ADR-0004): existencia,
+ *      honorarios y cuenta dicen lo mismo que el papel.
+ *   3. Se cobra la diferencia del paciente, si la hay.
+ *   4. La factura y sus renglones se escriben de nuevo, y la cuenta
+ *      vuelve a quedar cerrada como estaba.
  *
- * Si algo falla no queda nada a medias: la factura vieja sigue viva.
+ * Si algo falla no queda nada a medias.
  *
- * ⏳ Es temporal: cada operación exige `PlazoDeBorradores`.
+ * ⏳ Es temporal: cada operación exige `PlazoDeEdicion`.
  */
-final class EmisorDeBorrador
+final class EditorDeFactura
 {
-    private const PORQUE = 'CORREGIDO EN EL BORRADOR DE LA FACTURA';
+    private const PORQUE = 'CORREGIDO AL EDITAR LA FACTURA';
+
+    /** Lo que se escribe de nuevo en la factura, y por eso se copia antes. */
+    private const LO_QUE_CAMBIA = [
+        'cliente_nombre', 'cliente_documento', 'cliente_documento_tipo', 'cliente_direccion', 'cliente_telefono',
+        'cliente_codigo', 'cliente_orden_exenta', 'cliente_constancia_exonerado', 'cliente_registro_sag', 'nota',
+        'comentarios', 'bruto', 'descuento_legal', 'descuento_comercial', 'exonerado', 'exento', 'gravado',
+        'gravado_15', 'gravado_18', 'isv', 'isv_15', 'isv_18', 'total', 'a_cargo_del_seguro', 'lineas',
+        'paquetes_desglosados',
+    ];
 
     public function __construct(
         private readonly EmisorDeFactura $emisor,
@@ -77,128 +89,72 @@ final class EmisorDeBorrador
         private readonly AplicadorDeDescuentoDeLaCuenta $enLaCuenta,
     ) {}
 
-    // ── El borrador ───────────────────────────────────────────────────
-
     /**
-     * El borrador de una cuenta que todavía no se facturó. Uno por
-     * cuenta: si ya había, es ese.
-     */
-    public function deLaCuenta(Cuenta $cuenta): FacturaBorrador
-    {
-        PlazoDeBorradores::exigir();
-
-        if (! $cuenta->estado->estaViva()) {
-            throw FacturaException::laCuentaNoEstaViva($cuenta->numero, $cuenta->estado->etiqueta());
-        }
-
-        if ($this->emisor->cargosAFacturar($cuenta)->isEmpty()) {
-            throw FacturaException::noHayNadaQueFacturar($cuenta->numero);
-        }
-
-        return FacturaBorrador::query()->createOrFirst(
-            ['cuenta_id' => $cuenta->id],
-            ['sede_id' => $cuenta->sede_id],
-        );
-    }
-
-    /**
-     * El borrador que corrige una factura emitida. La factura sigue viva
-     * y sin cambios hasta que el borrador se emita.
-     */
-    public function deLaFactura(Factura $factura): FacturaBorrador
-    {
-        PlazoDeBorradores::exigir();
-
-        if ($factura->tipo !== TipoDocumentoDeVenta::Factura) {
-            throw FacturaException::soloSeCorrigenFacturas();
-        }
-
-        if ($factura->estado === EstadoFactura::Anulada) {
-            throw FacturaException::laFacturaYaEstaAnulada($factura->numero);
-        }
-
-        if ($factura->yaSeDeclaro()) {
-            throw FacturaException::elPeriodoYaSeDeclaro(
-                $factura->numero,
-                $factura->periodoFiscal(),
-                $factura->limiteParaAnular()->format('d/m/Y'),
-            );
-        }
-
-        /* Si le falta un cargo, que se sepa ahora y no al emitir. */
-        $this->cargosDeLaFactura($factura);
-
-        $borrador = FacturaBorrador::query()->createOrFirst(
-            ['cuenta_id' => $factura->cuenta_id],
-            ['sede_id' => $factura->sede_id, 'factura_id' => $factura->id],
-        );
-
-        /*
-         * Uno viejo de esta cuenta, de antes de facturarla: lo que decía
-         * ya no viene al caso, porque la factura salió después.
-         */
-        if ($borrador->factura_id !== $factura->id) {
-            $borrador->update(['factura_id' => $factura->id, 'datos' => null, 'total' => null]);
-        }
-
-        return $borrador;
-    }
-
-    /**
-     * Guarda lo tecleado encima de lo que había.
-     *
-     * Un número que no se entiende no se guarda. Lo que falte para emitir
-     * —un RTN, existencia— sí: para eso es un borrador. Eso se devuelve
-     * como texto, para avisarlo.
+     * Guarda la factura con lo tecleado.
      *
      * @param array<string, mixed> $datos
      *
      * @throws SihlaException
      */
-    public function guardar(FacturaBorrador $borrador, array $datos, User $quien): ?string
-    {
-        PlazoDeBorradores::exigir();
+    public function editar(
+        Factura $factura,
+        array $datos,
+        User $quien,
+        ?FormaDePago $cobrarCon = null,
+        ?string $banco = null,
+        ?Decimal $loQueSeDijo = null,
+    ): ResultadoDeCorreccion {
+        return DB::transaction(function () use ($factura, $datos, $quien, $cobrarCon, $banco, $loQueSeDijo): ResultadoDeCorreccion {
+            $listo = $this->preparar($factura, $datos, $quien);
+            $cuenta = $listo['cuenta'];
+            $saldo = $cuenta->saldoPendienteDelPaciente();
+            $recibo = null;
 
-        $datos = FormularioDeCorreccion::soloLoDelBorrador($datos);
-        FormularioDeCorreccion::leer($borrador, $datos);
+            $falta = $this->loQueFalta($cuenta, $listo['cliente'], $listo['descuentos']);
 
-        $borrador->fill(['datos' => $datos, 'total' => null])->save();
+            if ($falta instanceof SihlaException) {
+                throw $falta;
+            }
 
-        try {
-            $resultado = $this->simular($borrador, $quien);
-        } catch (SihlaException $e) {
-            return $e->getMessage();
-        }
+            if ($loQueSeDijo instanceof Decimal && $saldo->redondeado(2) !== $loQueSeDijo->redondeado(2)) {
+                throw FacturaException::elSaldoCambio($saldo->redondeado(2));
+            }
 
-        if ($resultado->falta !== null) {
-            return $resultado->falta;
-        }
+            if ($saldo->mayorQue('0')) {
+                $recibo = $this->cobrar($listo['factura'], $cuenta, $saldo, $cobrarCon, $banco, $quien);
+                $cuenta->refresh();
+            }
 
-        $borrador->update(['total' => $resultado->total->redondeado(2)]);
+            $this->escribir($listo['factura'], $cuenta, $listo['cliente'], $listo['nota'], $quien);
 
-        return null;
-    }
+            /* Como estaba: cerrada el mismo día y por la misma persona. */
+            $cuenta->forceFill($listo['cierre'])->save();
 
-    public function descartar(FacturaBorrador $borrador): void
-    {
-        PlazoDeBorradores::exigir();
+            $guardada = $listo['factura']->refresh();
 
-        $borrador->delete();
+            return new ResultadoDeCorreccion(
+                total: Decimal::de($guardada->total),
+                aCargoDelSeguro: Decimal::de($guardada->a_cargo_del_seguro),
+                saldoDelPaciente: $cuenta->refresh()->saldoPendienteDelPaciente(),
+                recibo: $recibo,
+                factura: $guardada,
+            );
+        });
     }
 
     /**
-     * Cómo saldría la factura, sin emitir ni guardar nada: hace todo el
-     * camino menos tomar el número, y lo deshace. Así el total que se
-     * muestra es el que después sale.
+     * Cómo quedaría, sin tocar nada: hace el camino entero y lo deshace.
+     *
+     * @param array<string, mixed> $datos
+     *
+     * @throws SihlaException
      */
-    public function simular(FacturaBorrador $borrador, User $quien): ResultadoDeCorreccion
+    public function calcular(Factura $factura, array $datos, User $quien): ResultadoDeCorreccion
     {
-        PlazoDeBorradores::exigir();
-
         DB::beginTransaction();
 
         try {
-            $listo = $this->preparar($borrador, self::PORQUE, $quien);
+            $listo = $this->preparar($factura, $datos, $quien);
 
             $sumas = $this->emisor->sumar($this->emisor->cargosAFacturar($listo['cuenta']));
 
@@ -218,161 +174,110 @@ final class EmisorDeBorrador
     }
 
     /**
-     * Lo mismo con lo que está en pantalla y todavía no se guardó.
-     *
-     * @param array<string, mixed> $datos
-     */
-    public function calcular(FacturaBorrador $borrador, array $datos, User $quien): ResultadoDeCorreccion
-    {
-        $enPantalla = clone $borrador;
-        $enPantalla->datos = FormularioDeCorreccion::soloLoDelBorrador($datos);
-
-        return $this->simular($enPantalla, $quien);
-    }
-
-    /**
-     * Emite la factura del borrador y borra el borrador.
-     *
-     * @param string $motivo por qué se anula la factura anterior; solo si corrige una
-     * @param Decimal|null $loQueSeDijo lo que el botón dijo que se iba a cobrar: si cambió, no se cobra (§9.M14)
-     */
-    public function emitir(
-        FacturaBorrador $borrador,
-        User $quien,
-        string $motivo = '',
-        ?FormaDePago $cobrarCon = null,
-        ?string $banco = null,
-        ?Decimal $loQueSeDijo = null,
-    ): ResultadoDeCorreccion {
-        PlazoDeBorradores::exigir();
-
-        return DB::transaction(function () use ($borrador, $quien, $motivo, $cobrarCon, $banco, $loQueSeDijo): ResultadoDeCorreccion {
-            /* El segundo clic espera acá y encuentra que ya no está. */
-            $bloqueado = FacturaBorrador::query()->whereKey($borrador->id)->lockForUpdate()->first()
-                ?? throw FacturaException::eseBorradorYaNoEsta();
-
-            $listo = $this->preparar($bloqueado, $motivo, $quien);
-            $cuenta = $listo['cuenta'];
-            $anterior = $listo['anterior'];
-            $saldo = $cuenta->saldoPendienteDelPaciente();
-            $recibo = null;
-
-            $falta = $this->loQueFalta($cuenta, $listo['cliente'], $listo['descuentos']);
-
-            if ($falta instanceof SihlaException) {
-                throw $falta;
-            }
-
-            if ($loQueSeDijo instanceof Decimal && $saldo->redondeado(2) !== $loQueSeDijo->redondeado(2)) {
-                throw FacturaException::elSaldoCambio($saldo->redondeado(2));
-            }
-
-            if ($saldo->mayorQue('0')) {
-                $recibo = $this->cobrar($cuenta, $saldo, $cobrarCon, $banco, $quien);
-                $cuenta->refresh();
-            }
-
-            $factura = $this->emisor->emitir(
-                cuenta: $cuenta,
-                cliente: $listo['cliente'],
-                quien: $quien->id,
-                nota: $listo['nota'],
-                desglosar: $anterior?->paquetes_desglosados,
-                poliza: $anterior?->paciente_poliza,
-                tipoDePoliza: $anterior?->paciente_poliza === null ? null : $anterior->paciente_poliza_tipo,
-                corrige: $anterior,
-            );
-
-            $bloqueado->delete();
-
-            return new ResultadoDeCorreccion(
-                total: Decimal::de($factura->total),
-                aCargoDelSeguro: Decimal::de($factura->a_cargo_del_seguro),
-                saldoDelPaciente: $cuenta->refresh()->saldoPendienteDelPaciente(),
-                recibo: $recibo,
-                factura: $factura,
-            );
-        });
-    }
-
-    /**
-     * Los cargos que van en la factura de este borrador.
-     *
-     * Si corrige una factura viva, los de esa más lo que se le haya
-     * cargado después a la cuenta: al anularla quedan todos juntos.
+     * Los cargos que la factura cobra, en el orden en que se cargaron.
      *
      * @return ColeccionDeModelos<int, Cargo>
+     *
+     * @throws FacturaException
      */
-    public function cargosDe(FacturaBorrador $borrador): ColeccionDeModelos
+    public function cargosDe(Factura $factura): ColeccionDeModelos
     {
-        $cargos = $this->emisor->cargosAFacturar($borrador->cuenta);
-        $factura = $borrador->factura_id === null ? null : $borrador->factura;
+        $detalle = $factura->detalle()->get();
 
-        if ($factura instanceof Factura && $factura->estaViva()) {
-            $cargos = $cargos->merge($this->cargosDeLaFactura($factura));
+        $cargos = Cargo::query()
+            ->with(['item', 'presentacion', 'almacen', 'lote'])
+            ->where('cuenta_id', $factura->cuenta_id)
+            ->whereIn('id', $detalle->pluck('cargo_id')->filter()->unique()->values())
+            ->orderBy('id')
+            ->get();
+
+        foreach ($detalle as $linea) {
+            if (! $cargos->contains('id', $linea->cargo_id)) {
+                throw FacturaException::unRenglonSinCargo($linea->descripcion);
+            }
         }
-
-        $cargos->load(['item', 'presentacion', 'almacen', 'lote']);
 
         return $cargos;
     }
 
-    // ── Hasta el número ───────────────────────────────────────────────
-
     /**
-     * Todo lo que va antes de cobrar y de tomar el número.
-     *
-     * @return array{cuenta: Cuenta, anterior: Factura|null, cliente: ClienteDeFactura, nota: string|null, renglones: array<string, RenglonDeCuenta>, descuentos: array<string, DescuentoDelBorrador>}
+     * @throws FacturaException
      */
-    private function preparar(FacturaBorrador $borrador, string $motivo, User $quien): array
+    public static function exigirQueSePuedaEditar(Factura $factura): void
     {
-        /*
-         * La factura antes que la cuenta: es el orden en que las bloquea
-         * `EmisorDeFactura::anular()`.
-         */
-        $anterior = $borrador->factura_id === null
-            ? null
-            : Factura::query()->whereKey($borrador->factura_id)->lockForUpdate()->firstOrFail();
+        PlazoDeEdicion::exigir();
 
-        $correccion = FormularioDeCorreccion::leer($borrador, $borrador->datos ?? FormularioDeCorreccion::llenar($borrador));
-
-        if ($anterior instanceof Factura && $anterior->estaViva()) {
-            $this->emisor->anular($anterior, $motivo, $quien->id);
+        if (! $factura->esDeSeguro()) {
+            throw FacturaException::soloSeEditanLasDeSeguro();
         }
 
-        /** @var Cuenta $cuenta */
-        $cuenta = Cuenta::query()->whereKey($borrador->cuenta_id)->lockForUpdate()->firstOrFail();
+        if ($factura->estado === EstadoFactura::Anulada) {
+            throw FacturaException::laFacturaYaEstaAnulada($factura->numero);
+        }
+
+        if ($factura->yaSeDeclaro()) {
+            throw FacturaException::elPeriodoYaSeDeclaro(
+                $factura->numero,
+                $factura->periodoFiscal(),
+                $factura->limiteParaAnular()->format('d/m/Y'),
+            );
+        }
+    }
+
+    // ── Hasta tener la cuenta como tiene que quedar ───────────────────
+
+    /**
+     * @param array<string, mixed> $datos
+     *
+     * @return array{factura: Factura, cuenta: Cuenta, cierre: array<string, mixed>, cliente: ClienteDeFactura, nota: string|null, renglones: array<string, RenglonDeCuenta>, descuentos: array<string, DescuentoEditado>}
+     *
+     * @throws SihlaException
+     */
+    private function preparar(Factura $factura, array $datos, User $quien): array
+    {
+        $bloqueada = Factura::query()->whereKey($factura->id)->lockForUpdate()->firstOrFail();
+
+        self::exigirQueSePuedaEditar($bloqueada);
+
+        $correccion = FormularioDeCorreccion::leer($bloqueada, $datos);
+        $cuenta = Cuenta::query()->whereKey($bloqueada->cuenta_id)->lockForUpdate()->firstOrFail();
+        $cierre = [
+            'estado'      => $cuenta->estado->value,
+            'cerrada_en'  => $cuenta->cerrada_en,
+            'cerrada_por' => $cuenta->cerrada_por,
+        ];
+
+        $this->emisor->devolverLaCuentaAComoEstaba($bloqueada);
+        $cuenta->refresh();
 
         if (! $cuenta->estado->estaViva()) {
-            throw FacturaException::laCuentaDelBorradorNoSeAbre($cuenta->numero, $cuenta->estado->etiqueta());
+            throw FacturaException::laCuentaNoSeAbreParaEditar($cuenta->numero, $cuenta->estado->etiqueta());
         }
 
         $cargos = $this->emisor->cargosAFacturar($cuenta);
         $cargos->load(['item', 'presentacion', 'almacen', 'lote']);
 
-        /* Lo cargado, quitado o descontado después de guardar no se factura ni se pierde a ciegas. */
+        /* Dos personas editando la misma: la segunda vuelve a mirar antes de pisar. */
         $vistos = $correccion->cargosVistos;
         $hay = $cargos->modelKeys();
         sort($vistos);
         sort($hay);
 
         if ($vistos !== $hay) {
-            throw FacturaException::laCuentaCambioDespuesDelBorrador($cuenta->numero);
+            throw FacturaException::cambioMientrasSeEditaba($bloqueada->numero);
         }
 
-        $renglones = $this->corregirLosCargos($anterior, $cuenta, $cargos, $correccion, $quien);
+        $renglones = $this->corregirLosCargos($bloqueada, $cuenta, $cargos, $correccion, $quien);
 
-        if ($correccion->cubreElSeguro instanceof Monto) {
-            $this->autorizaciones->registrar($cuenta, null, $correccion->cubreElSeguro, $quien);
-        }
+        $this->ponerLoDelSeguro($bloqueada, $cuenta->refresh(), $correccion->cubreElSeguro, $quien);
 
         $cuenta->refresh();
-        $cliente = $this->emisor->conElRtnDelPagador($cuenta, $correccion->cliente);
 
         return [
+            'factura'    => $bloqueada,
             'cuenta'     => $cuenta,
-            'anterior'   => $anterior,
-            'cliente'    => $cliente,
+            'cierre'     => $cierre,
+            'cliente'    => $this->emisor->conElRtnDelPagador($cuenta, $correccion->cliente),
             'nota'       => $correccion->nota,
             'renglones'  => $renglones,
             'descuentos' => $correccion->descuentos,
@@ -380,11 +285,60 @@ final class EmisorDeBorrador
     }
 
     /**
-     * Lo que impide emitir aunque la factura ya esté armada: el RTN que
-     * se pide por el monto, la constancia del exonerado, y el porqué de
-     * un descuento a medio escribir.
+     * Lo que se escribió, o lo de la cuenta. Un seguro que había
+     * autorizado TODA la factura sigue cubriéndola toda: si no, subir un
+     * renglón le dejaría la diferencia al paciente, que ya se fue.
+     */
+    private function ponerLoDelSeguro(Factura $factura, Cuenta $cuenta, ?Monto $escrito, User $quien): void
+    {
+        $cubriaTodo = $cuenta->monto_autorizado !== null
+            && Decimal::de($factura->a_cargo_del_seguro)->redondeado(2) === Decimal::de($factura->total)->redondeado(2);
+
+        $monto = $escrito ?? ($cubriaTodo ? Monto::de($cuenta->total) : null);
+
+        if ($monto instanceof Monto) {
+            $this->autorizaciones->registrar($cuenta, null, $monto, $quien);
+        }
+    }
+
+    /**
+     * La factura de nuevo, sobre la misma fila.
      *
-     * @param array<string, DescuentoDelBorrador> $descuentos
+     * @throws SihlaException
+     */
+    private function escribir(Factura $factura, Cuenta $cuenta, ClienteDeFactura $cliente, ?string $nota, User $quien): void
+    {
+        $copia = $this->copiar($factura, $quien);
+
+        /* La llave que mira el trigger. Vale solo hasta el final de esta transacción. */
+        DB::select("SELECT set_config('sihla.edicion_factura', ?, true)", [(string) $copia->id]);
+
+        $this->emisor->reescribir($factura, $cuenta, $cliente, $nota);
+
+        DB::select("SELECT set_config('sihla.edicion_factura', '', true)");
+    }
+
+    /**
+     * Cómo estaba la factura antes de editarla. No se le muestra a nadie:
+     * es lo que el hospital tiene si el SAR o el seguro preguntan por el
+     * papel que ya se había impreso (Acuerdo 481-2017, art. 53).
+     */
+    private function copiar(Factura $factura, User $quien): FacturaCopia
+    {
+        return FacturaCopia::query()->forceCreate([
+            'sede_id'      => $factura->sede_id,
+            'factura_id'   => $factura->id,
+            'factura'      => array_intersect_key($factura->getRawOriginal(), array_flip(self::LO_QUE_CAMBIA)),
+            'renglones'    => $factura->detalle()->get()->map(static fn (FacturaLinea $linea): array => $linea->getRawOriginal())->all(),
+            'guardada_en'  => now(),
+            'guardada_por' => $quien->id,
+        ]);
+    }
+
+    /**
+     * Lo que impide guardarla, o nada.
+     *
+     * @param array<string, DescuentoEditado> $descuentos
      */
     private function loQueFalta(Cuenta $cuenta, ClienteDeFactura $cliente, array $descuentos): ?SihlaException
     {
@@ -409,34 +363,6 @@ final class EmisorDeBorrador
         }
 
         return null;
-    }
-
-    /**
-     * Los cargos que una factura viva se llevó.
-     *
-     * ⚠️ También por `cuenta_id`: `cargos` está particionada y
-     * `factura_lineas.cargo_id` no tiene FK.
-     *
-     * @return ColeccionDeModelos<int, Cargo>
-     */
-    private function cargosDeLaFactura(Factura $factura): ColeccionDeModelos
-    {
-        $detalle = $factura->detalle()->get();
-
-        /** @var ColeccionDeModelos<int, Cargo> $cargos */
-        $cargos = Cargo::query()
-            ->where('cuenta_id', $factura->cuenta_id)
-            ->whereIn('id', $detalle->pluck('cargo_id')->filter()->unique()->values())
-            ->orderBy('id')
-            ->get();
-
-        foreach ($detalle as $linea) {
-            if (! $cargos->contains('id', $linea->cargo_id)) {
-                throw FacturaException::unRenglonSinCargo($linea->descripcion);
-            }
-        }
-
-        return $cargos;
     }
 
     /**
@@ -514,7 +440,7 @@ final class EmisorDeBorrador
      * @return array<string, RenglonDeCuenta> cómo quedó cada renglón
      */
     private function corregirLosCargos(
-        ?Factura $anterior,
+        Factura $factura,
         Cuenta $cuenta,
         ColeccionDeModelos $cargos,
         CorreccionDeFactura $correccion,
@@ -553,7 +479,7 @@ final class EmisorDeBorrador
         foreach ($correccion->nuevos as $posicion => $linea) {
             $tocados[] = self::descuentoQueLeToca($linea->item);
             $renglones['n'.$posicion] = array_values(
-                $this->registrador->registrar($cuenta, $this->unaNueva($anterior, $linea))->all(),
+                $this->registrador->registrar($cuenta, $this->unaNueva($factura, $linea))->all(),
             );
         }
 
@@ -575,14 +501,14 @@ final class EmisorDeBorrador
     }
 
     /**
-     * Deja la cuenta con los descuentos del borrador, por los mismos
+     * Deja la cuenta con los descuentos que se teclearon, por los mismos
      * servicios que usa la cuenta abierta: mismos topes, mismo reparto.
      *
      * Solo toca lo que cambió. Un descuento igual al de la cuenta se
      * vuelve a poner al día solo si se movió algún renglón suyo; y el que
      * se quedó sin renglones se va con ellos, como en la cuenta.
      *
-     * @param array<string, DescuentoDelBorrador> $descuentos
+     * @param array<string, DescuentoEditado> $descuentos
      * @param array<int, string> $tocados
      *
      * @return bool si pudo rehacer algún renglón
@@ -598,7 +524,7 @@ final class EmisorDeBorrador
             $monto = AplicadorDeDescuentoDeLaCuenta::montoDe($cuenta, $rubro);
             $tenia = $fraccion instanceof Decimal || $monto instanceof Decimal;
 
-            $cambio = $pedido instanceof DescuentoDelBorrador
+            $cambio = $pedido instanceof DescuentoEditado
                 && ! $pedido->leFaltaElMotivo()
                 && ! $pedido->esElMismo($fraccion, $monto, AplicadorDeDescuentoDeLaCuenta::motivoDe($cuenta, $rubro));
 
@@ -627,11 +553,11 @@ final class EmisorDeBorrador
         return $seMovio;
     }
 
-    private function ponerElDeFarmacia(Cuenta $cuenta, ?DescuentoDelBorrador $pedido, bool $tocado, User $quien): bool
+    private function ponerElDeFarmacia(Cuenta $cuenta, ?DescuentoEditado $pedido, bool $tocado, User $quien): bool
     {
         $tiene = AplicadorDeDescuentoDeFarmacia::fraccionDe($cuenta);
 
-        $cambio = $pedido instanceof DescuentoDelBorrador
+        $cambio = $pedido instanceof DescuentoEditado
             && ! $pedido->leFaltaElMotivo()
             && ! $pedido->esElMismo($tiene, null, $cuenta->motivo_descuento_hospital);
 
@@ -667,7 +593,7 @@ final class EmisorDeBorrador
 
     /**
      * Poner un descuento anula y vuelve a cargar: a cada renglón del
-     * borrador se le busca el cargo que lo reemplazó.
+     * edición se le busca el cargo que lo reemplazó.
      *
      * El que sigue vivo es él mismo. El que no, es el primero libre que
      * diga lo mismo en todo menos en la rebaja; se rehacen en orden, así
@@ -729,7 +655,7 @@ final class EmisorDeBorrador
     }
 
     /**
-     * @param array<string, DescuentoDelBorrador> $descuentos
+     * @param array<string, DescuentoEditado> $descuentos
      *
      * @return array<string, string>
      */
@@ -810,7 +736,7 @@ final class EmisorDeBorrador
         );
     }
 
-    private function unaNueva(?Factura $factura, LineaCorregida $linea): LineaDeCargo
+    private function unaNueva(Factura $factura, LineaCorregida $linea): LineaDeCargo
     {
         $item = $linea->item;
 
@@ -841,11 +767,11 @@ final class EmisorDeBorrador
             almacen: $linea->almacen,
 
             /*
-             * Si corrige una factura, con la fecha de esa y no la de hoy:
+             * Con la fecha de la factura y no la de hoy:
              * es algo que se le dio al paciente antes de emitirla, y el
              * precio y el descuento de ley son los de ese día (§8.5-3).
              */
-            ocurridoEn: $factura?->emitida_en,
+            ocurridoEn: $factura->emitida_en,
             medicoId: $linea->medicoId,
             presentacion: $linea->presentacion,
             envases: $linea->presentacion instanceof ItemPresentacion ? $linea->cantidad : null,
@@ -855,17 +781,17 @@ final class EmisorDeBorrador
         );
     }
 
-    private function cobrar(Cuenta $cuenta, Decimal $saldo, ?FormaDePago $con, ?string $banco, User $quien): Abono
+    private function cobrar(Factura $factura, Cuenta $cuenta, Decimal $saldo, ?FormaDePago $con, ?string $banco, User $quien): Abono
     {
         if (! $con instanceof FormaDePago) {
-            throw FacturaException::alEmitirElBorradorFaltaCobrar($saldo->redondeado(2));
+            throw FacturaException::alEditarFaltaCobrar($saldo->redondeado(2));
         }
 
         return $this->caja->recibir(
             cuenta: $cuenta,
             medios: [new MedioDePago($con, $saldo, $con->exigeBanco() ? $banco : null)],
             quienRecibe: $quien,
-            nota: 'Cobrado al emitir la factura.',
+            nota: 'Diferencia de la factura '.$factura->numero.'.',
         );
     }
 }

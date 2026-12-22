@@ -50,7 +50,7 @@ use Illuminate\Support\Str;
 
 /**
  * Nueve facturas del 3, 4 y 5 de diciembre de 2026, para probar la
- * corrección en borrador (ADR-0010): cada día una del Hospital Militar,
+ * edición de las de seguro (ADR-0010): cada día una del Hospital Militar,
  * una de PALIG y una de contado, con edades y descuentos distintos.
  *
  *     php artisan db:seed --class=FacturasDePruebaSeeder

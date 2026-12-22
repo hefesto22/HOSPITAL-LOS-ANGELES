@@ -20,8 +20,8 @@ use Illuminate\Support\Str;
 /**
  * El descuento del hospital en lo que sale de farmacia.
  *
- * Vivía en `CuentasAbiertas`; salió de ahí el 22-dic-2026 para que el
- * borrador de factura (ADR-0010) rebaje con la MISMA regla que la cuenta
+ * Vivía en `CuentasAbiertas`; salió de ahí el 22-dic-2026 para que
+ * editar una factura (ADR-0010) rebaje con la MISMA regla que la cuenta
  * abierta (Mauricio: «la edición todo se maneja tal cual una cuenta
  * abierta»). El de servicios y honorarios es `AplicadorDeDescuentoDeLaCuenta`.
  */

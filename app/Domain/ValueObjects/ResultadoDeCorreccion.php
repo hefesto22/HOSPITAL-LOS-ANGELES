@@ -8,7 +8,7 @@ use App\Models\Abono;
 use App\Models\Factura;
 
 /**
- * Cómo saldría —o cómo salió— la factura de un borrador.
+ * Cómo quedaría —o cómo quedó— una factura editada.
  *
  * `saldoDelPaciente`: positivo es lo que falta cobrarle; negativo, lo que
  * hay que devolverle.

@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace App\Domain\ValueObjects;
 
 /**
- * Uno de los tres descuentos de «Descuentos», como quedó en el borrador:
+ * Uno de los tres descuentos de «Descuentos», como quedó al editar la factura:
  * farmacia, servicios u honorarios (ADR-0010).
  *
  * En porcentaje o en lempiras, nunca los dos. Vacío es «sin descuento».
  */
-final readonly class DescuentoDelBorrador
+final readonly class DescuentoEditado
 {
     /** Menos letras no explican nada: lo mismo que pide la cuenta. */
     private const LETRAS_DEL_MOTIVO = 10;

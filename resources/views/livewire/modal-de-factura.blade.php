@@ -1,5 +1,5 @@
 {{--
-    El borrador de factura, con la forma del modal de la cuenta (Mauricio,
+    Editar una factura de seguro, con la forma del modal de la cuenta (Mauricio,
     21-dic-2026): a nombre de quién, los descuentos, el buscador, los renglones con − y +
     y los totales. Los estilos de la hoja son los MISMOS de la cuenta
     (`estilos-de-la-factura-en-curso`); acá solo va lo que se escribe.
@@ -13,17 +13,11 @@
 <div
     class="bdr"
     x-data="{ cliente: false }"
-    x-on:borrador-cerrado.window="$wire.$parent.unmountAction()"
+    x-on:factura-guardada.window="$wire.$parent.unmountAction()"
 >
     @include('filament.forms.partials.estilos-buscador-de-la-cuenta')
     @include('filament.pages.partials.estilos-de-la-factura-en-curso')
 
-    @if ($borrador === null)
-        <p class="sihla-factura-vacia">Este borrador ya se emitió o se descartó.</p>
-        <div class="bdr-botones">
-            <x-filament::button color="gray" x-on:click="$wire.$parent.unmountAction()">Cerrar</x-filament::button>
-        </div>
-    @else
         @php
             $filas = is_array($datos['renglones'] ?? null) ? $datos['renglones'] : [];
             $nuevos = is_array($datos['nuevos'] ?? null) ? $datos['nuevos'] : [];
@@ -104,7 +98,7 @@
         </section>
 
         {{-- ── Los descuentos: la MISMA sección de la cuenta abierta ──── --}}
-        <div wire:key="descuentos-del-borrador">
+        <div wire:key="descuentos-de-la-factura">
             @include('filament.pages.partials.descuentos-de-la-cuenta', $losDescuentos)
         </div>
 
@@ -147,18 +141,13 @@
         <div class="sihla-factura">
             <div class="sihla-factura-cabecera">
                 <span class="sihla-factura-rotulo">
-                    Factura en borrador
+                    Factura {{ $factura->numero }}
                     <span class="sihla-factura-cuantos">{{ $cuantos }} {{ $cuantos === 1 ? 'renglón' : 'renglones' }}</span>
                 </span>
-                {{-- Se ven y no se escriben: la original no cambia nunca, y la de emisión la pone el sistema. --}}
+                {{-- Se ve y no se escribe: es la del día que se emitió. --}}
                 <span class="bdr-fecha" title="No se edita">
                     <x-filament::icon icon="heroicon-m-lock-closed" class="bdr-fecha-icono" />
-                    @if ($original !== null)
-                        Fecha original <strong>{{ $original }}</strong>
-                        <span class="bdr-fecha-hoy">Emisión {{ $hoy }}</span>
-                    @else
-                        Fecha de emisión <strong>{{ $hoy }}</strong>
-                    @endif
+                    Fecha <strong>{{ $factura->emitida_en->format('d/m/Y · H:i') }}</strong>
                 </span>
             </div>
 
@@ -322,8 +311,8 @@
 
                 @if (isset($calculo['total']))
                     <div class="sihla-pie-reparto">
-                        @if ($anterior !== null && (float) $anterior->total !== (float) $calculo['total'])
-                            <span class="sihla-reparto">Antes <strong>L. {{ $cifra($anterior->total) }}</strong></span>
+                        @if ((float) $factura->total !== (float) $calculo['total'])
+                            <span class="sihla-reparto">Antes <strong>L. {{ $cifra($factura->total) }}</strong></span>
                         @endif
                         @if ($pagador !== null)
                             <label class="sihla-reparto bdr-seguro">
@@ -345,71 +334,43 @@
 
         {{-- ── Los botones, siempre a la vista ───────────────────────── --}}
         <div class="bdr-pie">
-            @if ($emitiendo)
-                <div class="bdr-confirmar">
-                    <p>
-                        Sale por <strong>L. {{ $cifra($calculo['total'] ?? null) }}</strong>, con número nuevo.
-                        Emisión: {{ $hoy }}{{ $original === null ? '.' : ', y en el papel queda también la fecha original, '.$original.'.' }}
-                        @if ($anterior !== null)
-                            La {{ $anterior->numero }} queda anulada y su número no se libera. Si ya se entregó el papel, no sigas: eso es una nota de crédito.
-                        @endif
-                    </p>
-                    <div class="bdr-campos">
-                        @if ($anterior !== null)
-                            <label class="bdr-campo bdr-doble">
-                                <span>¿Por qué se anula la anterior?</span>
-                                <input type="text" class="bdr-input sihla-mayusculas" maxlength="200" wire:model="cierre.motivo">
-                            </label>
-                        @endif
-                        @if ($calculo['cobrar'] ?? false)
-                            <label class="bdr-campo">
-                                <span>El paciente paga L. {{ $cifra($calculo['saldo']) }} con</span>
-                                <select class="bdr-input" wire:model.live="cierre.cobrar_con">
-                                    <option value="">Elegí</option>
-                                    @foreach ($formasDePago as $valor => $nombre)
-                                        <option value="{{ $valor }}">{{ $nombre }}</option>
-                                    @endforeach
-                                </select>
-                            </label>
-                            @if (($cierre['cobrar_con'] ?? null) === \App\Domain\Enums\FormaDePago::Transferencia->value)
-                                <label class="bdr-campo">
-                                    <span>¿A qué banco?</span>
-                                    <select class="bdr-input" wire:model="cierre.banco">
-                                        <option value="">Elegí</option>
-                                        @foreach ($bancos as $valor => $nombre)
-                                            <option value="{{ $valor }}">{{ $nombre }}</option>
-                                        @endforeach
-                                    </select>
-                                </label>
-                            @endif
-                        @endif
-                    </div>
-                </div>
-                <div class="bdr-botones">
-                    {{-- Un cobro nunca se hace sin que el botón lo diga (§9.M14). --}}
-                    <x-filament::button color="success" icon="heroicon-m-check" wire:click="emitir" wire:target="emitir">
-                        @if ($calculo['cobrar'] ?? false)
-                            Cobrar L. {{ $cifra($calculo['saldo']) }} y emitir
-                        @elseif ($anterior !== null)
-                            Anular la anterior y emitir
-                        @else
-                            Emitir
-                        @endif
-                    </x-filament::button>
-                    <x-filament::button color="gray" wire:click="volver">Volver</x-filament::button>
-                </div>
-            @else
-                <div class="bdr-botones">
-                    <x-filament::button icon="heroicon-m-check" wire:click="guardar" wire:target="guardar">Guardar</x-filament::button>
-                    @if ($puedeEmitir)
-                        <x-filament::button color="success" icon="heroicon-o-document-text" wire:click="prepararLaEmision" wire:target="prepararLaEmision">Emitir la factura</x-filament::button>
+            @if ($calculo['cobrar'] ?? false)
+                <div class="bdr-campos">
+                    <label class="bdr-campo">
+                        <span>El paciente paga L. {{ $cifra($calculo['saldo']) }} con</span>
+                        <select class="bdr-input" wire:model.live="cierre.cobrar_con">
+                            <option value="">Elegí</option>
+                            @foreach ($formasDePago as $valor => $nombre)
+                                <option value="{{ $valor }}">{{ $nombre }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    @if (($cierre['cobrar_con'] ?? null) === \App\Domain\Enums\FormaDePago::Transferencia->value)
+                        <label class="bdr-campo">
+                            <span>¿A qué banco?</span>
+                            <select class="bdr-input" wire:model="cierre.banco">
+                                <option value="">Elegí</option>
+                                @foreach ($bancos as $valor => $nombre)
+                                    <option value="{{ $valor }}">{{ $nombre }}</option>
+                                @endforeach
+                            </select>
+                        </label>
                     @endif
-                    <x-filament::button color="gray" x-on:click="if (! $wire.sucio || confirm('Hay cambios sin guardar. ¿Cerrar y perderlos?')) $wire.$parent.unmountAction()">Cerrar</x-filament::button>
-                    <button type="button" class="bdr-descartar" wire:click="descartar" wire:confirm="¿Descartar el borrador? Se pierde lo que cambiaste acá. La cuenta y las facturas emitidas quedan como están.">Descartar borrador</button>
                 </div>
             @endif
+
+            <div class="bdr-botones">
+                {{-- Un cobro nunca se hace sin que el botón lo diga (§9.M14). --}}
+                <x-filament::button color="success" icon="heroicon-m-check" wire:click="guardar" wire:target="guardar">
+                    @if ($calculo['cobrar'] ?? false)
+                        Cobrar L. {{ $cifra($calculo['saldo']) }} y guardar
+                    @else
+                        Guardar
+                    @endif
+                </x-filament::button>
+                <x-filament::button color="gray" x-on:click="if (! $wire.sucio || confirm('Hay cambios sin guardar. ¿Cerrar y perderlos?')) $wire.$parent.unmountAction()">Cerrar</x-filament::button>
+            </div>
         </div>
-    @endif
 
     <style>
         [x-cloak] { display: none !important; }
@@ -461,8 +422,6 @@
         .bdr-ayuda-roja { color: rgb(220 38 38); }
 
         .bdr-fecha { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-size: .8rem; color: rgb(82 82 91); }
-        .bdr-fecha-hoy { padding-left: .5rem; border-left: 1px solid rgb(212 212 216); }
-        .dark .bdr-fecha-hoy { border-left-color: rgb(255 255 255 / .15); }
         .bdr-fecha strong { font-weight: 600; color: rgb(24 24 27); font-variant-numeric: tabular-nums; }
         .bdr-fecha-icono { width: .85rem; height: .85rem; color: rgb(161 161 170); }
         .dark .bdr-fecha { color: rgb(161 161 170); }
@@ -503,10 +462,6 @@
             background: rgb(255 255 255); border-top: 1px solid rgb(228 228 231); border-radius: 0 0 .75rem .75rem;
         }
         .bdr-botones { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
-        .bdr-descartar { margin-left: auto; border: 0; background: transparent; cursor: pointer; font-size: .8rem; font-weight: 500; color: rgb(113 113 122); }
-        .bdr-descartar:hover { color: rgb(190 18 60); text-decoration: underline; }
-        .bdr-confirmar { margin-bottom: .75rem; font-size: .85rem; color: rgb(63 63 70); }
-        .bdr-confirmar p { margin: 0 0 .65rem; }
 
         @media (max-width: 40rem) {
             .bdr-campos { grid-template-columns: minmax(0, 1fr); }
@@ -514,7 +469,6 @@
             .bdr-cuerpo { overflow-x: auto; }
             .bdr-tabla { min-width: 38rem; }
             .bdr-pie { margin-inline: -1rem; padding-inline: 1rem; }
-            .bdr-descartar { margin-left: 0; }
         }
 
         .dark .bdr-cliente, .dark .bdr-buscador { background: transparent; border-color: rgb(255 255 255 / .1); }
@@ -526,7 +480,6 @@
         .dark .bdr-tenue, .dark .bdr-ayuda, .dark .bdr-campo small { color: rgb(161 161 170); }
         .dark .bdr-ayuda-roja { color: rgb(248 113 113); }
         .dark .bdr-cliente .bdr-campos { border-top-color: rgb(255 255 255 / .08); }
-        .dark .bdr-campo, .dark .bdr-confirmar { color: rgb(212 212 216); }
         .dark .bdr-input, .dark .bdr-select { color: rgb(250 250 250); background-color: rgb(39 39 42); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12); }
         .dark .bdr-input:focus, .dark .bdr-select:focus { box-shadow: inset 0 0 0 2px rgb(217 119 6); }
         .dark .bdr-monto { color: rgb(244 244 245); background: rgb(255 255 255 / .04); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1); }
@@ -540,7 +493,5 @@
         .dark .bdr-falta { background-color: rgb(69 51 16); box-shadow: inset 0 0 0 2px rgb(217 119 6); }
         .dark .bdr-aviso { color: rgb(252 211 77); }
         .dark .bdr-pie { background: rgb(24 24 27); border-top-color: rgb(255 255 255 / .1); }
-        .dark .bdr-descartar { color: rgb(161 161 170); }
-        .dark .bdr-descartar:hover { color: rgb(251 113 133); }
     </style>
 </div>

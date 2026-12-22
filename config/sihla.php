@@ -536,16 +536,16 @@ return [
         'dia_limite_anulacion' => 9,
 
         /*
-         * ⏳ BORRADORES DE FACTURA: HASTA ESTE DÍA, INCLUSIVE (ADR-0010).
+         * ⏳ EDITAR FACTURAS DE SEGURO: HASTA ESTE DÍA, INCLUSIVE (ADR-0010).
          *
          * Función temporal que pidió Mauricio (21-dic-2026). Desde el día
-         * siguiente no hay botón, pantalla ni servicio que los abra,
-         * guarde o emita. Lo ya emitido no cambia.
+         * siguiente no hay botón ni servicio que las edite. Las ya
+         * editadas quedan como están.
          *
          * Escrita acá y no en el `.env`: moverla es una decisión que
          * queda en un commit, no algo que cambie de un servidor a otro.
          */
-        'borradores_hasta' => '2026-12-31',
+        'edicion_hasta' => '2026-12-31',
 
         /*
          * ⚠️ LEYENDAS DE LA FACTURA — CONFIRMAR CON EL SAR.

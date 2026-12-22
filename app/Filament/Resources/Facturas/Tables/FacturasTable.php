@@ -10,16 +10,13 @@ use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\EstadoTurnoDeCaja;
 use App\Domain\Enums\TipoConvenio;
 use App\Domain\Exceptions\SihlaException;
-use App\Filament\Resources\FacturaBorradores\Actions\BorradorEnModal;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Abono;
 use App\Models\AbonoMedio;
 use App\Models\Convenio;
 use App\Models\Cuenta;
 use App\Models\Factura;
-use App\Models\FacturaBorrador;
 use App\Models\TurnoDeCaja;
-use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
 use App\Support\UsuarioAutenticado;
 use Filament\Actions\Action;
@@ -35,7 +32,6 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 
 class FacturasTable
@@ -74,7 +70,8 @@ class FacturasTable
                     ->copyMessage('Número copiado')
                     ->tooltip(fn (Factura $record): string => 'CAI '.$record->cai)
                     ->grow(false)
-                    ->description(fn (Factura $record): HtmlString => self::fechas($record)),
+                    ->description(fn (Factura $record): string => $record->fecha_operacion->format('d/m/Y')
+                        .' · '.$record->emitida_en->format('H:i')),
 
                 TextColumn::make('cliente_nombre')
                     ->label('Cliente')
@@ -119,8 +116,7 @@ class FacturasTable
                     ->alignEnd()
                     ->weight('bold')
                     ->sortable()
-                    ->grow(false)
-                    ->description(fn (Factura $record): ?string => self::loGuardado($record)),
+                    ->grow(false),
 
                 /*
                  * ─────────────────────────────────────────────────────
@@ -242,19 +238,27 @@ class FacturasTable
                     ->modalCancelActionLabel('Cerrar'),
 
                 /*
-                 * ⏳ Temporal (ADR-0010). No edita la factura: abre un
-                 * borrador con lo que dice, y al emitirlo esta se anula y
-                 * sale otra. Pasado el plazo el botón no está, y el
-                 * servicio lo rechaza igual.
+                 * ⏳ Temporal (ADR-0010), y solo las de seguro. Cambia
+                 * ESTA factura: mismo número, mismo CAI, misma fecha. Lo
+                 * de adentro es `ModalDeFactura`, que trae sus botones;
+                 * un Escape o un clic afuera perdería lo cambiado sin
+                 * preguntar.
                  */
-                BorradorEnModal::vestir(
-                    Action::make('corregir')
-                        ->label('Corregir')
-                        ->icon(Heroicon::OutlinedPencilSquare)
-                        ->iconButton()
-                        ->tooltip('Corregir en un borrador'),
-                    static fn (Factura $record): FacturaBorrador => app(EmisorDeBorrador::class)->deLaFactura($record),
-                )->visible(fn (Factura $record): bool => Gate::allows('hacerBorrador', $record)),
+                Action::make('editar')
+                    ->label('Editar')
+                    ->icon(Heroicon::OutlinedPencilSquare)
+                    ->iconButton()
+                    ->tooltip('Editar la factura')
+                    ->visible(fn (Factura $record): bool => Gate::allows('editar', $record))
+                    ->modalHeading(fn (Factura $record): string => ($record->paciente_nombre ?? $record->cliente_nombre)
+                        .($record->cuenta instanceof Cuenta ? ' · '.$record->cuenta->numero : ''))
+                    ->modalContent(fn (Factura $record): View => view('filament.facturas.editar', ['factura' => $record->id]))
+                    ->modalWidth('5xl')
+                    ->modalSubmitAction(false)
+                    ->modalCancelAction(false)
+                    ->modalCloseButton(false)
+                    ->closeModalByClickingAway(false)
+                    ->closeModalByEscaping(false),
 
                 /*
                  * ⚠️ Anular NO devuelve plata ni libera el número: el
@@ -367,37 +371,6 @@ class FacturasTable
      * Vigente, declarada o anulada: lo único que decide qué se puede
      * hacer con el papel.
      */
-    /**
-     * La que corrige a otra dice primero la fecha original, que es la que
-     * el hospital busca, y debajo cuándo se emitió.
-     */
-    private static function fechas(Factura $factura): HtmlString
-    {
-        $emision = $factura->emitida_en->format('d/m/Y · H:i');
-
-        return new HtmlString($factura->fecha_original === null
-            ? $emision
-            : $factura->fecha_original->format('d/m/Y · H:i').'<br>Emitida '.$emision);
-    }
-
-    /**
-     * Lo que se guardó en el borrador y todavía no se emitió. Sin esto,
-     * quien guarda un cambio ve el total de antes y cree que se perdió
-     * (Mauricio, 22-dic-2026). El de arriba sigue siendo el de la factura.
-     */
-    private static function loGuardado(Factura $factura): ?string
-    {
-        $borrador = $factura->borrador;
-
-        if (! $borrador instanceof FacturaBorrador || $borrador->datos === null || ! Gate::allows('hacerBorrador', $factura)) {
-            return null;
-        }
-
-        return $borrador->total === null
-            ? 'Borrador sin terminar'
-            : 'Borrador: L '.number_format((float) $borrador->total, 2);
-    }
-
     private static function situacion(Factura $factura): string
     {
         if ($factura->estado === EstadoFactura::Anulada) {

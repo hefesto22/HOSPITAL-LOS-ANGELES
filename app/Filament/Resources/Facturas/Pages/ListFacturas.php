@@ -5,18 +5,14 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Facturas\Pages;
 
 use App\Domain\Enums\EstadoFactura;
-use App\Filament\Resources\FacturaBorradores\FacturaBorradorResource;
 use App\Filament\Resources\Facturas\FacturaResource;
 use App\Models\Factura;
-use App\Models\FacturaBorrador;
 use Carbon\CarbonInterface;
 use Closure;
-use Filament\Actions\Action;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Gate;
 
 class ListFacturas extends ListRecords
 {
@@ -32,22 +28,6 @@ class ListFacturas extends ListRecords
          * es donde se emite.
          */
         return null;
-    }
-
-    /**
-     * @return array<Action>
-     */
-    protected function getHeaderActions(): array
-    {
-        return [
-            /* ⏳ Temporal: desaparece cuando vence el plazo (ADR-0010). */
-            Action::make('borradores')
-                ->label('Borradores')
-                ->icon(Heroicon::OutlinedPencilSquare)
-                ->color('gray')
-                ->url(FacturaBorradorResource::getUrl('index'))
-                ->visible(fn (): bool => Gate::allows('viewAny', FacturaBorrador::class)),
-        ];
     }
 
     /**

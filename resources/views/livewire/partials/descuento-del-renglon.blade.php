@@ -1,4 +1,4 @@
-{{-- El descuento de un renglón del borrador, igual que en la cuenta: el de ley y el del hospital juntos, con su porcentaje. --}}
+{{-- El descuento de un renglón de la factura, igual que en la cuenta: el de ley y el del hospital juntos, con su porcentaje. --}}
 @if ((float) ($hecho['descuento'] ?? 0) > 0)
     <span class="sihla-desc">− {{ $cifra($hecho['descuento']) }}</span>
     @if (filled($hecho['porcentaje'] ?? null))

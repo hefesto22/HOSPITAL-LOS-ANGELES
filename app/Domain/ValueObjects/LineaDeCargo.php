@@ -176,10 +176,10 @@ final readonly class LineaDeCargo
 
         /*
          * ─────────────────────────────────────────────────────────────
-         * LO QUE SE CAMBIÓ EN EL BORRADOR DE UNA FACTURA (ADR-0010)
+         * LO QUE SE CAMBIÓ AL EDITAR UNA FACTURA (ADR-0010)
          * ─────────────────────────────────────────────────────────────
          *
-         * Solo los pone `EmisorDeBorrador`. `precioCorregido` es el precio
+         * Solo los pone `EditorDeFactura`. `precioCorregido` es el precio
          * por unidad del kardex que se escribió al corregir: reemplaza el
          * número y conserva la fila del tarifario, porque de la fila sale
          * lo que cubre el seguro. `regimenIsv` reemplaza el del ítem.
