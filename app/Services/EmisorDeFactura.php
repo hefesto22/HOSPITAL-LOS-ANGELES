@@ -67,6 +67,10 @@ use Illuminate\Support\Facades\DB;
  * revisar —la aseguradora paga a sesenta días y su parte quedaría
  * bloqueando la emisión— y cuando pase, el cambio va acá, en un solo
  * lugar.
+ *
+ * Lo que es público además de `emitir()` y `anular()` lo usa
+ * `EditorDeFactura` (ADR-0010): la factura corregida se arma con las
+ * mismas reglas que la emitida, no con una copia.
  */
 final class EmisorDeFactura
 {
@@ -588,7 +592,7 @@ final class EmisorDeFactura
      * total del papel y el copago es lo que queda, para que las dos cifras
      * sumen exacto lo que dice «Total a pagar».
      */
-    private function comentariosDe(Cuenta $cuenta, Decimal $total, ?string $nota): ?string
+    public function comentariosDe(Cuenta $cuenta, Decimal $total, ?string $nota): ?string
     {
         $nota = TextoCanonico::parrafoEnMayusculas($nota);
 
@@ -616,7 +620,7 @@ final class EmisorDeFactura
      * seguro. Es el mismo número que dicen los comentarios y el que suma
      * el reporte del mes.
      */
-    private function aCargoDelSeguro(Cuenta $cuenta, Decimal $total): Decimal
+    public function aCargoDelSeguro(Cuenta $cuenta, Decimal $total): Decimal
     {
         if (! $cuenta->convenio->tipo->pagaUnTercero()) {
             return Decimal::cero();
@@ -817,7 +821,7 @@ final class EmisorDeFactura
      *
      * @return array<string, mixed>
      */
-    private function renglonDelCargo(Cargo $cargo): array
+    public function renglonDelCargo(Cargo $cargo): array
     {
         return [
             'encabezado' => false,
@@ -901,7 +905,7 @@ final class EmisorDeFactura
      *
      * @return array<string, Decimal>
      */
-    private function sumar(ColeccionDeModelos $cargos): array
+    public function sumar(ColeccionDeModelos $cargos): array
     {
         $totales = [
             'bruto'               => Decimal::cero(),
@@ -971,7 +975,7 @@ final class EmisorDeFactura
      * exige RTN y solo RTN, la línea que cambia es esta: pedir
      * `$cliente->tipoDocumento === TipoIdentificador::Rtn`.
      */
-    private function exigirDocumentoSiCorresponde(ClienteDeFactura $cliente, Decimal $total): void
+    public function exigirDocumentoSiCorresponde(ClienteDeFactura $cliente, Decimal $total): void
     {
         if ($cliente->tieneDocumento()) {
             return;
@@ -1002,7 +1006,7 @@ final class EmisorDeFactura
      * no vuelve a faltar. El nombre, la dirección y la póliza sí quedan
      * como vinieron.
      */
-    private function conElRtnDelPagador(Cuenta $cuenta, ClienteDeFactura $cliente): ClienteDeFactura
+    public function conElRtnDelPagador(Cuenta $cuenta, ClienteDeFactura $cliente): ClienteDeFactura
     {
         $convenio = $cuenta->convenio;
 

@@ -118,6 +118,9 @@ function facturaParaElReporte(
         'isv_15'             => $isv,
         'total'              => $total,
         'a_cargo_del_seguro' => $seguro,
+
+        /* Los honorarios del reporte van en los renglones 2, 3 y 4 (ADR-0010: no entra uno de más). */
+        'lineas' => 4,
     ], $anulacion));
 }
 

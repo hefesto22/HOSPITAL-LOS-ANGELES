@@ -10,6 +10,7 @@ use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\EstadoTurnoDeCaja;
 use App\Domain\Enums\TipoConvenio;
 use App\Domain\Exceptions\SihlaException;
+use App\Filament\Resources\Facturas\FacturaResource;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Abono;
 use App\Models\AbonoMedio;
@@ -18,8 +19,11 @@ use App\Models\Cuenta;
 use App\Models\Factura;
 use App\Models\TurnoDeCaja;
 use App\Services\EmisorDeFactura;
+use App\Services\RestriccionFiscalDeFactura;
+use App\Support\CambiosDeLaFactura;
 use App\Support\UsuarioAutenticado;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Notifications\Notification;
 use Filament\Support\Enums\FontFamily;
@@ -41,6 +45,8 @@ class FacturasTable
         return $table
             ->defaultSort('id', 'desc')
             ->striped()
+            /* Tocar la fila no abre la edición: corregir una factura se elige con su botón. */
+            ->recordUrl(null)
             ->columns([
                 /*
                  * ─────────────────────────────────────────────────────
@@ -229,7 +235,9 @@ class FacturasTable
                     ->size(Size::Small)
                     ->color('gray')
                     ->modalHeading(fn (Factura $record): string => 'Factura '.$record->numero)
-                    ->modalDescription('Sale tal como se guardó el día de la emisión.')
+                    ->modalDescription(fn (Factura $record): string => self::vecesCorregida($record) === 0
+                        ? 'Sale tal como se guardó el día de la emisión.'
+                        : 'Sale con la última corrección. Lo que decía antes está en su historial.')
                     ->modalWidth('7xl')
                     ->modalContent(fn (Factura $record): View => view('facturas.modal', [
                         'factura' => $record,
@@ -238,109 +246,167 @@ class FacturasTable
                     ->modalCancelActionLabel('Cerrar'),
 
                 /*
-                 * ⚠️ Anular NO devuelve plata ni libera el número: el
-                 * rango sigue consumido y el SAR audita la secuencia.
-                 * Sirve para el papel que se arruinó o salió con el
-                 * cliente equivocado. Deshacer una factura ya entregada
-                 * es una nota de crédito, que todavía no existe.
-                 *
-                 * Lo que SÍ deshace es el cierre: los cargos vuelven a
-                 * pendientes y la cuenta vuelve a abrirse tal como
-                 * estaba, para poder volver a facturársela a la misma
-                 * paciente. Ver `EmisorDeFactura::anular()`.
+                 * Corregirla sin anularla (ADR-0010). El botón sale solo
+                 * si se tiene el permiso Y lo fiscal lo deja; el servicio
+                 * lo vuelve a verificar al guardar.
                  */
-                Action::make('anular')
-                    ->label('Anular')
-                    ->icon(Heroicon::OutlinedXCircle)
+                Action::make('editar')
+                    ->label('Editar factura')
+                    ->icon(Heroicon::OutlinedPencilSquare)
                     ->iconButton()
-                    ->tooltip('Anular la factura')
-                    ->color('danger')
-                    ->modalHeading('Anular la factura')
-                    ->modalDescription(fn (Factura $record): string => 'El número queda consumido: no se '
-                        .'reutiliza ni se libera. La cuenta vuelve a abrirse con sus cargos, lista para '
-                        .'facturarse otra vez. Se puede hasta el '.$record->limiteParaAnular()->format('d/m/Y')
-                        .', que es cuando se declara '.$record->periodoFiscal().'. Si el cliente ya se llevó '
-                        .'el papel, esto no alcanza — eso es una nota de crédito.')
+                    ->tooltip('Editar factura')
+                    ->url(fn (Factura $record): string => FacturaResource::getUrl('edit', ['record' => $record]))
+                    ->visible(fn (Factura $record): bool => Gate::allows('editar', $record)),
+
+                /*
+                 * El resto va en el menú: con cinco botones sueltos la fila
+                 * se salía de la tabla y el de anular quedaba cortado.
+                 */
+                ActionGroup::make([
+                    Action::make('historial')
+                        ->label('Ver qué se corrigió')
+                        ->icon(Heroicon::OutlinedClock)
+                        ->color('gray')
+                        ->modalHeading(fn (Factura $record): string => 'Correcciones de la factura '.$record->numero)
+                        ->modalWidth('4xl')
+                        ->modalContent(fn (Factura $record): View => view('facturas.historial', [
+                            'correcciones' => self::correcciones($record),
+                        ]))
+                        ->modalSubmitAction(false)
+                        ->modalCancelActionLabel('Cerrar')
+                        ->visible(fn (Factura $record): bool => self::vecesCorregida($record) > 0),
+
                     /*
-                     * ⚠️ El botón desaparece pasado el 9. No es que
-                     * falte permiso: el mes ya se declaró y anularla
-                     * dejaría lo emitido y lo declarado diciendo cosas
-                     * distintas. `EmisorDeFactura::anular()` lo verifica
-                     * otra vez, porque una pestaña abierta desde ayer
-                     * todavía tiene el botón dibujado.
+                     * El papel salió del hospital: desde ahí no se corrige más.
+                     * Es lo que se marca a fin de mes con las del seguro.
                      */
-                    ->visible(fn (Factura $record): bool => $record->sePuedeAnular()
-                        && Gate::allows('update', $record))
-                    ->schema([
-                        CampoMayusculas::area('motivo')
-                            ->label('¿Por qué se anula?')
-                            ->required()
-                            ->minLength(10)
-                            ->rows(2)
-                            ->maxLength(200),
+                    Action::make('entregar')
+                        ->label('Marcar entregada')
+                        ->icon(Heroicon::OutlinedPaperAirplane)
+                        ->color('gray')
+                        ->requiresConfirmation()
+                        ->modalHeading(fn (Factura $record): string => '¿Se entregó la factura '.$record->numero.'?')
+                        ->modalDescription('Una factura entregada ya no se edita, y esto no se deshace.')
+                        ->modalSubmitActionLabel('Sí, se entregó')
+                        ->visible(fn (Factura $record): bool => config('sihla.facturacion.editar_emitidas') === true
+                            && $record->estaViva()
+                            && $record->entregada_en === null
+                            && Gate::allows('update', $record))
+                        ->action(function (Factura $record): void {
+                            try {
+                                app(RestriccionFiscalDeFactura::class)->marcarEntregada($record);
+                            } catch (SihlaException $e) {
+                                Notification::make()->danger()->title('No se pudo marcar')->body($e->getMessage())->persistent()->send();
 
-                        /*
-                         * ─────────────────────────────────────────────
-                         * 🔴 ¿SE LE DEVOLVIÓ LA PLATA? (11-oct-2026)
-                         * ─────────────────────────────────────────────
-                         *
-                         * Mauricio: «facturé y la anulé, y dice que ya
-                         * abonó». Emitir con «Cobrar ahora» deja un
-                         * recibo, y anular la factura no lo toca: la
-                         * plata entró y, si se vuelve a facturar, ese
-                         * recibo sigue pagando la cuenta.
-                         *
-                         * Pero si la plata SE DEVOLVIÓ, el recibo tiene
-                         * que caer con la factura. Se pregunta acá, con
-                         * los recibos a la vista, y sin nada marcado:
-                         * anular un recibo es sacar plata del arqueo, y
-                         * eso no puede pasar sin que alguien lo decida.
-                         */
-                        CheckboxList::make('devueltos')
-                            ->label('¿Se le devolvió la plata?')
-                            ->options(fn (Factura $record): array => self::recibosQueSePuedenDevolver($record))
-                            ->helperText('Marcá solo el recibo cuya plata salió de la gaveta de vuelta. Sin marcar, '
-                                .'el recibo sigue pagando la cuenta y al volver a facturar no se cobra dos veces.')
-                            ->visible(fn (Factura $record): bool => self::recibosQueSePuedenDevolver($record) !== []),
-                    ])
-                    ->action(function (Factura $record, array $data): void {
-                        /*
-                         * Solo los que la pantalla ofreció: de esta
-                         * cuenta, con el turno abierto y que quien anula
-                         * puede tocar. Un id armado a mano no pasa.
-                         */
-                        $ofrecidos = array_keys(self::recibosQueSePuedenDevolver($record));
-                        $devueltos = [];
-
-                        foreach (is_array($data['devueltos'] ?? null) ? $data['devueltos'] : [] as $id) {
-                            if (is_numeric($id) && in_array((int) $id, $ofrecidos, true)) {
-                                $devueltos[] = (int) $id;
+                                return;
                             }
-                        }
 
-                        try {
-                            app(EmisorDeFactura::class)->anular(
-                                $record,
-                                is_string($data['motivo'] ?? null) ? $data['motivo'] : '',
-                                UsuarioAutenticado::id(),
-                                $devueltos,
-                            );
-                        } catch (SihlaException $e) {
-                            Notification::make()->danger()->title('No se pudo anular')->body($e->getMessage())->persistent()->send();
+                            Notification::make()->success()->title('Factura '.$record->numero.' entregada')->send();
+                        }),
 
-                            return;
-                        }
+                    /*
+                     * ⚠️ Anular NO devuelve plata ni libera el número: el
+                     * rango sigue consumido y el SAR audita la secuencia.
+                     * Sirve para el papel que se arruinó o salió con el
+                     * cliente equivocado. Deshacer una factura ya entregada
+                     * es una nota de crédito, que todavía no existe.
+                     *
+                     * Lo que SÍ deshace es el cierre: los cargos vuelven a
+                     * pendientes y la cuenta vuelve a abrirse tal como
+                     * estaba, para poder volver a facturársela a la misma
+                     * paciente. Ver `EmisorDeFactura::anular()`.
+                     */
+                    Action::make('anular')
+                        ->label('Anular')
+                        ->icon(Heroicon::OutlinedXCircle)
+                        ->color('danger')
+                        ->modalHeading('Anular la factura')
+                        ->modalDescription(fn (Factura $record): string => 'El número queda consumido: no se '
+                            .'reutiliza ni se libera. La cuenta vuelve a abrirse con sus cargos, lista para '
+                            .'facturarse otra vez. Se puede hasta el '.$record->limiteParaAnular()->format('d/m/Y')
+                            .', que es cuando se declara '.$record->periodoFiscal().'. Si el cliente ya se llevó '
+                            .'el papel, esto no alcanza — eso es una nota de crédito.')
+                        /*
+                         * ⚠️ El botón desaparece pasado el 9. No es que
+                         * falte permiso: el mes ya se declaró y anularla
+                         * dejaría lo emitido y lo declarado diciendo cosas
+                         * distintas. `EmisorDeFactura::anular()` lo verifica
+                         * otra vez, porque una pestaña abierta desde ayer
+                         * todavía tiene el botón dibujado.
+                         */
+                        ->visible(fn (Factura $record): bool => $record->sePuedeAnular()
+                            && Gate::allows('update', $record))
+                        ->schema([
+                            CampoMayusculas::area('motivo')
+                                ->label('¿Por qué se anula?')
+                                ->required()
+                                ->minLength(10)
+                                ->rows(2)
+                                ->maxLength(200),
 
-                        Notification::make()
-                            ->success()
-                            ->title('Factura anulada')
-                            ->body($record->numero.' queda anulada, con su número consumido y tu motivo escrito. '
-                                .($devueltos === []
-                                    ? ''
-                                    : count($devueltos).' recibo(s) anulado(s) por devolución: ya no cuentan en el saldo ni en el arqueo. ')
-                                .self::comoQuedoLaCuenta($record))
-                            ->send();
-                    }),
+                            /*
+                             * ─────────────────────────────────────────────
+                             * 🔴 ¿SE LE DEVOLVIÓ LA PLATA? (11-oct-2026)
+                             * ─────────────────────────────────────────────
+                             *
+                             * Mauricio: «facturé y la anulé, y dice que ya
+                             * abonó». Emitir con «Cobrar ahora» deja un
+                             * recibo, y anular la factura no lo toca: la
+                             * plata entró y, si se vuelve a facturar, ese
+                             * recibo sigue pagando la cuenta.
+                             *
+                             * Pero si la plata SE DEVOLVIÓ, el recibo tiene
+                             * que caer con la factura. Se pregunta acá, con
+                             * los recibos a la vista, y sin nada marcado:
+                             * anular un recibo es sacar plata del arqueo, y
+                             * eso no puede pasar sin que alguien lo decida.
+                             */
+                            CheckboxList::make('devueltos')
+                                ->label('¿Se le devolvió la plata?')
+                                ->options(fn (Factura $record): array => self::recibosQueSePuedenDevolver($record))
+                                ->helperText('Marcá solo el recibo cuya plata salió de la gaveta de vuelta. Sin marcar, '
+                                    .'el recibo sigue pagando la cuenta y al volver a facturar no se cobra dos veces.')
+                                ->visible(fn (Factura $record): bool => self::recibosQueSePuedenDevolver($record) !== []),
+                        ])
+                        ->action(function (Factura $record, array $data): void {
+                            /*
+                             * Solo los que la pantalla ofreció: de esta
+                             * cuenta, con el turno abierto y que quien anula
+                             * puede tocar. Un id armado a mano no pasa.
+                             */
+                            $ofrecidos = array_keys(self::recibosQueSePuedenDevolver($record));
+                            $devueltos = [];
+
+                            foreach (is_array($data['devueltos'] ?? null) ? $data['devueltos'] : [] as $id) {
+                                if (is_numeric($id) && in_array((int) $id, $ofrecidos, true)) {
+                                    $devueltos[] = (int) $id;
+                                }
+                            }
+
+                            try {
+                                app(EmisorDeFactura::class)->anular(
+                                    $record,
+                                    is_string($data['motivo'] ?? null) ? $data['motivo'] : '',
+                                    UsuarioAutenticado::id(),
+                                    $devueltos,
+                                );
+                            } catch (SihlaException $e) {
+                                Notification::make()->danger()->title('No se pudo anular')->body($e->getMessage())->persistent()->send();
+
+                                return;
+                            }
+
+                            Notification::make()
+                                ->success()
+                                ->title('Factura anulada')
+                                ->body($record->numero.' queda anulada, con su número consumido y tu motivo escrito. '
+                                    .($devueltos === []
+                                        ? ''
+                                        : count($devueltos).' recibo(s) anulado(s) por devolución: ya no cuentan en el saldo ni en el arqueo. ')
+                                    .self::comoQuedoLaCuenta($record))
+                                ->send();
+                        }),
+                ])->tooltip('Más'),
             ]);
     }
 
@@ -387,9 +453,46 @@ class FacturasTable
                 : Str::limit($factura->motivo_anulacion, 40);
         }
 
-        return $factura->yaSeDeclaro()
+        $detalle = $factura->yaSeDeclaro()
             ? 'En la de '.$factura->periodoFiscal()
             : 'Anulable hasta el '.$factura->limiteParaAnular()->format('d/m');
+
+        if ($factura->entregada_en !== null) {
+            $detalle .= ' · entregada el '.$factura->entregada_en->format('d/m');
+        }
+
+        return self::vecesCorregida($factura) === 0 ? $detalle : $detalle.' · corregida';
+    }
+
+    /**
+     * Lo cuenta la consulta de la tabla (`withCount`): ninguna fila
+     * pregunta por su cuenta.
+     */
+    private static function vecesCorregida(Factura $factura): int
+    {
+        $veces = $factura->getAttribute('ediciones_count');
+
+        return is_numeric($veces) ? (int) $veces : 0;
+    }
+
+    /**
+     * @return list<array{version: int, quien: string, cuando: string, motivo: string, cambios: list<array{que: string, antes: string, ahora: string}>}>
+     */
+    private static function correcciones(Factura $factura): array
+    {
+        $filas = [];
+
+        foreach ($factura->ediciones()->with('editadaPor:id,name')->reorder('version', 'desc')->get() as $edicion) {
+            $filas[] = [
+                'version' => $edicion->version,
+                'quien'   => $edicion->editadaPor->name,
+                'cuando'  => $edicion->editada_en->format('d/m/Y H:i'),
+                'motivo'  => $edicion->motivo,
+                'cambios' => CambiosDeLaFactura::de($edicion),
+            ];
+        }
+
+        return $filas;
     }
 
     /**

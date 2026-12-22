@@ -350,6 +350,8 @@ final class RegistradorDeCargo
                 presentacion: $this->presentacionDelCargo($item, $linea),
                 envases: $envases,
                 leyPorRenglon: $linea->leyPorRenglon,
+                precioCorregido: $linea->precioCorregido,
+                regimenIsv: $linea->regimenIsv,
             ),
             precio: $precio,
             descuentoLegal: $descuento,
@@ -684,9 +686,27 @@ final class RegistradorDeCargo
     }
 
     /**
+     * El precio de la línea y, si viene de corregir una factura, con el
+     * número que se escribió (ADR-0010).
+     *
      * @throws CargoException
      */
     private function resolverPrecio(
+        LineaDeCargo $linea,
+        Cuenta $cuenta,
+        CarbonInterface $fechaServicio,
+    ): PrecioResuelto {
+        $precio = $this->precioSinCorregir($linea, $cuenta, $fechaServicio);
+
+        return $linea->precioCorregido instanceof Monto
+            ? $precio->corregidoA($linea->precioCorregido)
+            : $precio;
+    }
+
+    /**
+     * @throws CargoException
+     */
+    private function precioSinCorregir(
         LineaDeCargo $linea,
         Cuenta $cuenta,
         CarbonInterface $fechaServicio,

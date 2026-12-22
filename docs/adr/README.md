@@ -16,6 +16,7 @@ Este directorio es la **fuente de verdad #3** del proyecto, después del `CLAUDE
 | [0005](0005-infraestructura-de-produccion.md) | Infraestructura de producción sobre el VPS compartido | **🚧 ABIERTO** — se cierra al terminar la Etapa 1 |
 | [0006](0006-material-de-curacion-no-se-inventaria.md) | El material intercambiable no se inventaría; se controla por consumo del período | **Aceptado** |
 | [0007](0007-una-atencion-una-factura.md) | Una atención asegurada produce un solo documento fiscal | **Aceptado** — se escribe antes del módulo de facturación |
+| [0010](0010-la-factura-emitida-se-corrige-con-historial.md) | La factura emitida se corrige con historial, mientras no se entregue ni se declare | **Aceptado** · 🚧 apagado en producción hasta el visto bueno del contador |
 
 ## Por qué existen estos documentos
 

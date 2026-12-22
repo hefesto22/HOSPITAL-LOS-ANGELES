@@ -36,6 +36,13 @@ enum OrigenDelPrecio: string
      */
     case Presupuestado = 'presupuestado';
 
+    /**
+     * El precio que alguien escribió al corregir una factura emitida
+     * (ADR-0010). La fila del tarifario se guarda igual: dice de dónde
+     * salía antes de corregirlo, y de ella sale lo que cubre el seguro.
+     */
+    case Corregido = 'precio_manual';
+
     public function etiqueta(): string
     {
         return match ($this) {
@@ -43,6 +50,7 @@ enum OrigenDelPrecio: string
             self::PorcentajePactado => 'Porcentaje pactado',
             self::PrecioDeLista     => 'Precio de lista',
             self::Presupuestado     => 'Acordado en el presupuesto',
+            self::Corregido         => 'Corregido en la factura',
         };
     }
 
@@ -65,6 +73,7 @@ enum OrigenDelPrecio: string
             self::PorcentajePactado => 'warning',
             self::PrecioDeLista     => 'gray',
             self::Presupuestado     => 'success',
+            self::Corregido         => 'warning',
         };
     }
 }

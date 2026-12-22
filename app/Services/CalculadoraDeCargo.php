@@ -156,7 +156,7 @@ final class CalculadoraDeCargo
         $subtotal = $bruto->restar($descuentos);
 
         // 5 y 6 ── ISV por línea y total
-        $regimen = $item->regimen_isv;
+        $regimen = $linea->regimenIsv ?? $item->regimen_isv;
         $tasa = Decimal::de($regimen->tasaComoTexto());
         $gravado = ! $tasa->esCero();
 
@@ -229,7 +229,9 @@ final class CalculadoraDeCargo
          */
         $original = $linea->mismoPrecioQue;
 
-        if ($original instanceof Cargo && Decimal::de($original->cantidad)->igualA($linea->cantidad)) {
+        if ($original instanceof Cargo
+            && ! $linea->precioCorregido instanceof Monto
+            && Decimal::de($original->cantidad)->igualA($linea->cantidad)) {
             return Monto::de($original->bruto);
         }
 

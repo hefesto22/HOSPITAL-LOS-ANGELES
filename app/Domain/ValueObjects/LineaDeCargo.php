@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\ValueObjects;
 
 use App\Domain\Enums\PoliticaCargo;
+use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\RubroDeDescuento;
 use App\Domain\Exceptions\CargoException;
 use App\Models\Almacen;
@@ -172,6 +173,19 @@ final readonly class LineaDeCargo
          * aplicado parejo a todo (ver `LeyPorRenglon`).
          */
         public ?LeyPorRenglon $leyPorRenglon = null,
+
+        /*
+         * ─────────────────────────────────────────────────────────────
+         * LO QUE SE CORRIGE EN UNA FACTURA EMITIDA (ADR-0010)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * Solo los pone `EditorDeFactura`. `precioCorregido` es el precio
+         * por unidad del kardex que se escribió al corregir: reemplaza el
+         * número y conserva la fila del tarifario, porque de la fila sale
+         * lo que cubre el seguro. `regimenIsv` reemplaza el del ítem.
+         */
+        public ?Monto $precioCorregido = null,
+        public ?RegimenIsv $regimenIsv = null,
     ) {
         /*
          * Se valida contra la cantidad REDONDEADA a los cuatro decimales

@@ -180,8 +180,9 @@ class SembrarDemoDeCapacitacion extends Command
     /**
      * Borra las facturas de prueba y devuelve el correlativo al principio.
      *
-     * ⚠️ En este orden: primero el detalle y después la cabecera. Al
-     * revés, la FK de `factura_lineas` rechaza el borrado.
+     * ⚠️ Solo la cabecera: los renglones y el historial de correcciones
+     * se van con ella (`cascadeOnDelete`). Borrar los renglones aparte lo
+     * rechaza el trigger `factura_lineas_fijas` (ADR-0010).
      *
      * ⚠️ El rango vuelve a `desde` y no a 1: un rango del SAR no empieza
      * necesariamente en uno, y devolverlo a uno lo dejaría numerando
@@ -191,7 +192,6 @@ class SembrarDemoDeCapacitacion extends Command
     {
         $cuantas = DB::table('facturas')->count();
 
-        DB::table('factura_lineas')->delete();
         DB::table('facturas')->delete();
         DB::table('rangos_cai')->update(['siguiente' => DB::raw('desde')]);
 

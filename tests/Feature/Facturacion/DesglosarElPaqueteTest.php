@@ -18,8 +18,11 @@ use App\Models\PresupuestoLinea;
 use App\Models\Producto;
 use App\Models\RangoCai;
 use App\Models\Sede;
+use App\Models\User;
 use App\Services\DesglosadorDePaquete;
+use App\Services\EditorDeFactura;
 use App\Services\EmisorDeFactura;
+use App\Support\FormularioDeCorreccion;
 
 /**
  * ABRIR EL PAQUETE EN LA FACTURA.
@@ -448,3 +451,43 @@ it('sin paquete que abrir, la factura sale como siempre y lo deja anotado', func
         ->and($factura->lineas)->toBe(1)
         ->and($factura->detalle->first()?->encabezado)->toBeFalse();
 })->note('Se pidió desglose y no había nada que desglosar. La columna guarda lo que OCURRIÓ: un true que no se corresponde con las líneas sería peor que no tener la columna.');
+
+it('🔴 corregir otro renglon deja la cirugia desglosada tal como estaba', function (): void {
+    config(['sihla.facturacion.editar_emitidas' => true]);
+
+    [$cuenta, $presupuesto] = unaCirugiaEnCurso();
+    unServicioPresupuestado($presupuesto, 'USO SALA DE OPERACIONES', '1.0000', '1000.0000');
+    unServicioPresupuestado($presupuesto, 'SALA DE RECUPERACION', '1.0000', '1000.0000');
+    elCargoDeLaCirugia($cuenta, $presupuesto, '5000.00');
+    conUnServicioDe($cuenta, '400.0000');
+
+    $cuenta->refresh();
+    abonarle($cuenta, Decimal::de($cuenta->total)->redondeado(2));
+    RangoCai::factory()->create(['sede_id' => $cuenta->sede_id]);
+
+    $quien = User::factory()->create();
+    $factura = app(EmisorDeFactura::class)->emitir($cuenta->refresh(), new ClienteDeFactura('JUAN PEREZ'), $quien->id, desglosar: true);
+
+    $deLaCirugia = fn (): array => $factura->detalle()
+        ->whereIn('cargo_id', Cargo::query()->whereNotNull('presupuesto_id')->select('id'))
+        ->get(['encabezado', 'descripcion', 'cantidad', 'precio_unitario', 'total'])
+        ->toArray();
+    $antes = $deLaCirugia();
+
+    /* En la pantalla la cirugía se ve aparte y no está entre lo que se cambia. */
+    $datos = FormularioDeCorreccion::llenar($factura);
+    expect($datos['renglones'])->toHaveCount(1)
+        ->and(FormularioDeCorreccion::paquetes($factura))->toHaveCount(1);
+
+    $datos['renglones'][0]['precio'] = '300';
+
+    app(EditorDeFactura::class)->editar($factura, FormularioDeCorreccion::leer($factura, array_merge($datos, [
+        'motivo'               => 'El servicio valía trescientos',
+        'papel_en_el_hospital' => true,
+    ]), 0), $quien);
+
+    expect($factura->refresh()->total)->toBe('5300.00')
+        ->and($factura->paquetes_desglosados)->toBeTrue()
+        ->and($antes)->toHaveCount(3)
+        ->and($deLaCirugia())->toBe($antes);
+});

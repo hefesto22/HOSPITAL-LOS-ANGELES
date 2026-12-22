@@ -102,6 +102,26 @@ final readonly class PrecioResuelto
         );
     }
 
+    /**
+     * El mismo precio con el número que se escribió al corregir una
+     * factura (ADR-0010). Si el número es el que ya era, sigue diciendo
+     * de dónde salió; si cambió, dice que se corrigió.
+     *
+     * Sin `porEnvase`: el precio corregido ya es el que se cobra.
+     */
+    public function corregidoA(Monto $precio): self
+    {
+        $esElMismo = $precio->cantidad()->redondeado(4) === $this->precio->cantidad()->redondeado(4);
+
+        return new self(
+            precio: $precio,
+            origen: $esElMismo ? $this->origen : OrigenDelPrecio::Corregido,
+            fila: $this->fila,
+            condicion: $this->condicion,
+            referenciaAcordada: $this->referenciaAcordada,
+        );
+    }
+
     public function esNegociado(): bool
     {
         return $this->origen === OrigenDelPrecio::PrecioNegociado;

@@ -302,6 +302,7 @@ return [
         'View:Cargo'                 => 'Ver un cargo',
         'Create:Cargo'               => 'Cargarle a una cuenta',
         'DescontarHonorarios:Cuenta' => 'Rebajar los honorarios de una cuenta',
+        'Editar:Factura'             => 'Corregir una factura ya emitida',
     ],
 
     /*

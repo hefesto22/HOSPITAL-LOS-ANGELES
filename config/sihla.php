@@ -536,6 +536,23 @@ return [
         'dia_limite_anulacion' => 9,
 
         /*
+         * ─────────────────────────────────────────────────────────────
+         * 🔴 CORREGIR UNA FACTURA EMITIDA (ADR-0010)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * El Art. 41 del Acuerdo 481-2017 dice que el documento emitido
+         * con errores se ANULA. Corregirlo en su lugar, con el mismo
+         * número, necesita el visto bueno del contador. Por eso en
+         * producción nace apagado: se enciende con
+         * SIHLA_EDITAR_FACTURAS=true cuando él lo confirme. En local y
+         * en pruebas está encendido.
+         *
+         * Apagado, no hay botón ni servicio que la edite: se anula y se
+         * emite otra, como siempre.
+         */
+        'editar_emitidas' => (bool) env('SIHLA_EDITAR_FACTURAS', env('APP_ENV', 'production') !== 'production'),
+
+        /*
          * ⚠️ LEYENDAS DE LA FACTURA — CONFIRMAR CON EL SAR.
          *
          * El texto exacto que debe llevar impreso un documento fiscal lo
