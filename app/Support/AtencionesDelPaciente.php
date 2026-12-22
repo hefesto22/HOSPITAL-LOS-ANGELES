@@ -84,13 +84,9 @@ final class AtencionesDelPaciente
         $facturas = Factura::query()
             ->deTodasLasSedes()
             ->where('persona_id', $persona->id)
+            ->where('estado', EstadoFactura::Emitida->value)
             ->whereNotNull('encuentro_id')
-            ->orderBy('id')
-            ->get(['id', 'encuentro_id', 'emitida_en', 'estado']);
-
-        /* Las atenciones salen de las vigentes; las anuladas solo dicen cuándo se fue. */
-        $conVigente = $facturas->where('estado', EstadoFactura::Emitida)->pluck('encuentro_id')->unique();
-        $facturas = $facturas->whereIn('encuentro_id', $conVigente->all());
+            ->get(['id', 'encuentro_id', 'emitida_en', 'fecha_original']);
 
         if ($facturas->isEmpty()) {
             return [];
@@ -128,7 +124,7 @@ final class AtencionesDelPaciente
             ])
             ->with(['item:id,tipo', 'medico:id,nombre'])
             ->orderBy('id')
-            ->get(['id', 'encuentro_id', 'item_id', 'medico_id', 'texto', 'cantidad', 'ocurrido_en']);
+            ->get(['id', 'encuentro_id', 'item_id', 'medico_id', 'texto', 'cantidad']);
 
         $diagnosticos = Diagnostico::query()
             ->vigentes()
@@ -141,17 +137,8 @@ final class AtencionesDelPaciente
 
         foreach ($encuentros as $encuentro) {
             $suyas = $facturas->where('encuentro_id', $encuentro->id);
-            $loUltimo = $cargos->where('encuentro_id', $encuentro->id)->max('ocurrido_en');
-
-            /*
-             * Corregir una factura no cambia cuándo se fue el paciente:
-             * vale la primera, aunque esté anulada, salvo que se le haya
-             * hecho algo después (22-dic-2026).
-             */
-            $alIrse = $suyas->first(static fn (Factura $factura): bool => ! $loUltimo instanceof CarbonInterface
-                || ! $factura->emitida_en->lt($loUltimo));
-
-            $egreso = $alIrse instanceof Factura ? $alIrse->emitida_en : $suyas->max('emitida_en');
+            /* Corregir una factura no cambia cuándo se fue el paciente. */
+            $egreso = $suyas->max(static fn (Factura $factura): CarbonInterface => $factura->fecha_original ?? $factura->emitida_en);
 
             if (! $egreso instanceof CarbonInterface) {
                 continue;

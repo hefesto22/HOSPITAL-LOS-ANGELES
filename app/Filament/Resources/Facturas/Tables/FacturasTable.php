@@ -22,7 +22,6 @@ use App\Models\TurnoDeCaja;
 use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
 use App\Support\UsuarioAutenticado;
-use Carbon\CarbonInterface;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Notifications\Notification;
@@ -368,17 +367,16 @@ class FacturasTable
      * hacer con el papel.
      */
     /**
-     * La que reemplaza a otra dice primero la fecha de la original, que es
-     * la que el hospital busca, y debajo cuándo se emitió esta.
+     * La que corrige a otra dice primero la fecha original, que es la que
+     * el hospital busca, y debajo cuándo se emitió.
      */
     private static function fechas(Factura $factura): HtmlString
     {
         $emision = $factura->emitida_en->format('d/m/Y · H:i');
-        $original = $factura->getAttribute('original_emitida_en');
 
-        return new HtmlString($original instanceof CarbonInterface
-            ? $original->format('d/m/Y · H:i').'<br>Reemitida '.$emision
-            : $emision);
+        return new HtmlString($factura->fecha_original === null
+            ? $emision
+            : $factura->fecha_original->format('d/m/Y · H:i').'<br>Emitida '.$emision);
     }
 
     private static function situacion(Factura $factura): string

@@ -87,8 +87,9 @@ final class EmisorDeFactura
         ?bool $desglosar = null,
         ?string $poliza = null,
         ?NumeroDelSeguro $tipoDePoliza = null,
+        ?Factura $corrige = null,
     ): Factura {
-        return DB::transaction(function () use ($cuenta, $cliente, $quien, $nota, $desglosar, $poliza, $tipoDePoliza): Factura {
+        return DB::transaction(function () use ($cuenta, $cliente, $quien, $nota, $desglosar, $poliza, $tipoDePoliza, $corrige): Factura {
             /** @var Cuenta $bloqueada */
             $bloqueada = Cuenta::query()->whereKey($cuenta->id)->lockForUpdate()->firstOrFail();
 
@@ -220,6 +221,14 @@ final class EmisorDeFactura
                  * fiscal del mes corrido un día entero.
                  */
                 'fecha_operacion' => $ahora->toDateString(),
+
+                /*
+                 * La fecha de la que corrige se dice al lado; la de
+                 * emisión no se atrasa. Aunque se corrija varias veces,
+                 * la original sigue siendo la misma (22-dic-2026).
+                 */
+                'fecha_original' => $corrige instanceof Factura ? $corrige->fecha_original ?? $corrige->emitida_en : null,
+                'reemplaza_a'    => $corrige?->numero,
 
                 'bruto'               => $totales['bruto']->redondeado(2),
                 'descuento_legal'     => $totales['descuento_legal']->redondeado(2),

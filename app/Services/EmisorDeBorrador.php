@@ -280,6 +280,7 @@ final class EmisorDeBorrador
                 desglosar: $anterior?->paquetes_desglosados,
                 poliza: $anterior?->paciente_poliza,
                 tipoDePoliza: $anterior?->paciente_poliza === null ? null : $anterior->paciente_poliza_tipo,
+                corrige: $anterior,
             );
 
             $bloqueado->delete();

@@ -318,7 +318,7 @@ class ModalDeBorrador extends Component implements HasSchemas
         $factura = $this->anterior($borrador);
         $convenio = $borrador?->cuenta->convenio;
         $corregida = $borrador?->factura_id === null ? null : $borrador->factura;
-        $original = $corregida instanceof Factura ? $corregida->laOriginal() ?? $corregida : null;
+        $original = $corregida instanceof Factura ? $corregida->fecha_original ?? $corregida->emitida_en : null;
         $escrito = self::texto($this->buscador['escaneo'] ?? null);
         $encontrados = FormularioDeCorreccion::encontrar($escrito);
 
@@ -335,7 +335,7 @@ class ModalDeBorrador extends Component implements HasSchemas
             'pagador'       => $convenio?->tipo->pagaUnTercero() === true ? $convenio->nombre : null,
             'documentos'    => self::documentos(),
             'hoy'           => now()->format('d/m/Y'),
-            'original'      => $original?->emitida_en->format('d/m/Y · H:i'),
+            'original'      => $original?->format('d/m/Y · H:i'),
             'formasDePago'  => FormaDePago::paraSelector(),
             'bancos'        => FormularioDeCorreccion::bancos(),
             'cifra'         => self::cifra(...),

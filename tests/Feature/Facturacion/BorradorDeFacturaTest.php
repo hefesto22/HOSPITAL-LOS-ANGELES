@@ -785,22 +785,41 @@ it('🔴 la fecha original se conserva siempre, y la de emision es la del dia en
     $this->travelTo('2026-12-28 16:40:00');
     $tercera = reemitirCon($segunda, $quien, fn (): array => ['cliente_nombre' => 'PEDRO MEJIA']);
 
-    expect($primera->laOriginal())->toBeNull()
+    expect($primera->refresh()->fecha_original)->toBeNull()
         ->and($tercera->emitida_en->format('d/m/Y'))->toBe('28/12/2026')
-        ->and($tercera->laOriginal()?->id)->toBe($primera->id);
+        ->and($tercera->fecha_original?->equalTo($primera->emitida_en))->toBeTrue()
+        ->and($tercera->reemplaza_a)->toBe($segunda->numero);
 
     $this->actingAs($quien)->get(route('facturas.imprimir', $tercera))
         ->assertOk()
-        ->assertSeeInOrder(['Emisión', '28/12/2026', 'Fecha original', '21/12/2026', 'Reemplaza a', $primera->numero]);
+        ->assertSeeInOrder(['Emisión', '28/12/2026', 'Fecha original', '21/12/2026', 'Reemplaza a', $segunda->numero]);
     $this->get(route('facturas.imprimir', $primera))->assertOk()->assertDontSee('Fecha original');
 
     Livewire::test(ListFacturas::class)
         ->assertCanSeeTableRecords([$tercera])
-        ->assertSeeHtml('21/12/2026 · 10:00<br>Reemitida 28/12/2026 · 16:40');
+        ->assertSeeHtml('21/12/2026 · 10:00<br>Emitida 28/12/2026 · 16:40');
 
     /* Y en la historia del paciente sigue saliendo el día que se fue. */
     $atenciones = app(AtencionesDelPaciente::class)->de(Persona::query()->findOrFail($tercera->persona_id));
     expect($atenciones)->toHaveCount(1)->and($atenciones[0]->egreso->format('d/m/Y'))->toBe('21/12/2026');
+});
+
+it('🔴 una factura vieja que reemplazo a otra se imprime como salio', function (): void {
+    conLosRolesParaElBorrador();
+    ['factura' => $primera, 'cuenta' => $cuenta, 'quien' => $quien] = unaFacturaParaElBorrador();
+    $quien->assignRole('direccion');
+    app(EmisorDeFactura::class)->anular($primera, 'Salió con el nombre mal', $quien->id);
+
+    $this->travelTo('2026-12-23 09:15:00');
+    $segunda = app(EmisorDeFactura::class)->emitir($cuenta->refresh(), new ClienteDeFactura('JUAN PEREZ'), $quien->id);
+    $this->get(route('facturas.imprimir', $segunda))->assertOk()->assertDontSee('Fecha original');
+
+    /* Y al corregirla, la original es la de ESA, no la de una anulada antes. */
+    $this->travelTo('2026-12-28 16:40:00');
+    $tercera = reemitirCon($segunda, $quien, fn (): array => ['cliente_nombre' => 'PEDRO MEJIA']);
+    expect($tercera->fecha_original?->format('d/m/Y H:i'))->toBe('23/12/2026 09:15')
+        ->and(fn () => DB::transaction(fn () => DB::table('facturas')->where('id', $tercera->id)->update(['fecha_original' => '2026-01-01 10:00:00'])))
+        ->toThrow(QueryException::class, 'no se editan');
 });
 
 it('la fecha se ve y no se edita, y el impuesto no se muestra si todo es exento', function (): void {

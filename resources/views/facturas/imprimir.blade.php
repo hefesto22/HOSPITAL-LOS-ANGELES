@@ -396,15 +396,15 @@
                         <td>Emisión</td>
                         <td>{{ $factura->emitida_en->format('d/m/Y') }}</td>
                     </tr>
-                    {{-- La que reemplaza a otra dice la fecha de la primera: es la que busca el seguro (22-dic-2026). --}}
-                    @if (($original = $factura->laOriginal()) !== null)
+                    {{-- La que salió de un borrador dice la fecha de la que corrige, congelada al emitir (22-dic-2026). --}}
+                    @if ($factura->fecha_original !== null)
                         <tr>
                             <td>Fecha original</td>
-                            <td>{{ $original->emitida_en->format('d/m/Y') }}</td>
+                            <td>{{ $factura->fecha_original->format('d/m/Y') }}</td>
                         </tr>
                         <tr>
                             <td>Reemplaza a</td>
-                            <td>{{ $original->numero }}</td>
+                            <td>{{ $factura->reemplaza_a }}</td>
                         </tr>
                     @endif
                     {{-- Un seguro sin plazo fijo no vence: no se imprime una fecha que nadie pactó (6-nov-2026). --}}

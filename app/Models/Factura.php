@@ -56,6 +56,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonInterface $emitida_en
  * @property CarbonInterface $fecha_operacion
  * @property CarbonInterface|null $vence_el
+ * @property CarbonInterface|null $fecha_original la de la factura que corrige; la de emisión es siempre la real
+ * @property string|null $reemplaza_a el número de la que corrige
  * @property string|null $terminos
  * @property string|null $facturador
  * @property numeric-string $bruto
@@ -96,7 +98,7 @@ class Factura extends Model
         'cliente_nombre', 'cliente_documento', 'cliente_documento_tipo', 'cliente_direccion', 'cliente_telefono',
         'cliente_codigo', 'cliente_orden_exenta', 'cliente_constancia_exonerado', 'cliente_registro_sag',
         'paciente_nombre', 'paciente_documento', 'paciente_documento_tipo', 'paciente_poliza', 'paciente_poliza_tipo',
-        'emitida_en', 'fecha_operacion', 'vence_el', 'terminos', 'facturador',
+        'emitida_en', 'fecha_operacion', 'fecha_original', 'reemplaza_a', 'vence_el', 'terminos', 'facturador',
         'bruto', 'descuento_legal', 'descuento_comercial',
         'exonerado', 'exento', 'gravado', 'gravado_15', 'gravado_18', 'isv', 'isv_15', 'isv_18', 'total', 'a_cargo_del_seguro',
         'lineas', 'paquetes_desglosados', 'nota', 'comentarios', 'anulada_en', 'anulada_por', 'motivo_anulacion',
@@ -115,6 +117,7 @@ class Factura extends Model
             'estado'                  => EstadoFactura::class,
             'fecha_limite_emision'    => 'date',
             'emitida_en'              => 'datetime',
+            'fecha_original'          => 'datetime',
             'fecha_operacion'         => 'date',
             'vence_el'                => 'date',
             'anulada_en'              => 'datetime',
@@ -173,28 +176,6 @@ class Factura extends Model
     public function anuladaPor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'anulada_por');
-    }
-
-    /**
-     * La primera factura de esta cuenta, si esta la reemplaza.
-     *
-     * El seguro pide la fecha en que salió el paciente, y al corregir una
-     * factura la nueva se emite después (Mauricio, 22-dic-2026: «debe de
-     * mantener esa misma fecha siempre»). La de EMISIÓN no se atrasa: es
-     * la del día en que se tomó el número. La original se dice al lado, y
-     * aunque se corrija tres veces sigue siendo la primera.
-     *
-     * No se guarda: sale de las anuladas, que no se borran ni se editan.
-     */
-    public function laOriginal(): ?self
-    {
-        return self::query()
-            ->deTodasLasSedes()
-            ->where('cuenta_id', $this->cuenta_id)
-            ->where('tipo', $this->tipo->value)
-            ->where('id', '<', $this->id)
-            ->orderBy('id')
-            ->first();
     }
 
     public function importe(): Monto
