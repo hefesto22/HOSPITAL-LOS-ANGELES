@@ -2,17 +2,15 @@
 
 declare(strict_types=1);
 
-namespace App\Filament\Resources\Facturas\Schemas;
+namespace App\Filament\Resources\FacturaBorradores\Schemas;
 
-use App\Domain\Enums\FormaDePago;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Convenio;
-use App\Models\Factura;
+use App\Models\FacturaBorrador;
 use App\Services\FormasDeCobro;
 use App\Support\FormularioDeCorreccion;
-use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Repeater\TableColumn;
@@ -25,13 +23,13 @@ use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 
 /**
- * El formulario de «Editar factura» (ADR-0010).
+ * El formulario del borrador de factura (ADR-0010).
  *
- * ⚠️ Ningún campo está atado a una relación: guardar no es un UPDATE de la
- * factura y sus renglones, es corregir los cargos de la cuenta. Lo llena y
- * lo lee `FormularioDeCorreccion`; lo aplica `EditorDeFactura`.
+ * ⚠️ Ningún campo está atado a una relación: guardar escribe solo lo
+ * tecleado, y los cargos de la cuenta se corrigen recién al emitir. Lo
+ * llena y lo lee `FormularioDeCorreccion`; lo aplica `EmisorDeBorrador`.
  */
-final class FacturaForm
+final class FacturaBorradorForm
 {
     public static function configure(Schema $schema): Schema
     {
@@ -39,8 +37,7 @@ final class FacturaForm
             self::cliente(),
             self::renglones(),
             self::nuevos(),
-            self::pago(),
-            self::porQue(),
+            self::alPie(),
         ]);
     }
 
@@ -70,15 +67,15 @@ final class FacturaForm
                     ->options($tipos)
                     ->native(false)
                     ->requiredWith('cliente_documento')
-                    ->disabled(fn (Factura $record): bool => self::esDelSeguro($record))
+                    ->disabled(fn (FacturaBorrador $record): bool => self::esDelSeguro($record))
                     ->dehydrated(),
 
                 TextInput::make('cliente_documento')
                     ->label('Número')
                     ->maxLength(20)
-                    ->disabled(fn (Factura $record): bool => self::esDelSeguro($record))
+                    ->disabled(fn (FacturaBorrador $record): bool => self::esDelSeguro($record))
                     ->dehydrated()
-                    ->helperText(fn (Factura $record): ?string => self::esDelSeguro($record)
+                    ->helperText(fn (FacturaBorrador $record): ?string => self::esDelSeguro($record)
                         ? 'Es el RTN del seguro. Si está mal, corregilo en Seguros y convenios.'
                         : null),
 
@@ -93,15 +90,15 @@ final class FacturaForm
 
     private static function renglones(): Section
     {
-        return Section::make('Lo que ya está en la factura')
-            ->description('Quitar o cambiar un renglón también corrige la cuenta del paciente, la existencia y el honorario del médico.')
+        return Section::make('Renglones')
+            ->description('Al emitir se corrigen también la cuenta del paciente, la existencia y el honorario del médico.')
             ->schema([
                 TextEntry::make('paquetes')
                     ->label('Cirugía presupuestada')
-                    ->state(fn (Factura $record): array => FormularioDeCorreccion::paquetes($record))
+                    ->state(fn (FacturaBorrador $record): array => FormularioDeCorreccion::paquetes($record))
                     ->listWithLineBreaks()
                     ->helperText('No se cambia desde acá: su precio sale del presupuesto.')
-                    ->visible(fn (Factura $record): bool => FormularioDeCorreccion::paquetes($record) !== []),
+                    ->visible(fn (FacturaBorrador $record): bool => FormularioDeCorreccion::paquetes($record) !== []),
 
                 Repeater::make('renglones')
                     ->hiddenLabel()
@@ -157,7 +154,7 @@ final class FacturaForm
     private static function nuevos(): Section
     {
         return Section::make('Agregar renglones')
-            ->description('Entran con la fecha de la factura, y salen del estante si son de farmacia.')
+            ->description('Si son de farmacia, salen del estante al emitir.')
             ->schema([
                 Repeater::make('nuevos')
                     ->hiddenLabel()
@@ -195,7 +192,7 @@ final class FacturaForm
 
                         Select::make('almacen_id')
                             ->label('¿De qué estante?')
-                            ->options(fn (Get $get, Factura $record): array => FormularioDeCorreccion::estantes(
+                            ->options(fn (Get $get, FacturaBorrador $record): array => FormularioDeCorreccion::estantes(
                                 FormularioDeCorreccion::item($get('item_id')),
                                 $record->sede_id,
                             ))
@@ -236,60 +233,24 @@ final class FacturaForm
             ]);
     }
 
-    private static function pago(): Section
+    private static function alPie(): Section
     {
-        return Section::make('Quién paga la diferencia')
-            ->description('Solo si el total cambió. Apretá «Calcular» para ver cuánto falta o sobra.')
+        return Section::make('Seguro y nota')
             ->columns(3)
             ->schema([
                 TextInput::make('cubre_el_seguro')
                     ->label('El seguro cubre')
                     ->prefix('L')
                     ->inputMode('decimal')
-                    ->placeholder('Como estaba')
+                    ->placeholder('Como está en la cuenta')
                     ->helperText('Todo lo que pone en esta factura. Vacío, se reparte como hasta ahora.')
-                    ->visible(fn (Factura $record): bool => self::pagador($record)?->tipo->pagaUnTercero() === true),
+                    ->visible(fn (FacturaBorrador $record): bool => self::pagador($record)?->tipo->pagaUnTercero() === true),
 
-                Select::make('cobrar_con')
-                    ->label('El paciente paga la diferencia con')
-                    ->options(FormaDePago::paraSelector())
-                    ->native(false)
-                    ->placeholder('No hay diferencia')
-                    ->helperText('Deja un recibo en el turno de caja abierto.')
-                    ->live(),
-
-                Select::make('banco')
-                    ->label('¿A qué banco?')
-                    ->options(FormularioDeCorreccion::bancos())
-                    ->native(false)
-                    ->required()
-                    ->visible(fn (Get $get): bool => $get('cobrar_con') === FormaDePago::Transferencia->value),
-            ]);
-    }
-
-    private static function porQue(): Section
-    {
-        return Section::make('Por qué se corrige')
-            ->schema([
                 CampoMayusculas::area('nota')
                     ->label('Nota que se imprime en la factura')
                     ->rows(2)
-                    ->maxLength(200),
-
-                CampoMayusculas::area('motivo')
-                    ->label('Motivo de la corrección')
-                    ->helperText('Queda en el historial con tu nombre. No se imprime.')
-                    ->required()
-                    ->minLength(10)
-                    ->maxLength(300)
-                    ->rows(2),
-
-                Checkbox::make('papel_en_el_hospital')
-                    ->label('Esta factura no se le ha entregado a nadie, o recuperé el papel y lo voy a destruir')
-                    ->accepted()
-                    ->validationMessages([
-                        'accepted' => 'Si el papel ya está afuera, no se edita: habría dos facturas distintas con el mismo número.',
-                    ]),
+                    ->maxLength(200)
+                    ->columnSpan(2),
             ]);
     }
 
@@ -313,14 +274,14 @@ final class FacturaForm
         return null;
     }
 
-    private static function pagador(Factura $factura): ?Convenio
+    private static function pagador(FacturaBorrador $borrador): ?Convenio
     {
-        return $factura->convenio_id === null ? null : $factura->convenio;
+        return $borrador->cuenta->convenio_id === null ? null : $borrador->cuenta->convenio;
     }
 
-    private static function esDelSeguro(Factura $factura): bool
+    private static function esDelSeguro(FacturaBorrador $borrador): bool
     {
-        return self::pagador($factura)?->tipo->facturaANombreDelSeguro() === true;
+        return self::pagador($borrador)?->tipo->facturaANombreDelSeguro() === true;
     }
 
     private static function lempiras(?Decimal $monto): string

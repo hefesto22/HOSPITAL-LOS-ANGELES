@@ -180,8 +180,8 @@ class SembrarDemoDeCapacitacion extends Command
     /**
      * Borra las facturas de prueba y devuelve el correlativo al principio.
      *
-     * ⚠️ Solo la cabecera: los renglones y el historial de correcciones
-     * se van con ella (`cascadeOnDelete`). Borrar los renglones aparte lo
+     * ⚠️ Solo la cabecera: los renglones y los borradores se van
+     * con ella (`cascadeOnDelete`). Borrar los renglones aparte lo
      * rechaza el trigger `factura_lineas_fijas` (ADR-0010).
      *
      * ⚠️ El rango vuelve a `desde` y no a 1: un rango del SAR no empieza

@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Domain\Exceptions;
 
-use App\Domain\Enums\BloqueoFiscal;
-
 /**
  * Lo que impide emitir un documento fiscal.
  *
@@ -178,65 +176,58 @@ final class FacturaException extends SihlaException
         return new self("La factura {$numero} ya está anulada.");
     }
 
-    // ── Corregir una factura emitida (ADR-0010) ───────────────────────
+    // ── Borradores de factura (ADR-0010) ──────────────────────────────
 
-    public static function noSeCorrige(string $numero, BloqueoFiscal $bloqueo): self
-    {
-        return new self("La factura {$numero} no se edita. {$bloqueo->porQue()} {$bloqueo->queHacer()}");
-    }
-
-    public static function faltaElMotivoDeLaCorreccion(): self
-    {
-        return new self('Escribí por qué se corrige, con al menos diez caracteres. Queda en el historial de la factura.');
-    }
-
-    public static function faltaConfirmarElPapel(): self
+    public static function terminoElPlazoDeLosBorradores(string $hasta): self
     {
         return new self(
-            'Confirmá que esta factura no está en manos de nadie fuera del hospital. Si ya se entregó, '
-            .'habría dos papeles distintos con el mismo número.'
+            "Los borradores de factura se podían usar hasta el {$hasta}. Para corregir una factura, anulala y "
+            .'emití otra desde la cuenta del paciente.'
         );
     }
 
-    public static function alguienLaCorrigioAntes(string $numero): self
+    public static function soloSeCorrigenFacturas(): self
     {
-        return new self("Alguien más corrigió la factura {$numero} mientras la tenías abierta. Volvé a abrirla para ver cómo quedó.");
+        return new self('El borrador solo se hace a partir de una factura, no de una nota de crédito o de débito.');
     }
 
-    public static function noHayNadaQueCorregir(string $numero): self
+    public static function eseBorradorYaNoEsta(): self
     {
-        return new self("No cambiaste nada en la factura {$numero}.");
+        return new self('Ese borrador ya se emitió o se descartó. Buscá la factura en la lista.');
     }
 
-    public static function laCuentaNoEstaFacturada(string $numero, string $estado): self
-    {
-        return new self("La cuenta {$numero} está {$estado} y no cerrada por esta factura: no se puede corregir desde acá.");
-    }
-
-    public static function hayOtraCuentaAbierta(string $numero): self
+    public static function laCuentaCambioDespuesDelBorrador(string $numero): self
     {
         return new self(
-            "El paciente tiene la cuenta {$numero} abierta en esta misma atención. Cerrala o facturala "
-            .'antes de cambiar los renglones de esta factura.'
+            "La cuenta {$numero} cambió después de guardar este borrador. Volvé a abrirlo, revisá los "
+            .'renglones y guardalo otra vez.'
+        );
+    }
+
+    public static function laCuentaDelBorradorNoSeAbre(string $numero, string $estado): self
+    {
+        return new self(
+            "La cuenta {$numero} quedaría {$estado} y no se puede facturar otra vez. Si el paciente tiene otra "
+            .'cuenta abierta en esta atención, cerrala o facturala primero.'
         );
     }
 
     public static function unRenglonSinCargo(string $descripcion): self
     {
-        return new self("El renglón «{$descripcion}» no tiene su cargo en la cuenta: esta factura se corrige anulándola.");
+        return new self("El renglón «{$descripcion}» no tiene su cargo en la cuenta: esta factura se corrige anulándola a mano.");
     }
 
     public static function eseRenglonNoSeCorrige(): self
     {
         return new self(
-            'Uno de los renglones no es de esta factura, o es de una cirugía presupuestada. El paquete se '
-            .'corrige en su presupuesto: anulá la factura y volvé a emitirla.'
+            'Uno de los renglones no es de esta cuenta, o es de una cirugía presupuestada. El paquete se '
+            .'corrige en su presupuesto.'
         );
     }
 
-    public static function quedariaSinRenglones(string $numero): self
+    public static function quedariaSinRenglones(): self
     {
-        return new self("La factura {$numero} quedaría sin renglones. Si no hay nada que cobrar, anulala.");
+        return new self('La factura quedaría sin renglones. Dejá al menos uno.');
     }
 
     public static function faltaLaConstancia(): self
@@ -244,17 +235,9 @@ final class FacturaException extends SihlaException
         return new self('Hay un renglón exonerado: escribí el número de constancia de exonerado del cliente.');
     }
 
-    public static function losRenglonesNoSuman(string $numero): self
+    public static function alEmitirElBorradorFaltaCobrar(string $saldo): self
     {
-        return new self("Los renglones de la factura {$numero} no suman el total. No se guardó nada; avisale a soporte.");
-    }
-
-    public static function alCorregirFaltaCobrar(string $saldo): self
-    {
-        return new self(
-            "Con este cambio el paciente debe L {$saldo}. Elegí con qué la paga en «Quién paga la "
-            .'diferencia», o corregí cuánto cubre el seguro. La factura no se guarda con saldo del paciente.'
-        );
+        return new self("Al paciente le falta pagar L {$saldo}. Elegí con qué lo paga; no se emite con saldo del paciente.");
     }
 
     public static function noSeEntiendeElNumero(string $deQue): self
@@ -265,10 +248,5 @@ final class FacturaException extends SihlaException
     public static function faltaElProductoDelRenglon(): self
     {
         return new self('Hay un renglón nuevo sin producto. Elegilo, o quitá ese renglón.');
-    }
-
-    public static function yaEstabaEntregada(string $numero): self
-    {
-        return new self("La factura {$numero} ya figuraba como entregada.");
     }
 }

@@ -41,6 +41,7 @@ use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\PrecioResuelto;
 use App\Filament\Concerns\OperaElTurnoDeCaja;
 use App\Filament\Navegacion\GrupoDelMenu;
+use App\Filament\Resources\FacturaBorradores\FacturaBorradorResource;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Abono;
 use App\Models\Almacen;
@@ -54,6 +55,7 @@ use App\Models\Especialidad;
 use App\Models\Existencia;
 use App\Models\Expediente;
 use App\Models\Factura;
+use App\Models\FacturaBorrador;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Lote;
@@ -74,6 +76,7 @@ use App\Services\AnuladorDeCuenta;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
 use App\Services\CalculadoraDeCobertura;
 use App\Services\ConsultorDeExistencias;
+use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
 use App\Services\FormasDeCobro;
 use App\Services\GastosDelServicio;
@@ -847,6 +850,16 @@ class CuentasAbiertas extends Page
             'facturar' => $usuario instanceof User && $usuario->can('Create:Factura'),
             'clinicos' => $this->puedeDiagnosticar(),
         ];
+    }
+
+    /**
+     * ⏳ «Borrador de factura» en el «⋯». Aparte de los botones de la
+     * tarjeta porque es temporal: la policy lo apaga cuando vence el
+     * plazo (ADR-0010).
+     */
+    public function puedeHacerBorradores(): bool
+    {
+        return Gate::allows('create', FacturaBorrador::class);
     }
 
     /**
@@ -7290,6 +7303,36 @@ class CuentasAbiertas extends Page
                     $arguments,
                     ['renglon' => $this->renglonDeLaTanda],
                 );
+            });
+    }
+
+    /**
+     * Abre el borrador de factura de una cuenta sin facturar (ADR-0010).
+     * No cambia la cuenta: solo lleva a la pantalla donde se prepara.
+     */
+    public function borradorDeFacturaAction(): Action
+    {
+        return Action::make('borradorDeFactura')
+            ->label('Borrador de factura')
+            ->icon(Heroicon::OutlinedPencilSquare)
+            ->action(function (array $arguments): void {
+                Gate::authorize('create', FacturaBorrador::class);
+
+                $cuenta = $this->cuentaDe($arguments);
+
+                if (! $cuenta instanceof Cuenta) {
+                    return;
+                }
+
+                try {
+                    $borrador = app(EmisorDeBorrador::class)->deLaCuenta($cuenta);
+                } catch (SihlaException $e) {
+                    Notification::make()->danger()->title('No se pudo abrir el borrador')->body($e->getMessage())->persistent()->send();
+
+                    return;
+                }
+
+                $this->redirect(FacturaBorradorResource::getUrl('edit', ['record' => $borrador]));
             });
     }
 

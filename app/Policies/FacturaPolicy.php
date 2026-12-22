@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
+use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Models\Factura;
+use App\Models\FacturaBorrador;
 use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\AbridorDeTurnoDeCaja;
-use App\Services\RestriccionFiscalDeFactura;
 use App\Support\ContextoSede;
 use Illuminate\Auth\Access\HandlesAuthorization;
 use Illuminate\Foundation\Auth\User as AuthUser;
@@ -84,19 +85,16 @@ class FacturaPolicy
     }
 
     /**
-     * ¿Puede corregir ESTA factura ya emitida? (ADR-0010)
+     * ¿Puede hacer un borrador a partir de ESTA factura? (ADR-0010)
      *
-     * Permiso propio y no `Update:Factura`: ese es el de anular, y caja
-     * lo tiene. Corregir cambia lo que dice un documento con número del
-     * SAR, y hoy es de dirección (`MatrizDePermisosSeeder`).
-     *
-     * El permiso no alcanza: lo fiscal —el mes declarado, el papel
-     * entregado— no lo salta ningún rol.
+     * No la edita: el borrador la reemplaza anulándola, así que vale lo
+     * mismo que para anular —viva y sin declarar—, más el plazo.
      */
-    public function editar(AuthUser $authUser, Factura $Factura): bool
+    public function hacerBorrador(AuthUser $authUser, Factura $Factura): bool
     {
-        return $authUser->can('Editar:Factura')
-            && app(RestriccionFiscalDeFactura::class)->bloqueoDe($Factura) === null;
+        return $authUser->can('create', FacturaBorrador::class)
+            && $Factura->tipo === TipoDocumentoDeVenta::Factura
+            && $Factura->sePuedeAnular();
     }
 
     public function delete(AuthUser $authUser, Factura $Factura): bool

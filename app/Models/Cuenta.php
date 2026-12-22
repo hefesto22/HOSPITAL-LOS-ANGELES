@@ -345,7 +345,6 @@ class Cuenta extends Model
         $facturas = Factura::query()
             ->where('cuenta_id', $this->id)
             ->orderBy('id')
-            ->with('ediciones')
             ->get(['id', 'numero', 'estado', 'emitida_en', 'anulada_en', 'anulada_por', 'motivo_anulacion', 'total', 'facturador']);
 
         /*
@@ -356,7 +355,6 @@ class Cuenta extends Model
         $ids = $recibos->pluck('recibido_por')
             ->merge($recibos->pluck('anulado_por'))
             ->merge($facturas->pluck('anulada_por'))
-            ->merge($facturas->flatMap(static fn (Factura $factura) => $factura->ediciones->pluck('editada_por')))
             ->filter()
             ->unique()
             ->values()
@@ -424,25 +422,6 @@ class Cuenta extends Model
                 'nota'    => null,
                 'motivo'  => null,
             ];
-
-            /* Cada corrección es un renglón más, con su motivo (ADR-0010). */
-            foreach ($factura->ediciones as $edicion) {
-                $lineas[] = [
-                    'cuando'  => $edicion->editada_en,
-                    'texto'   => 'Factura '.$factura->numero.' corregida',
-                    'detalle' => ($nombres[$edicion->editada_por] ?? 'Sistema').' — «'.$edicion->motivo.'»',
-                    'monto'   => 'L. '.number_format((float) $edicion->total_despues, 2),
-                    'muerto'  => $anulada,
-                    'tachado' => false,
-                    'tipo'    => TipoDeMovimiento::Cambio,
-                    'titulo'  => 'Factura '.$factura->numero,
-                    'quien'   => $nombres[$edicion->editada_por] ?? 'Sistema',
-                    'medios'  => null,
-                    'nota'    => 'De L. '.number_format((float) $edicion->total_antes, 2)
-                        .' a L. '.number_format((float) $edicion->total_despues, 2),
-                    'motivo' => $edicion->motivo,
-                ];
-            }
 
             if ($factura->anulada_en !== null) {
                 $lineas[] = [

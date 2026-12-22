@@ -78,8 +78,6 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonInterface|null $anulada_en
  * @property int|null $anulada_por
  * @property string|null $motivo_anulacion
- * @property CarbonInterface|null $entregada_en
- * @property int|null $entregada_por
  */
 class Factura extends Model
 {
@@ -120,8 +118,6 @@ class Factura extends Model
             'fecha_operacion'         => 'date',
             'vence_el'                => 'date',
             'anulada_en'              => 'datetime',
-            'entregada_en'            => 'datetime',
-            'entregada_por'           => 'integer',
             'correlativo'             => 'integer',
             'lineas'                  => 'integer',
             'paquetes_desglosados'    => 'boolean',
@@ -135,17 +131,6 @@ class Factura extends Model
     public function detalle(): HasMany
     {
         return $this->hasMany(FacturaLinea::class)->orderBy('orden');
-    }
-
-    /**
-     * Las correcciones que se le hicieron después de emitida, en orden
-     * (ADR-0010).
-     *
-     * @return HasMany<FacturaEdicion, $this>
-     */
-    public function ediciones(): HasMany
-    {
-        return $this->hasMany(FacturaEdicion::class)->orderBy('version');
     }
 
     /**

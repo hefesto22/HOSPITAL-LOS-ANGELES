@@ -536,21 +536,16 @@ return [
         'dia_limite_anulacion' => 9,
 
         /*
-         * ─────────────────────────────────────────────────────────────
-         * 🔴 CORREGIR UNA FACTURA EMITIDA (ADR-0010)
-         * ─────────────────────────────────────────────────────────────
+         * ⏳ BORRADORES DE FACTURA: HASTA ESTE DÍA, INCLUSIVE (ADR-0010).
          *
-         * El Art. 41 del Acuerdo 481-2017 dice que el documento emitido
-         * con errores se ANULA. Corregirlo en su lugar, con el mismo
-         * número, necesita el visto bueno del contador. Por eso en
-         * producción nace apagado: se enciende con
-         * SIHLA_EDITAR_FACTURAS=true cuando él lo confirme. En local y
-         * en pruebas está encendido.
+         * Función temporal que pidió Mauricio (21-dic-2026). Desde el día
+         * siguiente no hay botón, pantalla ni servicio que los abra,
+         * guarde o emita. Lo ya emitido no cambia.
          *
-         * Apagado, no hay botón ni servicio que la edite: se anula y se
-         * emite otra, como siempre.
+         * Escrita acá y no en el `.env`: moverla es una decisión que
+         * queda en un commit, no algo que cambie de un servidor a otro.
          */
-        'editar_emitidas' => (bool) env('SIHLA_EDITAR_FACTURAS', env('APP_ENV', 'production') !== 'production'),
+        'borradores_hasta' => '2026-12-31',
 
         /*
          * ⚠️ LEYENDAS DE LA FACTURA — CONFIRMAR CON EL SAR.

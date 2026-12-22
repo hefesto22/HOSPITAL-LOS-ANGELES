@@ -37,7 +37,7 @@ enum OrigenDelPrecio: string
     case Presupuestado = 'presupuestado';
 
     /**
-     * El precio que alguien escribió al corregir una factura emitida
+     * El precio que alguien escribió en el borrador de una factura
      * (ADR-0010). La fila del tarifario se guarda igual: dice de dónde
      * salía antes de corregirlo, y de ella sale lo que cubre el seguro.
      */

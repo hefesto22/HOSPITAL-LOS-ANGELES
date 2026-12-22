@@ -17,18 +17,20 @@ use App\Domain\ValueObjects\LineaCorregida;
 use App\Domain\ValueObjects\Monto;
 use App\Models\Almacen;
 use App\Models\Cargo;
+use App\Models\Convenio;
 use App\Models\Factura;
+use App\Models\FacturaBorrador;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Medico;
 use App\Services\ConsultorDeExistencias;
-use App\Services\EditorDeFactura;
+use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
 use App\Services\FormasDeCobro;
 use Illuminate\Database\Eloquent\Collection as ColeccionDeModelos;
 
 /**
- * El puente entre la pantalla «Editar factura» y el motor (ADR-0010).
+ * El puente entre la pantalla del borrador y el motor (ADR-0010).
  *
  * Vive acá y no en la página: PHPStan no analiza
  * las páginas de los Resources, y lo que traduce lo tecleado a plata tiene
@@ -36,25 +38,57 @@ use Illuminate\Database\Eloquent\Collection as ColeccionDeModelos;
  */
 final class FormularioDeCorreccion
 {
+    /** Lo que se guarda de la pantalla. Lo demás se descarta. */
+    private const CAMPOS = [
+        'cliente_nombre', 'cliente_documento_tipo', 'cliente_documento', 'cliente_direccion', 'cliente_telefono',
+        'cliente_orden_exenta', 'cliente_constancia_exonerado', 'cliente_registro_sag', 'nota', 'cubre_el_seguro',
+        'renglones', 'nuevos', 'cargos_vistos',
+    ];
+
+    /** Lo de cada renglón que sí se teclea. */
+    private const TECLEADO = ['cantidad', 'precio', 'descuento', 'regimen_isv'];
+
     /**
-     * Lo que se ve al abrir la pantalla.
+     * Lo que se ve al abrir el borrador: los cargos de hoy, con lo que se
+     * haya guardado encima.
+     *
+     * Lo que se le cargó a la cuenta después de guardar aparece como un
+     * renglón más; lo que se quitó del borrador sigue quitado.
      *
      * @return array<string, mixed>
      */
-    public static function llenar(Factura $factura): array
+    public static function llenar(FacturaBorrador $borrador): array
     {
         $emisor = app(EmisorDeFactura::class);
+        $guardado = $borrador->datos ?? [];
+        $vistos = self::ids($guardado['cargos_vistos'] ?? null);
+        $guardados = [];
+
+        foreach (self::filas($guardado['renglones'] ?? null) as $fila) {
+            if (is_numeric($fila['cargo_id'] ?? null)) {
+                $guardados[(int) $fila['cargo_id']] = $fila;
+            }
+        }
+
+        $cargos = app(EmisorDeBorrador::class)->cargosDe($borrador);
         $renglones = [];
 
-        $cargos = app(EditorDeFactura::class)->cargosQueSeCorrigen($factura)
+        $deUnoEnUno = $cargos
+            ->filter(static fn (Cargo $cargo): bool => $cargo->presupuesto_id === null)
             ->sort(static fn (Cargo $uno, Cargo $otro): int => NormalizadorDeTexto::compararAlfabetico($uno->texto, $otro->texto)
                 ?: $uno->id <=> $otro->id);
 
-        foreach ($cargos as $cargo) {
+        foreach ($deUnoEnUno as $cargo) {
+            $tecleado = $guardados[$cargo->id] ?? null;
+
+            if ($tecleado === null && in_array($cargo->id, $vistos, true)) {
+                continue;
+            }
+
             $papel = $emisor->renglonDelCargo($cargo);
             $bruto = Decimal::de($cargo->bruto);
 
-            $renglones[] = [
+            $renglones[] = array_merge([
                 'cargo_id'    => $cargo->id,
                 'descripcion' => $cargo->texto,
                 'cantidad'    => self::sinCerosDeMas($papel['cantidad']),
@@ -62,38 +96,83 @@ final class FormularioDeCorreccion
                 'descuento'   => $cargo->descuento_comercial,
                 'regimen_isv' => $cargo->regimen_isv->value,
                 'ley'         => $bruto->esCero() ? '0' : Decimal::de($cargo->descuento_legal)->entre($bruto)->exacto(),
+            ], array_intersect_key($tecleado ?? [], array_flip(self::TECLEADO)));
+        }
+
+        return array_merge(
+            self::cliente($borrador),
+            ['nuevos' => [], 'cubre_el_seguro' => null],
+            array_intersect_key($guardado, array_flip(self::CAMPOS)),
+            [
+                'renglones'     => $renglones,
+                'cargos_vistos' => array_values($cargos->map(static fn (Cargo $cargo): int => $cargo->id)->all()),
+            ],
+        );
+    }
+
+    /**
+     * Los datos del cliente con que arranca: los de la factura que
+     * corrige o, en una cuenta sin facturar, los que propone la caja.
+     *
+     * @return array<string, string|null>
+     */
+    private static function cliente(FacturaBorrador $borrador): array
+    {
+        $factura = $borrador->factura_id === null ? null : $borrador->factura;
+
+        if ($factura instanceof Factura) {
+            return [
+                'cliente_nombre'               => $factura->cliente_nombre,
+                'cliente_documento_tipo'       => $factura->cliente_documento_tipo?->value,
+                'cliente_documento'            => $factura->cliente_documento,
+                'cliente_direccion'            => $factura->cliente_direccion,
+                'cliente_telefono'             => $factura->cliente_telefono,
+                'cliente_orden_exenta'         => $factura->cliente_orden_exenta,
+                'cliente_constancia_exonerado' => $factura->cliente_constancia_exonerado,
+                'cliente_registro_sag'         => $factura->cliente_registro_sag,
+                'nota'                         => $factura->nota,
             ];
         }
 
+        $convenio = $borrador->cuenta->convenio;
+        $delSeguro = $convenio instanceof Convenio && $convenio->tipo->facturaANombreDelSeguro();
+
         return [
-            'cliente_nombre'               => $factura->cliente_nombre,
-            'cliente_documento_tipo'       => $factura->cliente_documento_tipo?->value,
-            'cliente_documento'            => $factura->cliente_documento,
-            'cliente_direccion'            => $factura->cliente_direccion,
-            'cliente_telefono'             => $factura->cliente_telefono,
-            'cliente_orden_exenta'         => $factura->cliente_orden_exenta,
-            'cliente_constancia_exonerado' => $factura->cliente_constancia_exonerado,
-            'cliente_registro_sag'         => $factura->cliente_registro_sag,
-            'nota'                         => $factura->nota,
-            'renglones'                    => $renglones,
-            'nuevos'                       => [],
-            'cubre_el_seguro'              => null,
-            'cobrar_con'                   => null,
-            'banco'                        => null,
-            'motivo'                       => null,
-            'papel_en_el_hospital'         => false,
+            'cliente_nombre'               => $delSeguro ? $convenio->nombre : ClienteDeFactura::consumidorFinal()->nombre,
+            'cliente_documento_tipo'       => $delSeguro ? TipoIdentificador::Rtn->value : null,
+            'cliente_documento'            => $delSeguro ? $convenio->rtn : null,
+            'cliente_direccion'            => null,
+            'cliente_telefono'             => null,
+            'cliente_orden_exenta'         => null,
+            'cliente_constancia_exonerado' => null,
+            'cliente_registro_sag'         => null,
+            'nota'                         => null,
         ];
     }
 
     /**
-     * Lo tecleado, convertido en una corrección que el motor entiende.
+     * @param array<string, mixed> $datos
+     *
+     * @return array<string, mixed>
+     */
+    public static function soloLoDelBorrador(array $datos): array
+    {
+        $limpio = array_intersect_key($datos, array_flip(self::CAMPOS));
+        $limpio['renglones'] = self::filas($limpio['renglones'] ?? null);
+        $limpio['nuevos'] = self::filas($limpio['nuevos'] ?? null);
+
+        return $limpio;
+    }
+
+    /**
+     * Lo tecleado, convertido en algo que el motor entiende.
      *
      * @param array<string, mixed> $datos
      *
      * @throws FacturaException
      * @throws CargoException
      */
-    public static function leer(Factura $factura, array $datos, int $versionVista): CorreccionDeFactura
+    public static function leer(FacturaBorrador $borrador, array $datos): CorreccionDeFactura
     {
         $renglones = [];
         $nuevos = [];
@@ -103,7 +182,7 @@ final class FormularioDeCorreccion
         }
 
         foreach (self::filas($datos['nuevos'] ?? null) as $fila) {
-            $nuevos[] = self::nuevo($factura, $fila);
+            $nuevos[] = self::nuevo($borrador, $fila);
         }
 
         $documento = self::texto($datos['cliente_documento'] ?? null);
@@ -121,23 +200,24 @@ final class FormularioDeCorreccion
                     : TipoIdentificador::tryFrom(self::texto($datos['cliente_documento_tipo'] ?? null) ?? ''),
                 direccion: self::texto($datos['cliente_direccion'] ?? null),
                 telefono: self::texto($datos['cliente_telefono'] ?? null),
-
-                /* El código es el expediente del paciente: no se teclea. */
-                codigo: $factura->cliente_codigo,
                 ordenExenta: self::texto($datos['cliente_orden_exenta'] ?? null),
                 constanciaExonerado: self::texto($datos['cliente_constancia_exonerado'] ?? null),
                 registroSag: self::texto($datos['cliente_registro_sag'] ?? null),
             ),
             renglones: $renglones,
             nuevos: $nuevos,
-            motivo: self::texto($datos['motivo'] ?? null) ?? '',
-            papelEnElHospital: ($datos['papel_en_el_hospital'] ?? false) === true,
-            versionVista: $versionVista,
+            cargosVistos: self::ids($datos['cargos_vistos'] ?? null),
             nota: self::texto($datos['nota'] ?? null),
             cubreElSeguro: $seguro instanceof Decimal ? Monto::de($seguro->redondeado(2)) : null,
-            cobrarCon: FormaDePago::tryFrom(self::texto($datos['cobrar_con'] ?? null) ?? ''),
-            banco: self::texto($datos['banco'] ?? null),
         );
+    }
+
+    /**
+     * @return list<int>
+     */
+    private static function ids(mixed $ids): array
+    {
+        return array_values(array_map('intval', array_filter(is_array($ids) ? $ids : [], 'is_numeric')));
     }
 
     /**
@@ -180,30 +260,18 @@ final class FormularioDeCorreccion
     }
 
     /**
-     * Las cirugías presupuestadas de la factura: se ven y no se tocan.
+     * Las cirugías presupuestadas, que se ven y no se cambian.
      *
      * @return list<string>
      */
-    public static function paquetes(Factura $factura): array
+    public static function paquetes(FacturaBorrador $borrador): array
     {
-        $seCorrigen = app(EditorDeFactura::class)->cargosQueSeCorrigen($factura)->pluck('id')->all();
-        $total = [];
-        $nombre = [];
-
-        foreach ($factura->detalle()->get() as $linea) {
-            if (in_array($linea->cargo_id, $seCorrigen, true)) {
-                continue;
-            }
-
-            $clave = (int) $linea->cargo_id;
-            $nombre[$clave] ??= $linea->descripcion;
-            $total[$clave] = ($total[$clave] ?? Decimal::cero())->sumar($linea->total);
-        }
-
         $paquetes = [];
 
-        foreach ($nombre as $clave => $texto) {
-            $paquetes[] = $texto.' · L '.number_format((float) $total[$clave]->redondeado(2), 2);
+        foreach (app(EmisorDeBorrador::class)->cargosDe($borrador) as $cargo) {
+            if ($cargo->presupuesto_id !== null) {
+                $paquetes[] = $cargo->texto.' · L '.number_format((float) $cargo->total, 2);
+            }
         }
 
         return $paquetes;
@@ -358,7 +426,7 @@ final class FormularioDeCorreccion
     /**
      * @param array<array-key, mixed> $fila
      */
-    private static function nuevo(Factura $factura, array $fila): LineaCorregida
+    private static function nuevo(FacturaBorrador $borrador, array $fila): LineaCorregida
     {
         $item = self::item($fila['item_id'] ?? null);
 
@@ -370,7 +438,7 @@ final class FormularioDeCorreccion
 
         /* Solo los estantes de la sede que esta persona puede usar: el id llega del navegador. */
         $almacen = is_numeric($fila['almacen_id'] ?? null) && $item->mueveInventario()
-            ? AlmacenesDelUsuario::elegibles()->where('sede_id', $factura->sede_id)->find((int) $fila['almacen_id'])
+            ? AlmacenesDelUsuario::elegibles()->where('sede_id', $borrador->sede_id)->find((int) $fila['almacen_id'])
             : null;
 
         return LineaCorregida::nueva(

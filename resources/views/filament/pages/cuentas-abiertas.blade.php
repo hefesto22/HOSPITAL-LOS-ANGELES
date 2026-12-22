@@ -389,7 +389,7 @@
                         </x-filament::dropdown.header>
                     </div>
 
-                    <x-filament::dropdown.list x-show="{{ $botones['clinicos'] ? 'true' : 'c.anula' }}">
+                    <x-filament::dropdown.list x-show="{{ $botones['clinicos'] || $this->puedeHacerBorradores() ? 'true' : 'c.anula' }}">
                         @if ($botones['clinicos'] && ! $diagnosticoAfuera)
                             <x-filament::dropdown.list.item
                                 icon="heroicon-o-clipboard-document-list"
@@ -407,6 +407,15 @@
                                 tooltip="La receta es una orden médica y se firma. Se habilita cuando SESAL confirme si la firma electrónica vale en el expediente clínico."
                             >
                                 Tratamiento
+                            </x-filament::dropdown.list.item>
+                        @endif
+
+                        @if ($this->puedeHacerBorradores())
+                            <x-filament::dropdown.list.item
+                                icon="heroicon-o-pencil-square"
+                                x-on:click="accion('borradorDeFactura')"
+                            >
+                                Borrador de factura
                             </x-filament::dropdown.list.item>
                         @endif
 

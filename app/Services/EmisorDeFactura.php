@@ -69,8 +69,8 @@ use Illuminate\Support\Facades\DB;
  * lugar.
  *
  * Lo que es público además de `emitir()` y `anular()` lo usa
- * `EditorDeFactura` (ADR-0010): la factura corregida se arma con las
- * mismas reglas que la emitida, no con una copia.
+ * `EmisorDeBorrador` (ADR-0010) para mostrar cómo va a salir la factura
+ * con estas mismas reglas, no con una copia.
  */
 final class EmisorDeFactura
 {
@@ -592,7 +592,7 @@ final class EmisorDeFactura
      * total del papel y el copago es lo que queda, para que las dos cifras
      * sumen exacto lo que dice «Total a pagar».
      */
-    public function comentariosDe(Cuenta $cuenta, Decimal $total, ?string $nota): ?string
+    private function comentariosDe(Cuenta $cuenta, Decimal $total, ?string $nota): ?string
     {
         $nota = TextoCanonico::parrafoEnMayusculas($nota);
 
@@ -878,7 +878,7 @@ final class EmisorDeFactura
      *
      * @return ColeccionDeModelos<int, Cargo>
      */
-    private function cargosAFacturar(Cuenta $cuenta): ColeccionDeModelos
+    public function cargosAFacturar(Cuenta $cuenta): ColeccionDeModelos
     {
         /** @var ColeccionDeModelos<int, Cargo> $cargos */
         $cargos = $cuenta->cargos()
