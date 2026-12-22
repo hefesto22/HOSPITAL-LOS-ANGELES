@@ -5,18 +5,18 @@ declare(strict_types=1);
 namespace App\Filament\Resources\FacturaBorradores;
 
 use App\Filament\Navegacion\GrupoDelMenu;
-use App\Filament\Resources\FacturaBorradores\Pages\EditFacturaBorrador;
+use App\Filament\Resources\FacturaBorradores\Actions\BorradorEnModal;
 use App\Filament\Resources\FacturaBorradores\Pages\ListFacturaBorradores;
-use App\Filament\Resources\FacturaBorradores\Schemas\FacturaBorradorForm;
 use App\Models\Factura;
 use App\Models\FacturaBorrador;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Resources\Resource;
-use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * Los borradores de factura (ADR-0010).
@@ -64,12 +64,8 @@ class FacturaBorradorResource extends Resource
         /** @var Builder<FacturaBorrador> $consulta */
         $consulta = parent::getEloquentQuery();
 
-        return $consulta->with(['cuenta.encuentro.persona', 'cuenta.convenio', 'factura']);
-    }
-
-    public static function form(Schema $schema): Schema
-    {
-        return FacturaBorradorForm::configure($schema);
+        /* Sin los que se abrieron para mirar y nunca se guardaron. */
+        return $consulta->whereNotNull('datos')->with(['cuenta.encuentro.persona', 'cuenta.convenio', 'factura']);
     }
 
     public static function table(Table $table): Table
@@ -95,6 +91,13 @@ class FacturaBorradorResource extends Resource
                     ->formatStateUsing(fn (mixed $state): string => 'L '.number_format(is_numeric($state) ? (float) $state : 0.0, 2))
                     ->placeholder('Sin terminar')
                     ->alignEnd(),
+            ])
+            ->recordAction('abrir')
+            ->recordActions([
+                BorradorEnModal::vestir(
+                    Action::make('abrir')->label('Abrir')->icon(Heroicon::OutlinedPencilSquare),
+                    static fn (FacturaBorrador $record): FacturaBorrador => $record,
+                )->visible(fn (FacturaBorrador $record): bool => Gate::allows('update', $record)),
             ]);
     }
 
@@ -119,7 +122,6 @@ class FacturaBorradorResource extends Resource
     {
         return [
             'index' => ListFacturaBorradores::route('/'),
-            'edit'  => EditFacturaBorrador::route('/{record}/editar'),
         ];
     }
 }

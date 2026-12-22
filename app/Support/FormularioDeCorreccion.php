@@ -15,6 +15,7 @@ use App\Domain\ValueObjects\CorreccionDeFactura;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\LineaCorregida;
 use App\Domain\ValueObjects\Monto;
+use App\Domain\ValueObjects\RenglonDeCuenta;
 use App\Models\Almacen;
 use App\Models\Cargo;
 use App\Models\Convenio;
@@ -23,6 +24,7 @@ use App\Models\FacturaBorrador;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Medico;
+use App\Models\PrincipioActivo;
 use App\Services\ConsultorDeExistencias;
 use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
@@ -47,6 +49,9 @@ final class FormularioDeCorreccion
 
     /** Lo de cada renglón que sí se teclea. */
     private const TECLEADO = ['cantidad', 'precio', 'descuento', 'regimen_isv'];
+
+    /** Lo que además se elige en un renglón nuevo. */
+    private const DEL_NUEVO = ['item_id', 'forma', 'almacen_id', 'medico_id'];
 
     /**
      * Lo que se ve al abrir el borrador: los cargos de hoy, con lo que se
@@ -86,25 +91,28 @@ final class FormularioDeCorreccion
             }
 
             $papel = $emisor->renglonDelCargo($cargo);
-            $bruto = Decimal::de($cargo->bruto);
+            $comoSeLee = RenglonDeCuenta::de(collect([$cargo]));
 
             $renglones[] = array_merge([
                 'cargo_id'    => $cargo->id,
-                'descripcion' => $cargo->texto,
+                'descripcion' => $comoSeLee->titulo(),
+                'de_quien'    => $comoSeLee->deQuien(),
+                'tipo'        => $comoSeLee->tipo()?->value,
+                'unidad'      => $comoSeLee->unidad,
                 'cantidad'    => self::sinCerosDeMas($papel['cantidad']),
                 'precio'      => self::sinCerosDeMas($papel['precio_unitario'], 2),
                 'descuento'   => $cargo->descuento_comercial,
                 'regimen_isv' => $cargo->regimen_isv->value,
-                'ley'         => $bruto->esCero() ? '0' : Decimal::de($cargo->descuento_legal)->entre($bruto)->exacto(),
             ], array_intersect_key($tecleado ?? [], array_flip(self::TECLEADO)));
         }
 
         return array_merge(
             self::cliente($borrador),
-            ['nuevos' => [], 'cubre_el_seguro' => null],
+            ['cubre_el_seguro' => null],
             array_intersect_key($guardado, array_flip(self::CAMPOS)),
             [
                 'renglones'     => $renglones,
+                'nuevos'        => self::conSuNombre(self::filas($guardado['nuevos'] ?? null)),
                 'cargos_vistos' => array_values($cargos->map(static fn (Cargo $cargo): int => $cargo->id)->all()),
             ],
         );
@@ -158,10 +166,43 @@ final class FormularioDeCorreccion
     public static function soloLoDelBorrador(array $datos): array
     {
         $limpio = array_intersect_key($datos, array_flip(self::CAMPOS));
-        $limpio['renglones'] = self::filas($limpio['renglones'] ?? null);
-        $limpio['nuevos'] = self::filas($limpio['nuevos'] ?? null);
+        $limpio['renglones'] = self::soloEstas(self::filas($limpio['renglones'] ?? null), ['cargo_id', ...self::TECLEADO]);
+        $limpio['nuevos'] = self::soloEstas(self::filas($limpio['nuevos'] ?? null), [...self::DEL_NUEVO, ...self::TECLEADO]);
 
         return $limpio;
+    }
+
+    /**
+     * El nombre y el tipo son para la pantalla: no se guardan.
+     *
+     * @param list<array<array-key, mixed>> $filas
+     * @param list<string> $llaves
+     *
+     * @return list<array<array-key, mixed>>
+     */
+    private static function soloEstas(array $filas, array $llaves): array
+    {
+        return array_map(static fn (array $fila): array => array_intersect_key($fila, array_flip($llaves)), $filas);
+    }
+
+    /**
+     * @param list<array<array-key, mixed>> $filas
+     *
+     * @return list<array<array-key, mixed>>
+     */
+    private static function conSuNombre(array $filas): array
+    {
+        $items = Item::query()->whereKey(self::ids(array_column($filas, 'item_id')))->get()->keyBy('id');
+
+        return array_map(static function (array $fila) use ($items): array {
+            $item = is_numeric($fila['item_id'] ?? null) ? $items->get((int) $fila['item_id']) : null;
+
+            return [
+                ...$fila,
+                'descripcion' => $item instanceof Item ? $item->nombre : 'Producto que ya no está en el catálogo',
+                'tipo'        => $item instanceof Item ? $item->tipo->value : null,
+            ];
+        }, $filas);
     }
 
     /**
@@ -221,27 +262,6 @@ final class FormularioDeCorreccion
     }
 
     /**
-     * Cuánto da un renglón mientras se escribe. Es una estimación para la
-     * fila; el total exacto lo da «Calcular», que corre el motor.
-     */
-    public static function importe(mixed $cantidad, mixed $precio, mixed $descuento, mixed $ley, mixed $regimen): ?Decimal
-    {
-        $cuantos = NumeroDeFormulario::aDecimal($cantidad);
-        $aCuanto = NumeroDeFormulario::aDecimal($precio);
-        $tasa = RegimenIsv::tryFrom(is_string($regimen) ? $regimen : '');
-
-        if (! $cuantos instanceof Decimal || ! $aCuanto instanceof Decimal || ! $tasa instanceof RegimenIsv) {
-            return null;
-        }
-
-        $bruto = Decimal::de($cuantos->por($aCuanto)->redondeado(2));
-        $deLey = Decimal::de($bruto->por(is_string($ley) && is_numeric($ley) ? $ley : '0')->redondeado(2));
-        $neto = $bruto->restar($deLey)->restar(NumeroDeFormulario::aDecimal($descuento) ?? Decimal::cero());
-
-        return Decimal::de($neto->sumar($neto->por($tasa->tasaComoTexto()))->redondeado(2));
-    }
-
-    /**
      * La rebaja que le toca a la cantidad o al precio nuevos: si eran diez
      * con L 10 y ahora son cinco, L 5. Se puede volver a escribir.
      */
@@ -262,7 +282,7 @@ final class FormularioDeCorreccion
     /**
      * Las cirugías presupuestadas, que se ven y no se cambian.
      *
-     * @return list<string>
+     * @return list<array{texto: string, total: string}>
      */
     public static function paquetes(FacturaBorrador $borrador): array
     {
@@ -270,7 +290,7 @@ final class FormularioDeCorreccion
 
         foreach (app(EmisorDeBorrador::class)->cargosDe($borrador) as $cargo) {
             if ($cargo->presupuesto_id !== null) {
-                $paquetes[] = $cargo->texto.' · L '.number_format((float) $cargo->total, 2);
+                $paquetes[] = ['texto' => $cargo->texto, 'total' => $cargo->total];
             }
         }
 
@@ -285,15 +305,137 @@ final class FormularioDeCorreccion
     }
 
     /**
-     * Sin los paquetes: una cirugía entra a la cuenta por su presupuesto.
+     * Lo que encontró lo escrito o escaneado, para las tarjetas.
      *
-     * @return array<int, string>
+     * Un código —del hospital o de barras, del producto o de su envase—
+     * da uno solo; la etiqueta de una gaveta, lo que lleva ese principio
+     * activo; un nombre exacto, ese; y lo demás se busca como en la
+     * cuenta. Sin los paquetes: una cirugía entra por su presupuesto.
+     *
+     * @return list<array{id: int, nombre: string, tipo: string, icono: string, detalle: string}>
      */
-    public static function buscarItems(string $texto): array
+    public static function encontrar(string $texto): array
     {
-        return Item::buscar($texto, soloVigentes: true, soloDelRol: true, soloLoQueSeCobra: true, sinPaquetes: true)
-            ->mapWithKeys(static fn (Item $item): array => [(int) $item->id => $item->etiqueta()])
-            ->all();
+        $texto = trim($texto);
+
+        if ($texto === '') {
+            return [];
+        }
+
+        $envase = ItemPresentacion::query()->with('item')->where('codigo_barras', $texto)->first();
+        $porCodigo = $envase instanceof ItemPresentacion ? $envase->item : Item::porCodigo($texto);
+
+        if ($porCodigo instanceof Item) {
+            $encontrados = new ColeccionDeModelos([$porCodigo]);
+        } elseif (PrincipioActivo::pareceUnCodigoSuyo($texto)) {
+            $encontrados = PrincipioActivo::query()
+                ->whereRaw('upper(codigo) = ?', [mb_strtoupper($texto)])
+                ->first()?->productosVigentes() ?? new ColeccionDeModelos;
+        } elseif (Item::alcanzaParaBuscar($texto)) {
+            $encontrados = Item::buscar(
+                $texto,
+                limite: self::cuantosSeVen(),
+                soloVigentes: true,
+                soloDelRol: true,
+                soloLoQueSeCobra: true,
+                sinPaquetes: true,
+            );
+
+            $clave = NormalizadorDeTexto::clave($texto);
+            $exactos = $encontrados->filter(static fn (Item $item): bool => NormalizadorDeTexto::clave($item->nombre) === $clave);
+
+            $encontrados = $exactos->isNotEmpty() ? $exactos : $encontrados;
+        } else {
+            return [];
+        }
+
+        $encontrados->loadMissing('unidadDispensacion');
+
+        return array_values($encontrados
+            ->reject(static fn (Item $item): bool => $item->tipo === TipoItem::Paquete)
+            ->map(static fn (Item $item): array => [
+                'id'      => (int) $item->id,
+                'nombre'  => $item->nombre,
+                'tipo'    => $item->tipo->value,
+                'icono'   => $item->tipo->icono(),
+                'detalle' => implode(' · ', array_filter([
+                    $item->codigo,
+                    $item->unidad_dispensacion_id === null ? null : 'por '.mb_strtolower($item->unidadDispensacion->nombre),
+                ])),
+            ])
+            ->all());
+    }
+
+    public static function cuantosSeVen(): int
+    {
+        $cuantos = config('sihla.facturacion.resultados_de_busqueda', 12);
+
+        return max(1, is_numeric($cuantos) ? (int) $cuantos : 12);
+    }
+
+    /**
+     * El renglón de un producto recién elegido.
+     *
+     * El precio va vacío: es «el del tarifario» hasta que alguien escriba
+     * otro. Cómo se agrega queda sin marcar si hay más de una forma: la
+     * caja y la tableta son plata distinta, y lo dice quien factura.
+     *
+     * @return array<string, mixed>
+     */
+    public static function filaNueva(Item $item, int $sedeId): array
+    {
+        $formas = self::formas($item);
+
+        return [
+            'item_id'     => (int) $item->id,
+            'descripcion' => $item->nombre,
+            'tipo'        => $item->tipo->value,
+            'forma'       => count($formas) > 1 ? null : FormasDeCobro::SUELTA,
+            'almacen_id'  => array_key_first(self::estantes($item, $sedeId)),
+            'medico_id'   => null,
+            'cantidad'    => '1',
+            'precio'      => null,
+            'descuento'   => null,
+            'regimen_isv' => $item->regimen_isv->value,
+        ];
+    }
+
+    /**
+     * Lo que hay que elegir antes de poder cobrar un renglón nuevo.
+     *
+     * @param array<array-key, mixed> $fila
+     */
+    public static function loQueLeFalta(FacturaBorrador $borrador, array $fila): ?string
+    {
+        $item = self::item($fila['item_id'] ?? null);
+
+        if (! $item instanceof Item) {
+            return 'ese producto ya no está, quitá el renglón';
+        }
+
+        $formas = self::formas($item);
+
+        if (count($formas) > 1 && ! array_key_exists(self::texto($fila['forma'] ?? null) ?? '', $formas)) {
+            return 'elegí cómo se le agrega';
+        }
+
+        if ($item->mueveInventario() && ! $item->tieneStockInfinito()) {
+            $estantes = self::estantes($item, $borrador->sede_id);
+
+            if ($estantes === []) {
+                return 'no hay existencia en ningún estante';
+            }
+
+            if (! is_numeric($fila['almacen_id'] ?? null) || ! array_key_exists((int) $fila['almacen_id'], $estantes)) {
+                return 'elegí de qué estante sale';
+            }
+        }
+
+        if (self::pideMedico($item) && ! $item->aceptaSinMedico() && ! is_numeric($fila['medico_id'] ?? null)) {
+            return 'elegí de qué médico es';
+        }
+
+        return null;
     }
 
     /**
@@ -343,7 +485,8 @@ final class FormularioDeCorreccion
         /** @var ColeccionDeModelos<int, Almacen> $almacenes */
         $almacenes = AlmacenesDelUsuario::elegibles()->vigentes()->where('sede_id', $sedeId)->orderBy('nombre')->get();
 
-        foreach ($almacenes as $almacen) {
+        /* Primero los que dispensan a paciente: el primero es el que viene puesto. */
+        foreach ($almacenes->sortByDesc(static fn (Almacen $almacen): bool => $almacen->tipo->dispensaAPaciente()) as $almacen) {
             $hay = app(ConsultorDeExistencias::class)->totalEn($item, $almacen);
 
             if ($item->tieneStockInfinito()) {
@@ -432,6 +575,12 @@ final class FormularioDeCorreccion
 
         if (! $item instanceof Item) {
             throw FacturaException::faltaElProductoDelRenglon();
+        }
+
+        $falta = self::loQueLeFalta($borrador, $fila);
+
+        if ($falta !== null) {
+            throw FacturaException::leFaltaAlRenglon($item->nombre, $falta);
         }
 
         $forma = self::texto($fila['forma'] ?? null);

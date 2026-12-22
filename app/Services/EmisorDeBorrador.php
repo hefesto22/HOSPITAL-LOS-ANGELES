@@ -19,6 +19,7 @@ use App\Domain\ValueObjects\LineaCorregida;
 use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\MedioDePago;
 use App\Domain\ValueObjects\Monto;
+use App\Domain\ValueObjects\RenglonDeCuenta;
 use App\Domain\ValueObjects\ResultadoDeCorreccion;
 use App\Models\Abono;
 use App\Models\Cargo;
@@ -165,6 +166,10 @@ final class EmisorDeBorrador
             return $e->getMessage();
         }
 
+        if ($resultado->falta !== null) {
+            return $resultado->falta;
+        }
+
         $borrador->update(['total' => $resultado->total->redondeado(2)]);
 
         return null;
@@ -191,14 +196,15 @@ final class EmisorDeBorrador
         try {
             $listo = $this->preparar($borrador, self::PORQUE, $quien);
 
-            $total = $this->emisor->sumar($this->emisor->cargosAFacturar($listo['cuenta']))['total'];
-
-            $this->emisor->exigirDocumentoSiCorresponde($listo['cliente'], $total);
+            $sumas = $this->emisor->sumar($this->emisor->cargosAFacturar($listo['cuenta']));
 
             return new ResultadoDeCorreccion(
-                total: $total,
-                aCargoDelSeguro: $this->emisor->aCargoDelSeguro($listo['cuenta'], $total),
+                total: $sumas['total'],
+                aCargoDelSeguro: $this->emisor->aCargoDelSeguro($listo['cuenta'], $sumas['total']),
                 saldoDelPaciente: $listo['cuenta']->saldoPendienteDelPaciente(),
+                sumas: $sumas,
+                renglones: $listo['renglones'],
+                falta: $this->loQueFalta($listo['cuenta'], $listo['cliente'])?->getMessage(),
             );
         } finally {
             DB::rollBack();
@@ -206,9 +212,23 @@ final class EmisorDeBorrador
     }
 
     /**
+     * Lo mismo con lo que está en pantalla y todavía no se guardó.
+     *
+     * @param array<string, mixed> $datos
+     */
+    public function calcular(FacturaBorrador $borrador, array $datos, User $quien): ResultadoDeCorreccion
+    {
+        $enPantalla = clone $borrador;
+        $enPantalla->datos = FormularioDeCorreccion::soloLoDelBorrador($datos);
+
+        return $this->simular($enPantalla, $quien);
+    }
+
+    /**
      * Emite la factura del borrador y borra el borrador.
      *
      * @param string $motivo por qué se anula la factura anterior; solo si corrige una
+     * @param Decimal|null $loQueSeDijo lo que el botón dijo que se iba a cobrar: si cambió, no se cobra (§9.M14)
      */
     public function emitir(
         FacturaBorrador $borrador,
@@ -216,10 +236,11 @@ final class EmisorDeBorrador
         string $motivo = '',
         ?FormaDePago $cobrarCon = null,
         ?string $banco = null,
+        ?Decimal $loQueSeDijo = null,
     ): ResultadoDeCorreccion {
         PlazoDeBorradores::exigir();
 
-        return DB::transaction(function () use ($borrador, $quien, $motivo, $cobrarCon, $banco): ResultadoDeCorreccion {
+        return DB::transaction(function () use ($borrador, $quien, $motivo, $cobrarCon, $banco, $loQueSeDijo): ResultadoDeCorreccion {
             /* El segundo clic espera acá y encuentra que ya no está. */
             $bloqueado = FacturaBorrador::query()->whereKey($borrador->id)->lockForUpdate()->first()
                 ?? throw FacturaException::eseBorradorYaNoEsta();
@@ -229,6 +250,16 @@ final class EmisorDeBorrador
             $anterior = $listo['anterior'];
             $saldo = $cuenta->saldoPendienteDelPaciente();
             $recibo = null;
+
+            $falta = $this->loQueFalta($cuenta, $listo['cliente']);
+
+            if ($falta instanceof SihlaException) {
+                throw $falta;
+            }
+
+            if ($loQueSeDijo instanceof Decimal && $saldo->redondeado(2) !== $loQueSeDijo->redondeado(2)) {
+                throw FacturaException::elSaldoCambio($saldo->redondeado(2));
+            }
 
             if ($saldo->mayorQue('0')) {
                 $recibo = $this->cobrar($cuenta, $saldo, $cobrarCon, $banco, $quien);
@@ -284,7 +315,7 @@ final class EmisorDeBorrador
     /**
      * Todo lo que va antes de cobrar y de tomar el número.
      *
-     * @return array{cuenta: Cuenta, anterior: Factura|null, cliente: ClienteDeFactura, nota: string|null}
+     * @return array{cuenta: Cuenta, anterior: Factura|null, cliente: ClienteDeFactura, nota: string|null, renglones: array<string, RenglonDeCuenta>}
      */
     private function preparar(FacturaBorrador $borrador, string $motivo, User $quien): array
     {
@@ -322,7 +353,7 @@ final class EmisorDeBorrador
             throw FacturaException::laCuentaCambioDespuesDelBorrador($cuenta->numero);
         }
 
-        $this->corregirLosCargos($anterior, $cuenta, $this->plan($cargos, $correccion), $correccion, $quien);
+        $renglones = $this->corregirLosCargos($anterior, $cuenta, $this->plan($cargos, $correccion), $correccion, $quien);
 
         if ($correccion->cubreElSeguro instanceof Monto) {
             $this->autorizaciones->registrar($cuenta, null, $correccion->cubreElSeguro, $quien);
@@ -331,14 +362,36 @@ final class EmisorDeBorrador
         $cuenta->refresh();
         $cliente = $this->emisor->conElRtnDelPagador($cuenta, $correccion->cliente);
 
-        $hayExonerado = $this->emisor->cargosAFacturar($cuenta)
-            ->contains(static fn (Cargo $cargo): bool => $cargo->regimen_isv === RegimenIsv::Exonerado);
+        return [
+            'cuenta'    => $cuenta,
+            'anterior'  => $anterior,
+            'cliente'   => $cliente,
+            'nota'      => $correccion->nota,
+            'renglones' => $renglones,
+        ];
+    }
+
+    /**
+     * Lo que impide emitir aunque la factura ya esté armada: el RTN que
+     * se pide por el monto, y la constancia del exonerado.
+     */
+    private function loQueFalta(Cuenta $cuenta, ClienteDeFactura $cliente): ?SihlaException
+    {
+        $cargos = $this->emisor->cargosAFacturar($cuenta);
+
+        $hayExonerado = $cargos->contains(static fn (Cargo $cargo): bool => $cargo->regimen_isv === RegimenIsv::Exonerado);
 
         if ($hayExonerado && trim((string) $cliente->constanciaExonerado) === '') {
-            throw FacturaException::faltaLaConstancia();
+            return FacturaException::faltaLaConstancia();
         }
 
-        return ['cuenta' => $cuenta, 'anterior' => $anterior, 'cliente' => $cliente, 'nota' => $correccion->nota];
+        try {
+            $this->emisor->exigirDocumentoSiCorresponde($cliente, $this->emisor->sumar($cargos)['total']);
+        } catch (SihlaException $e) {
+            return $e;
+        }
+
+        return null;
     }
 
     /**
@@ -374,7 +427,7 @@ final class EmisorDeBorrador
      *
      * @param ColeccionDeModelos<int, Cargo> $cargos
      *
-     * @return array{quitar: list<Cargo>, rehacer: list<array{cargo: Cargo, linea: LineaCorregida}>}
+     * @return array{quitar: list<Cargo>, rehacer: list<array{cargo: Cargo, linea: LineaCorregida}>, igual: list<Cargo>}
      */
     private function plan(ColeccionDeModelos $cargos, CorreccionDeFactura $correccion): array
     {
@@ -393,6 +446,7 @@ final class EmisorDeBorrador
 
         $quitar = [];
         $rehacer = [];
+        $igual = [];
 
         foreach ($cargos as $cargo) {
             if ($cargo->presupuesto_id !== null) {
@@ -409,6 +463,8 @@ final class EmisorDeBorrador
 
             if ($this->cambio($cargo, $linea)) {
                 $rehacer[] = ['cargo' => $cargo, 'linea' => $linea];
+            } else {
+                $igual[] = $cargo;
             }
         }
 
@@ -416,7 +472,7 @@ final class EmisorDeBorrador
             throw FacturaException::quedariaSinRenglones();
         }
 
-        return ['quitar' => $quitar, 'rehacer' => $rehacer];
+        return ['quitar' => $quitar, 'rehacer' => $rehacer, 'igual' => $igual];
     }
 
     private function cambio(Cargo $cargo, LineaCorregida $linea): bool
@@ -438,7 +494,9 @@ final class EmisorDeBorrador
     }
 
     /**
-     * @param array{quitar: list<Cargo>, rehacer: list<array{cargo: Cargo, linea: LineaCorregida}>} $plan
+     * @param array{quitar: list<Cargo>, rehacer: list<array{cargo: Cargo, linea: LineaCorregida}>, igual: list<Cargo>} $plan
+     *
+     * @return array<string, RenglonDeCuenta> cómo quedó cada renglón
      */
     private function corregirLosCargos(
         ?Factura $anterior,
@@ -446,7 +504,13 @@ final class EmisorDeBorrador
         array $plan,
         CorreccionDeFactura $correccion,
         User $quien,
-    ): void {
+    ): array {
+        $renglones = [];
+
+        foreach ($plan['igual'] as $cargo) {
+            $renglones['c'.$cargo->id] = RenglonDeCuenta::de(collect([$cargo]));
+        }
+
         /*
          * Todas las anulaciones primero y las altas después: lo que se
          * devuelve al estante alcanza para lo que se vuelve a sacar.
@@ -456,12 +520,18 @@ final class EmisorDeBorrador
         }
 
         foreach ($plan['rehacer'] as ['cargo' => $cargo, 'linea' => $linea]) {
-            $this->registrador->registrar($cuenta, $this->laMismaCorregida($cargo, $linea, self::PORQUE, $quien));
+            $renglones['c'.$cargo->id] = RenglonDeCuenta::de(
+                $this->registrador->registrar($cuenta, $this->laMismaCorregida($cargo, $linea, self::PORQUE, $quien)),
+            );
         }
 
-        foreach ($correccion->nuevos as $linea) {
-            $this->registrador->registrar($cuenta, $this->unaNueva($anterior, $linea, self::PORQUE, $quien));
+        foreach ($correccion->nuevos as $posicion => $linea) {
+            $renglones['n'.$posicion] = RenglonDeCuenta::de(
+                $this->registrador->registrar($cuenta, $this->unaNueva($anterior, $linea, self::PORQUE, $quien)),
+            );
         }
+
+        return $renglones;
     }
 
     /**

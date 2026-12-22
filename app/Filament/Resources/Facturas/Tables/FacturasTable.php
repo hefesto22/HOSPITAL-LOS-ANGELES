@@ -10,14 +10,14 @@ use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\EstadoTurnoDeCaja;
 use App\Domain\Enums\TipoConvenio;
 use App\Domain\Exceptions\SihlaException;
-use App\Filament\Resources\FacturaBorradores\FacturaBorradorResource;
-use App\Filament\Resources\Facturas\Pages\ListFacturas;
+use App\Filament\Resources\FacturaBorradores\Actions\BorradorEnModal;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Abono;
 use App\Models\AbonoMedio;
 use App\Models\Convenio;
 use App\Models\Cuenta;
 use App\Models\Factura;
+use App\Models\FacturaBorrador;
 use App\Models\TurnoDeCaja;
 use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
@@ -246,23 +246,14 @@ class FacturasTable
                  * sale otra. Pasado el plazo el botón no está, y el
                  * servicio lo rechaza igual.
                  */
-                Action::make('corregir')
-                    ->label('Corregir')
-                    ->icon(Heroicon::OutlinedPencilSquare)
-                    ->iconButton()
-                    ->tooltip('Corregir en un borrador')
-                    ->visible(fn (Factura $record): bool => Gate::allows('hacerBorrador', $record))
-                    ->action(function (Factura $record, ListFacturas $livewire): void {
-                        try {
-                            $borrador = app(EmisorDeBorrador::class)->deLaFactura($record);
-                        } catch (SihlaException $e) {
-                            Notification::make()->danger()->title('No se pudo abrir el borrador')->body($e->getMessage())->persistent()->send();
-
-                            return;
-                        }
-
-                        $livewire->redirect(FacturaBorradorResource::getUrl('edit', ['record' => $borrador]));
-                    }),
+                BorradorEnModal::vestir(
+                    Action::make('corregir')
+                        ->label('Corregir')
+                        ->icon(Heroicon::OutlinedPencilSquare)
+                        ->iconButton()
+                        ->tooltip('Corregir en un borrador'),
+                    static fn (Factura $record): FacturaBorrador => app(EmisorDeBorrador::class)->deLaFactura($record),
+                )->visible(fn (Factura $record): bool => Gate::allows('hacerBorrador', $record)),
 
                 /*
                  * ⚠️ Anular NO devuelve plata ni libera el número: el

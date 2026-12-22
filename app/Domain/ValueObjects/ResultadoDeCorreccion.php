@@ -15,12 +15,20 @@ use App\Models\Factura;
  */
 final readonly class ResultadoDeCorreccion
 {
+    /**
+     * @param array<string, Decimal> $sumas las de `EmisorDeFactura::sumar()`
+     * @param array<string, RenglonDeCuenta> $renglones cómo queda cada uno: «c12» el del cargo 12, «n0» el primero agregado
+     * @param string|null $falta lo que falta para poder emitir, aunque los números ya estén
+     */
     public function __construct(
         public Decimal $total,
         public Decimal $aCargoDelSeguro,
         public Decimal $saldoDelPaciente,
         public ?Abono $recibo = null,
         public ?Factura $factura = null,
+        public array $sumas = [],
+        public array $renglones = [],
+        public ?string $falta = null,
     ) {}
 
     public function faltaCobrar(): bool

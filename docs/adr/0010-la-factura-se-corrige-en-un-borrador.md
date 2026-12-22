@@ -40,9 +40,13 @@ La primera versión de esta decisión, del mismo día y nunca subida, dejaba cor
 - La base rechaza cualquier cambio en una factura emitida **y en sus renglones**, que antes no los cuidaba nadie.
 - Al vencer el plazo pueden quedar borradores sin emitir en `factura_borradores`. No son documentos fiscales ni traban la cuenta.
 
+## Dónde se edita
+
+En un modal con la forma del de «Cuentas abiertas» (Mauricio, 21-dic-2026): cliente plegado, buscador, renglones con − y +, totales. Lo abren el lápiz de Facturas, la lista de Borradores y el «⋯» de la cuenta, todos con `BorradorEnModal`. Adentro va `ModalDeBorrador`, un componente Livewire aparte: sumar uno no vuelve a mandar la página de atrás. Los totales en pantalla salen de `EmisorDeBorrador::calcular()`, que hace el camino de emitir y lo deshace.
+
 ## Para quitarlo del todo, después del plazo
 
-`FacturaBorradorResource`, `EmisorDeBorrador`, `FormularioDeCorreccion`, `PlazoDeBorradores`, `FacturaBorrador` y su policy, los botones en `FacturasTable`, `ListFacturas` y `CuentasAbiertas`, el permiso, y una migración que borre `factura_borradores`. Los triggers de `facturas` y `factura_lineas` se quedan.
+`FacturaBorradorResource` (con `BorradorEnModal`), `ModalDeBorrador` y su vista, `EmisorDeBorrador`, `FormularioDeCorreccion`, `PlazoDeBorradores`, `FacturaBorrador` y su policy, los botones en `FacturasTable`, `ListFacturas` y `CuentasAbiertas`, el permiso, y una migración que borre `factura_borradores`. Los triggers de `facturas` y `factura_lineas` se quedan.
 
 ## Referencias
 

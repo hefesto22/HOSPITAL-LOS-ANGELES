@@ -14,9 +14,9 @@ use App\Domain\Exceptions\FacturaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Pages\CuentasAbiertas;
-use App\Filament\Resources\FacturaBorradores\Pages\EditFacturaBorrador;
 use App\Filament\Resources\FacturaBorradores\Pages\ListFacturaBorradores;
 use App\Filament\Resources\Facturas\Pages\ListFacturas;
+use App\Livewire\ModalDeBorrador;
 use App\Models\Abono;
 use App\Models\Almacen;
 use App\Models\Cargo;
@@ -38,6 +38,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
@@ -517,6 +518,32 @@ function conLosRolesParaElBorrador(): void
     app(PermissionRegistrar::class)->forgetCachedPermissions();
 }
 
+/**
+ * @param array{factura: Factura, quien: User} $emitida
+ *
+ * @return Testable<ModalDeBorrador>
+ */
+function abrirElBorradorDe(array $emitida): Testable
+{
+    $emitida['quien']->assignRole('direccion');
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+    return Livewire::test(ModalDeBorrador::class, [
+        'borrador' => app(EmisorDeBorrador::class)->deLaFactura($emitida['factura'])->id,
+    ]);
+}
+
+/**
+ * En qué fila quedó el renglón de ese precio.
+ *
+ * @param Testable<ModalDeBorrador> $modal
+ */
+function filaDelPrecio(Testable $modal, string $precio): int
+{
+    return (int) collect((array) $modal->get('datos.renglones'))
+        ->search(static fn (mixed $fila): bool => is_array($fila) && $fila['precio'] === $precio);
+}
+
 it('🔴 es de direccion; caja y auditoria no', function (string $rol, bool $puede): void {
     conLosRolesParaElBorrador();
     ['factura' => $factura, 'quien' => $quien] = unaFacturaParaElBorrador();
@@ -526,50 +553,170 @@ it('🔴 es de direccion; caja y auditoria no', function (string $rol, bool $pue
 
     expect(Gate::forUser($quien)->allows('hacerBorrador', $factura))->toBe($puede);
 
-    foreach ([EditFacturaBorrador::getUrl(['record' => $borrador]), ListFacturaBorradores::getUrl()] as $url) {
-        $pantalla = $this->actingAs($quien)->get($url);
-        $puede ? $pantalla->assertOk() : $pantalla->assertForbidden();
-    }
+    $lista = $this->actingAs($quien)->get(ListFacturaBorradores::getUrl());
+    $modal = Livewire::test(ModalDeBorrador::class, ['borrador' => $borrador->id]);
+
+    $puede ? $lista->assertOk() : $lista->assertForbidden();
+    $puede ? $modal->assertOk() : $modal->assertForbidden();
 })->with([['direccion', true], ['caja', false], ['auditoria', false]]);
 
-it('🔴 desde la lista: corregir, cambiar, guardar y emitir', function (): void {
+it('🔴 si le quitan el permiso con el modal abierto, el servidor ya no le hace caso', function (): void {
     conLosRolesParaElBorrador();
-    ['factura' => $factura, 'quien' => $quien] = unaFacturaParaElBorrador();
-    $quien->assignRole('direccion');
-    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    $emitida = unaFacturaParaElBorrador();
+    $modal = abrirElBorradorDe($emitida);
+
+    $emitida['quien']->syncRoles(['caja']);
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $this->actingAs($emitida['quien']->fresh());
+
+    $modal->call('guardar')->assertForbidden();
+});
+
+it('🔴 el lapiz de Facturas abre el modal, y guardar no emite', function (): void {
+    conLosRolesParaElBorrador();
+    $emitida = unaFacturaParaElBorrador();
+    ['factura' => $factura, 'cuenta' => $cuenta] = $emitida;
+    $modal = abrirElBorradorDe($emitida);
 
     Livewire::test(ListFacturas::class)
         ->assertActionVisible('borradores')
-        ->callTableAction('corregir', $factura)
-        ->assertRedirect(EditFacturaBorrador::getUrl(['record' => FacturaBorrador::query()->firstOrFail()]));
+        ->mountTableAction('corregir', $factura)
+        ->assertMountedActionModalSee([$cuenta->numero, $factura->numero])
+        ->assertSeeLivewire(ModalDeBorrador::class);
 
     $borrador = FacturaBorrador::query()->firstOrFail();
-    $pantalla = Livewire::test(EditFacturaBorrador::class, ['record' => $borrador->getRouteKey()])
-        ->assertSet('data.cliente_nombre', 'JUAN PEREZ');
 
-    $clave = collect((array) $pantalla->get('data.renglones'))
-        ->search(static fn (mixed $fila): bool => is_array($fila) && $fila['precio'] === '500.00');
+    $modal->assertSet('datos.cliente_nombre', 'JUAN PEREZ')->assertSee('Factura en borrador');
+    $fila = filaDelPrecio($modal, '500.00');
 
-    $pantalla
-        ->set("data.renglones.{$clave}.precio", '600')
-        ->call('save')
-        ->assertHasNoFormErrors()
-        ->assertNotified('Guardado');
+    $modal->set("datos.renglones.{$fila}.precio", '600')
+        ->assertSet('sucio', true)
+        ->assertSet('calculo.total', '900.00')
+        ->assertSee('Al paciente le falta pagar');
+
+    /* Todavía no se guardó nada. */
+    expect($borrador->refresh()->datos)->toBeNull();
+
+    $modal->call('guardar')->assertNotified('Borrador guardado')->assertDispatched('borrador-cerrado');
 
     expect($borrador->refresh()->total)->toBe('900.00')->and($factura->refresh()->total)->toBe('800.00');
+});
 
-    $pantalla
-        ->mountAction('emitir')
-        ->assertMountedActionModalSee(['L 100.00', $factura->numero])
-        ->setActionData(['cobrar_con' => FormaDePago::Efectivo->value])
-        ->callMountedAction()
-        ->assertHasNoActionErrors();
+it('🔴 emitir desde el modal cobra lo que dice el boton y anula la anterior', function (): void {
+    conLosRolesParaElBorrador();
+    $emitida = unaFacturaParaElBorrador();
+    $factura = $emitida['factura'];
+    $modal = abrirElBorradorDe($emitida);
+    $fila = filaDelPrecio($modal, '500.00');
+
+    $modal->set("datos.renglones.{$fila}.precio", '600')
+        ->call('prepararLaEmision')
+        ->assertSet('emitiendo', true)
+        ->assertSee('Cobrar L. 100.00 y emitir')
+        ->assertSee($factura->numero);
+
+    /* Sin decir con qué paga no sale nada. */
+    $modal->call('emitir')->assertNotified('No se emitió la factura');
+    expect($factura->refresh()->estado)->toBe(EstadoFactura::Emitida);
+
+    $modal->set('cierre.cobrar_con', FormaDePago::Efectivo->value)->call('emitir')->assertRedirect();
 
     $nueva = Factura::query()->latest('id')->firstOrFail();
 
     expect($nueva->total)->toBe('900.00')
         ->and($factura->refresh()->motivo_anulacion)->toBe('SE CORRIGE CON UNA FACTURA NUEVA');
     quedaCuadrada($nueva);
+});
+
+it('🔴 emitir sin pasar por la confirmacion no hace nada', function (): void {
+    conLosRolesParaElBorrador();
+    $emitida = unaFacturaParaElBorrador();
+
+    abrirElBorradorDe($emitida)->call('emitir')->assertNoRedirect();
+
+    expect(Factura::query()->count())->toBe(1);
+});
+
+it('🔴 el buscador agrega, suma lo repetido, y − + y ✕ mueven el total de una vez', function (): void {
+    conLosRolesParaElBorrador();
+    $emitida = unaFacturaParaElBorrador();
+    $nuevo = unServicioDe('120.0000');
+    $modal = abrirElBorradorDe($emitida);
+
+    $modal->call('entrar', $nuevo->codigo)
+        ->assertSet('datos.nuevos.0.item_id', $nuevo->id)
+        ->assertSet('buscador.escaneo', null)
+        ->assertSet('calculo.total', '920.00')
+        ->call('entrar', $nuevo->codigo)
+        ->assertSet('datos.nuevos.0.cantidad', '2')
+        ->assertCount('datos.nuevos', 1)
+        ->assertSet('calculo.total', '1040.00')
+        ->call('restarUno', 'nuevos', 0)
+        ->assertSet('calculo.total', '920.00')
+        /* El último no se resta: para eso está la ✕. */
+        ->call('restarUno', 'nuevos', 0)
+        ->assertSet('datos.nuevos.0.cantidad', '1')
+        ->call('quitar', 'nuevos', 0)
+        ->assertCount('datos.nuevos', 0)
+        ->assertSet('calculo.total', '800.00')
+        ->call('entrar', 'NO EXISTE ESTO')
+        ->assertSee('No hay nada con');
+});
+
+it('la rebaja se mueve con la cantidad', function (): void {
+    conLosRolesParaElBorrador();
+    $modal = abrirElBorradorDe(unaFacturaParaElBorrador());
+    $fila = filaDelPrecio($modal, '500.00');
+
+    $modal->set("datos.renglones.{$fila}.descuento", '50')
+        ->call('sumarUno', 'renglones', $fila)
+        ->assertSet("datos.renglones.{$fila}.cantidad", '2')
+        ->assertSet("datos.renglones.{$fila}.descuento", '100.00')
+        ->set("datos.renglones.{$fila}.cantidad", '4')
+        ->assertSet("datos.renglones.{$fila}.descuento", '200.00')
+        ->assertSet('calculo.total', '2100.00');
+});
+
+it('🔴 un medicamento sin existencia entra al borrador pero no suma, y dice por que', function (): void {
+    conLosRolesParaElBorrador();
+    $emitida = unaFacturaParaElBorrador();
+    $almacen = Almacen::factory()->de(TipoAlmacen::FarmaciaVenta)->create(['sede_id' => $emitida['factura']->sede_id]);
+    $item = unMedicamentoDeStockInfinito(infinito: false);
+    $modal = abrirElBorradorDe($emitida);
+
+    /* Sin existencia: entra al borrador, no suma y dice por qué. */
+    $modal->call('agregar', $item->id)
+        ->assertSet('calculo.total', '800.00')
+        ->assertSee('no hay existencia en ningún estante')
+        ->call('prepararLaEmision')
+        ->assertSet('emitiendo', false)
+        ->assertNotified('No se guardó');
+
+    recibirParaElStockInfinito($item, $almacen, '20');
+
+    $modal->set('datos.nuevos.0.almacen_id', (string) $almacen->id)->assertSet('calculo.total', '810.00');
+    expect(elSaldoDe($item, $almacen))->toBe('20.0000');
+});
+
+it('🔴 lo que se ve en el modal es lo que sale en la factura', function (): void {
+    conLosRolesParaElBorrador();
+    $emitida = unaFacturaParaElBorrador();
+    $modal = abrirElBorradorDe($emitida);
+    $fila = filaDelPrecio($modal, '500.00');
+
+    $modal->set("datos.renglones.{$fila}.regimen_isv", RegimenIsv::Gravado15->value)
+        ->set("datos.renglones.{$fila}.descuento", '33.33')
+        ->call('prepararLaEmision');
+    $visto = (array) $modal->get('calculo');
+    $modal->set('cierre.cobrar_con', FormaDePago::Efectivo->value)->call('emitir')->assertRedirect();
+
+    $nueva = Factura::query()->latest('id')->firstOrFail();
+
+    expect($nueva->total)->toBe($visto['total'])
+        ->and($nueva->isv)->toBe($visto['isv'])
+        ->and($nueva->gravado)->toBe($visto['gravado'])
+        ->and($nueva->exento)->toBe($visto['exento'])
+        ->and($nueva->bruto)->toBe($visto['bruto']);
 });
 
 it('desde la cuenta abierta se llega al borrador, y se puede descartar', function (): void {
@@ -583,26 +730,39 @@ it('desde la cuenta abierta se llega al borrador, y se puede descartar', functio
 
     Livewire::test(CuentasAbiertas::class)
         ->assertSee('Borrador de factura')
-        ->callAction('borradorDeFactura', arguments: ['cuenta' => $cuenta->id])
-        ->assertRedirect();
+        ->mountAction('borradorDeFactura', arguments: ['cuenta' => $cuenta->id])
+        ->assertSeeLivewire(ModalDeBorrador::class);
 
     $borrador = FacturaBorrador::query()->firstOrFail();
 
-    Livewire::test(EditFacturaBorrador::class, ['record' => $borrador->getRouteKey()])
-        ->assertSet('data.cliente_nombre', 'CONSUMIDOR FINAL')
-        ->callAction('descartar');
+    /* Abrirlo para mirar no lo deja en la lista. */
+    Livewire::test(ListFacturaBorradores::class)->assertCanNotSeeTableRecords([$borrador]);
+    $modal = Livewire::test(ModalDeBorrador::class, ['borrador' => $borrador->id])
+        ->assertSet('datos.cliente_nombre', 'CONSUMIDOR FINAL')
+        ->call('guardar');
+
+    $lista = Livewire::test(ListFacturaBorradores::class)
+        ->assertCanSeeTableRecords([$borrador])
+        ->mountTableAction('abrir', $borrador)
+        ->assertSeeLivewire(ModalDeBorrador::class);
+
+    $modal->call('descartar')->assertDispatched('borrador-cerrado')->assertSee('ya se emitió o se descartó');
+
+    /* La página de atrás se repinta con el borrador ya borrado: no nace otro. */
+    $lista->call('$refresh')->assertOk();
 
     expect(FacturaBorrador::query()->count())->toBe(0)
         ->and($cuenta->refresh()->estado)->toBe(EstadoCuenta::Abierta);
 });
 
-it('🔴 vencido el plazo no hay botones y la pantalla no abre, ni para el super admin', function (string $rol): void {
+it('🔴 vencido el plazo no hay botones y el modal no abre ni guarda, ni para el super admin', function (string $rol): void {
     conLosRolesParaElBorrador();
     ['factura' => $factura, 'quien' => $quien] = unaFacturaParaElBorrador();
     $quien->assignRole($rol);
     Filament::setCurrentPanel(Filament::getPanel('admin'));
     $borrador = app(EmisorDeBorrador::class)->deLaFactura($factura);
-    $abierta = Livewire::test(EditFacturaBorrador::class, ['record' => $borrador->getRouteKey()]);
+    $abierto = Livewire::test(ModalDeBorrador::class, ['borrador' => $borrador->id])->call('prepararLaEmision');
+    $guardado = $borrador->refresh()->datos;
 
     $this->travelTo('2027-01-01 00:00:01');
 
@@ -611,11 +771,14 @@ it('🔴 vencido el plazo no hay botones y la pantalla no abre, ni para el super
         ->assertTableActionHidden('corregir', $factura)
         ->assertTableActionVisible('anular', $factura);
     Livewire::test(CuentasAbiertas::class)->assertDontSee('Borrador de factura');
-
-    $this->get(EditFacturaBorrador::getUrl(['record' => $borrador]))->assertForbidden();
+    Livewire::test(ModalDeBorrador::class, ['borrador' => $borrador->id])->assertForbidden();
     $this->get(ListFacturaBorradores::getUrl())->assertForbidden();
 
     /* La pestaña que quedó abierta desde antes de medianoche. */
-    $abierta->call('save')->assertForbidden();
-    expect($borrador->refresh()->datos)->toBeNull();
+    $abierto->call('emitir');
+    $abierto->set('datos.cliente_nombre', 'OTRO')->call('guardar')->assertNotified('No se guardó');
+
+    expect($borrador->refresh()->datos)->toEqual($guardado)
+        ->and(Factura::query()->count())->toBe(1)
+        ->and($factura->refresh()->estado)->toBe(EstadoFactura::Emitida);
 })->with(['direccion', 'super_admin']);

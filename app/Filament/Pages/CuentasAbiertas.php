@@ -41,7 +41,7 @@ use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\PrecioResuelto;
 use App\Filament\Concerns\OperaElTurnoDeCaja;
 use App\Filament\Navegacion\GrupoDelMenu;
-use App\Filament\Resources\FacturaBorradores\FacturaBorradorResource;
+use App\Filament\Resources\FacturaBorradores\Actions\BorradorEnModal;
 use App\Filament\Schemas\Components\CampoMayusculas;
 use App\Models\Abono;
 use App\Models\Almacen;
@@ -7307,33 +7307,19 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * Abre el borrador de factura de una cuenta sin facturar (ADR-0010).
-     * No cambia la cuenta: solo lleva a la pantalla donde se prepara.
+     * El borrador de factura de una cuenta sin facturar, en un modal como
+     * el de la cuenta (ADR-0010). Nada cambia en la cuenta hasta emitir.
      */
     public function borradorDeFacturaAction(): Action
     {
-        return Action::make('borradorDeFactura')
-            ->label('Borrador de factura')
-            ->icon(Heroicon::OutlinedPencilSquare)
-            ->action(function (array $arguments): void {
-                Gate::authorize('create', FacturaBorrador::class);
-
+        return BorradorEnModal::vestir(
+            Action::make('borradorDeFactura')->label('Borrador de factura'),
+            function (array $arguments): ?FacturaBorrador {
                 $cuenta = $this->cuentaDe($arguments);
 
-                if (! $cuenta instanceof Cuenta) {
-                    return;
-                }
-
-                try {
-                    $borrador = app(EmisorDeBorrador::class)->deLaCuenta($cuenta);
-                } catch (SihlaException $e) {
-                    Notification::make()->danger()->title('No se pudo abrir el borrador')->body($e->getMessage())->persistent()->send();
-
-                    return;
-                }
-
-                $this->redirect(FacturaBorradorResource::getUrl('edit', ['record' => $borrador]));
-            });
+                return $cuenta instanceof Cuenta ? app(EmisorDeBorrador::class)->deLaCuenta($cuenta) : null;
+            },
+        )->visible(fn (): bool => $this->puedeHacerBorradores());
     }
 
     /**

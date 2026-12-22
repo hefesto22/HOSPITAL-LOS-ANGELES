@@ -249,4 +249,17 @@ final class FacturaException extends SihlaException
     {
         return new self('Hay un renglón nuevo sin producto. Elegilo, o quitá ese renglón.');
     }
+
+    /**
+     * @param string $que «elegí de qué estante sale»
+     */
+    public static function leFaltaAlRenglon(string $producto, string $que): self
+    {
+        return new self("{$producto}: {$que}.");
+    }
+
+    public static function elSaldoCambio(string $ahora): self
+    {
+        return new self("El saldo del paciente cambió: ahora le falta pagar L {$ahora}. Volvé a revisar y emití otra vez.");
+    }
 }
