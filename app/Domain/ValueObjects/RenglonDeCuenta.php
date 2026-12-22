@@ -255,20 +255,6 @@ final readonly class RenglonDeCuenta
     }
 
     /**
-     * Cuánto del descuento es de ley. `descuento` trae los dos juntos.
-     */
-    public function descuentoDeLey(): Decimal
-    {
-        $deLey = Decimal::cero();
-
-        foreach ($this->entregas as $entrega) {
-            $deLey = $deLey->sumar($entrega->descuento_legal);
-        }
-
-        return $deLey;
-    }
-
-    /**
      * El descuento como parte de lo que valía: «30 %». Nulo sin descuento.
      */
     public function porcentajeDeDescuento(): ?string

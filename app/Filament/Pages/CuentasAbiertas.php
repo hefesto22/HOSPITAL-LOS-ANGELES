@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Filament\Pages;
 
-use App\Domain\Enums\CategoriaLegalDeDescuento;
 use App\Domain\Enums\EstadoAbono;
 use App\Domain\Enums\EstadoCargo;
 use App\Domain\Enums\EstadoCuenta;
@@ -73,6 +72,7 @@ use App\Services\AbridorDeEncuentro;
 use App\Services\AgregadorDePresupuestoALaCuenta;
 use App\Services\AnuladorDeCargo;
 use App\Services\AnuladorDeCuenta;
+use App\Services\AplicadorDeDescuentoDeFarmacia;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
 use App\Services\CalculadoraDeCobertura;
 use App\Services\ConsultorDeExistencias;
@@ -81,7 +81,6 @@ use App\Services\EmisorDeFactura;
 use App\Services\FormasDeCobro;
 use App\Services\GastosDelServicio;
 use App\Services\LecturaEnEnvases;
-use App\Services\PoliticaDeDescuentoComercial;
 use App\Services\ProponedorDeHonorario;
 use App\Services\ReceptorDeAbono;
 use App\Services\RegistradorDeAutorizacion;
@@ -1980,8 +1979,8 @@ class CuentasAbiertas extends Page
                      * banda les aparecía y lo que tecleaban no tomaba.
                      */
                     'puede'      => $cuenta instanceof Cuenta && Gate::allows('update', $cuenta),
-                    'tope'       => $this->topeDeDescuento($cuenta)->por('100')->redondeado(2),
-                    'ayuda'      => $this->ayudaDelDescuento($cuenta),
+                    'tope'       => app(AplicadorDeDescuentoDeFarmacia::class)->tope($cuenta)->por('100')->redondeado(2),
+                    'ayuda'      => app(AplicadorDeDescuentoDeFarmacia::class)->ayuda($cuenta),
                     'descuento'  => $this->descuentoDeLaTanda,
                     'motivo'     => $this->motivoDeLaTanda,
                     'servicios'  => $this->datosDelDescuento($cuenta, RubroDeDescuento::Servicios),
@@ -7520,110 +7519,17 @@ class CuentasAbiertas extends Page
      */
     private function rehacerLasLineasConElDescuento(Cuenta $cuenta): void
     {
-        $fraccion = $cuenta->descuento_hospital === null
-            ? null
-            : Decimal::de($cuenta->descuento_hospital);
-
-        $motivo = $cuenta->motivo_descuento_hospital;
-
-        /*
-         * Solo lo de farmacia, solo lo que todavía se puede anular, y
-         * solo lo que NO tiene ya el descuento que corresponde. Sin esa
-         * última condición, cada vez que alguien saliera del campo se
-         * anularía y recargaría la cuenta entera para dejarla igual.
-         *
-         * ─────────────────────────────────────────────────────────────
-         * 🔴 LO ENTREGADO DENTRO DEL PAQUETE NO SE REHACE ACÁ
-         * ─────────────────────────────────────────────────────────────
-         *
-         * Un medicamento presupuestado también es de farmacia, así que
-         * caía en este barrido — y volvía a nacer SIN `presupuesto_id`,
-         * sin `presupuesto_linea_id` y sin `IncluidoEnTarifa`. O sea:
-         * convertido en un cargo cobrable normal. Poner un descuento
-         * terminaba COBRÁNDOLE al paciente los medicamentos que ya
-         * estaban adentro del paquete, y de paso borraba los checks del
-         * desglose, que se cuentan por esas mismas columnas.
-         *
-         * Su rebaja no vive en esa línea: vive en el renglón del
-         * paquete, y se pone al día abajo con el agregador.
-         */
-        $lineas = $cuenta->cargos()
-            ->with(['item', 'almacen', 'lote', 'presentacion'])
-            ->orderBy('id')
-            ->get()
-            ->filter(fn (Cargo $cargo): bool => $cargo->admiteAnulacionDirecta()
-                && $cargo->item?->se_almacena === true
-                && $cargo->presupuesto_linea_id === null
-                && ! $this->yaLoLleva($cargo, $fraccion));
-
-        $paquetes = $this->paquetesDe($cuenta);
+        $farmacia = app(AplicadorDeDescuentoDeFarmacia::class);
+        $fraccion = AplicadorDeDescuentoDeFarmacia::fraccionDe($cuenta);
+        $lineas = $farmacia->porRehacer($cuenta);
+        $paquetes = $farmacia->paquetesDe($cuenta);
 
         if ($lineas->isEmpty() && $paquetes->isEmpty()) {
             return;
         }
 
         try {
-            DB::transaction(function () use ($lineas, $cuenta, $fraccion, $motivo): void {
-                $anulador = app(AnuladorDeCargo::class);
-                $registrador = app(RegistradorDeCargo::class);
-
-                foreach ($lineas as $cargo) {
-                    $item = $cargo->item;
-
-                    if (! $item instanceof Item) {
-                        continue;
-                    }
-
-                    $cantidad = Decimal::de($cargo->cantidad);
-                    $almacen = $cargo->almacen;
-
-                    $anulador->anular(
-                        $cargo,
-                        'Se rehace con el descuento del hospital de la cuenta '.$cuenta->numero,
-                    );
-
-                    $registrador->registrar($cuenta, new LineaDeCargo(
-                        item: $item,
-                        cantidad: $cantidad,
-                        claveIdempotencia: (string) Str::uuid(),
-                        almacen: $almacen,
-
-                        /*
-                         * ─────────────────────────────────────────────
-                         * 🔴 SE REHACE IGUAL: MISMO LOTE, MISMO ENVASE
-                         * ─────────────────────────────────────────────
-                         *
-                         * Lo único que cambia es la rebaja. Sin el
-                         * envase, el blíster volvía a nacer como diez
-                         * tabletas sueltas —L 40.50 en vez de L 38.50—
-                         * porque el precio sale de la forma en que se
-                         * vende (11-oct-2026, se vio en pantalla).
-                         *
-                         * Y el lote es el que el paciente se llevó: la
-                         * anulación lo devolvió a ese mismo lote, y
-                         * dejarlo al FEFO podía asentar otro. Ante un
-                         * retiro de mercado, la pregunta «a quién se le
-                         * dio el lote X» tiene que seguir contestándose
-                         * con la verdad (§9.F9).
-                         */
-                        lote: $cargo->lote_id === null ? null : $cargo->lote,
-                        descuentoComercialPorcentaje: $fraccion,
-                        motivoDescuento: $fraccion instanceof Decimal ? $motivo : null,
-                        autorizadoPor: $fraccion instanceof Decimal ? $cuenta->descuento_hospital_por : null,
-                        presentacion: $cargo->presentacion,
-                        envases: is_numeric($cargo->cantidad_presentacion)
-                            ? Decimal::de($cargo->cantidad_presentacion)
-                            : null,
-
-                        /*
-                         * Y con el precio que ya tenía: cambiarle el
-                         * descuento no es volver a venderlo al precio
-                         * de hoy (§8.5-5).
-                         */
-                        mismoPrecioQue: $cargo,
-                    ));
-                }
-            });
+            $farmacia->rehacer($cuenta, $lineas);
         } catch (CargoException|CuentaException|EncuentroException|ExistenciaInsuficienteException $e) {
             Notification::make()
                 ->danger()
@@ -7658,30 +7564,6 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * Los paquetes presupuestados que hoy tienen renglón vivo en esta
-     * cuenta.
-     *
-     * ⚠️ Solo los `pendiente`. Un paquete ya facturado no se rehace
-     * anulando: eso es nota de crédito, y el bloque 7 todavía no existe.
-     *
-     * @return ColeccionDeModelos<int, Presupuesto>
-     */
-    private function paquetesDe(Cuenta $cuenta): ColeccionDeModelos
-    {
-        /** @var ColeccionDeModelos<int, Presupuesto> $paquetes */
-        $paquetes = Presupuesto::query()
-            ->whereIn('id', $cuenta->cargos()
-                ->whereNotNull('presupuesto_id')
-                ->whereNull('presupuesto_linea_id')
-                ->where('estado', EstadoCargo::Pendiente->value)
-                ->distinct()
-                ->pluck('presupuesto_id'))
-            ->get();
-
-        return $paquetes;
-    }
-
-    /**
      * Vuelve a calcular el renglón del paquete y lo deja al día.
      *
      * 🔴 NUNCA BLOQUEA LO QUE YA PASÓ. El medicamento salió del estante y
@@ -7701,23 +7583,6 @@ class CuentasAbiertas extends Page
                 ->persistent()
                 ->send();
         }
-    }
-
-    /**
-     * ¿Esta línea ya tiene exactamente el descuento que le toca?
-     *
-     * Se compara en LEMPIRAS y no en fracciones, por la misma razón que
-     * en `CalculadoraDeCargo`: el descuento vive redondeado al centavo, y
-     * volver a dividirlo por el bruto devuelve un porcentaje que casi
-     * nunca es idéntico al que se pidió.
-     */
-    private function yaLoLleva(Cargo $cargo, ?Decimal $fraccion): bool
-    {
-        $objetivo = $fraccion instanceof Decimal
-            ? Decimal::de($cargo->bruto)->por($fraccion)->redondeado(2)
-            : '0.00';
-
-        return Decimal::de($cargo->descuento_comercial)->igualA($objetivo);
     }
 
     /**
@@ -7872,14 +7737,7 @@ class CuentasAbiertas extends Page
             return [...$enPantalla, 'ayuda' => '', 'detalle' => '', 'maximo' => null, 'puede' => false, 'aplicado' => null];
         }
 
-        $monto = AplicadorDeDescuentoDeLaCuenta::montoDe($cuenta, $rubro);
-        $fraccion = AplicadorDeDescuentoDeLaCuenta::fraccionDe($cuenta, $rubro);
-
-        $aplicado = match (true) {
-            $monto instanceof Decimal    => 'L '.number_format((float) $monto->redondeado(2), 2),
-            $fraccion instanceof Decimal => self::comoPorcentajeCorto($fraccion),
-            default                      => null,
-        };
+        $aplicado = AplicadorDeDescuentoDeLaCuenta::aplicadoEn($cuenta, $rubro);
 
         /*
          * Los honorarios, bloqueados para quien no tiene el permiso
@@ -7898,37 +7756,15 @@ class CuentasAbiertas extends Page
             ];
         }
 
-        /*
-         * ─────────────────────────────────────────────────────────────
-         * EN PORCENTAJE HASTA 20 %, EN LEMPIRAS LIBRE (12-oct-2026)
-         * ─────────────────────────────────────────────────────────────
-         *
-         * Mauricio: «si es monto se le puede colocar cantidad libre; en
-         * porcentaje que no pase del 20 %; en honorarios lo mismo». Una
-         * sola línea parejo para todos, en vez de un tope por categoría
-         * que al adulto mayor le dejaba «hasta L 0.00».
-         */
         $aplicador = app(AplicadorDeDescuentoDeLaCuenta::class);
-        $tope = app(PoliticaDeDescuentoComercial::class)->topeDelDescuentoDeLaCuenta();
 
         return [
             ...$enPantalla,
-            'ayuda'   => 'Hasta '.$tope->comoPorcentaje().', encima del de ley.',
-            'detalle' => 'En porcentaje, hasta '.$tope->comoPorcentaje().' en cada '.$rubro->enSingular()
-                .', además del descuento de ley. En lempiras, el monto que haga falta, repartido entre lo '
-                .'cargado sin que ningún renglón quede en negativo.',
+            ...$aplicador->ayudaDe($rubro),
             'maximo'   => $aplicador->maximoEnLempiras($cuenta, $rubro)->redondeado(2),
             'puede'    => true,
             'aplicado' => $aplicado,
         ];
-    }
-
-    /**
-     * 0.1000 → «10 %», 0.1250 → «12.5 %». Sin ceros de relleno.
-     */
-    private static function comoPorcentajeCorto(Decimal $fraccion): string
-    {
-        return rtrim(rtrim($fraccion->por('100')->redondeado(2), '0'), '.').' %';
     }
 
     private function valorDelDescuento(RubroDeDescuento $rubro): ?string
@@ -8211,7 +8047,7 @@ class CuentasAbiertas extends Page
             return true;
         }
 
-        if ($item->se_almacena !== true || $cuenta->descuento_hospital === null || $this->quedaAlgoDeFarmacia($cuenta)) {
+        if ($item->se_almacena !== true || $cuenta->descuento_hospital === null || app(AplicadorDeDescuentoDeFarmacia::class)->alcanzaAAlgo($cuenta)) {
             return false;
         }
 
@@ -8270,25 +8106,6 @@ class CuentasAbiertas extends Page
     {
         return AplicadorDeDescuentoDeLaCuenta::fraccionDe($cuenta, $rubro) instanceof Decimal
             || AplicadorDeDescuentoDeLaCuenta::montoDe($cuenta, $rubro) instanceof Decimal;
-    }
-
-    /**
-     * ¿Queda algo a lo que alcance el descuento de farmacia? Lo de
-     * farmacia que se puede rehacer, y el paquete: su renglón lleva la
-     * rebaja de los medicamentos de adentro.
-     */
-    private function quedaAlgoDeFarmacia(Cuenta $cuenta): bool
-    {
-        if ($this->paquetesDe($cuenta)->isNotEmpty()) {
-            return true;
-        }
-
-        return $cuenta->cargos()
-            ->with('item')
-            ->get()
-            ->contains(fn (Cargo $cargo): bool => $cargo->admiteAnulacionDirecta()
-                && $cargo->item?->se_almacena === true
-                && $cargo->presupuesto_linea_id === null);
     }
 
     private function soltarElDescuentoDeFarmacia(Cuenta $cuenta): void
@@ -8490,78 +8307,6 @@ class CuentasAbiertas extends Page
             ->first();
 
         return $presentacion instanceof ItemPresentacion ? $presentacion : null;
-    }
-
-    /**
-     * Cuánto puede rebajar el hospital a ESTE paciente, en fracción.
-     *
-     * Es la misma clase que usa `CalculadoraDeCargo`, a propósito: si la
-     * pantalla tuviera su propia tabla de topes, el día que dirección
-     * cambie uno quedarían dos verdades y la pantalla ofrecería algo que
-     * el servicio rechaza.
-     *
-     * Mira la cuenta entera y no solo la edad: con un pagador que no
-     * aplica el Art. 30 (PALIG, 9-oct-2026) el adulto mayor no recibe el
-     * de ley, y el tope le suma lo que la ley no le dio — 35 % la tercera
-     * edad, 40 % la cuarta —. Con el tope de su edad solo, quedaba por
-     * debajo del 30 % que se le puede dar a un joven del mismo seguro.
-     *
-     * La categoría es la de medicamentos porque es lo único que esta
-     * banda toca: el descuento de la cuenta solo cae en lo que sale de
-     * farmacia (`se_almacena`), y eso nace con esa categoría.
-     */
-    public function topeDeDescuento(?Cuenta $cuenta): Decimal
-    {
-        $politica = app(PoliticaDeDescuentoComercial::class);
-
-        if (! $cuenta instanceof Cuenta) {
-            return $politica->topeDeLaCategoria(null, CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico, now());
-        }
-
-        return $politica->topeEnLaCuenta(
-            $cuenta,
-            CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico,
-            now(),
-        );
-    }
-
-    /**
-     * Corto a propósito: el porqué está en el código y en el mensaje de
-     * error, no debajo de un campo que alguien mira de reojo entre dos
-     * pacientes. Acá solo va el número que necesita para decidir.
-     */
-    public function ayudaDelDescuento(?Cuenta $cuenta): string
-    {
-        $tope = $this->topeDeDescuento($cuenta);
-
-        if ($tope->esCero()) {
-            /*
-             * Dos razones distintas para el mismo cero (2-dic-2026): el
-             * paciente ya recibe el descuento de ley más alto, o el precio
-             * de farmacia no cubre nada del de ley y no deja espacio.
-             */
-            return app(PoliticaDeDescuentoComercial::class)->farmaciaSinEspacio(now())
-                ? 'No aplica: los precios de farmacia ya son el precio real.'
-                : 'No aplica: ya recibe el descuento de ley más alto.';
-        }
-
-        $caso = $cuenta instanceof Cuenta ? $cuenta->encuentro->persona->rangoDeEdadEn(now()) : null;
-
-        /*
-         * «Aplica a lo que agregues» y no «aplica a la cuenta»: los cargos
-         * que ya están asentados NO se tocan. Un cargo asentado tiene su
-         * movimiento de kardex y su fila en la bitácora; cambiarlo por
-         * atrás dejaría dos verdades sobre a cuánto se vendió. Si hay que
-         * rehacer una línea, se anula y se vuelve a cargar — y ahí queda
-         * escrito que se rehizo.
-         */
-        if (! $caso instanceof RangoEdad || ! $caso->tieneDescuentoLegal() || ! $cuenta instanceof Cuenta) {
-            return 'Hasta '.$tope->comoPorcentaje().'.';
-        }
-
-        return $cuenta->convenio->aplicaDescuentoLegal()
-            ? 'Hasta '.$tope->comoPorcentaje().', además del de ley.'
-            : 'Hasta '.$tope->comoPorcentaje().'. Este pagador no da el de ley: es todo su descuento.';
     }
 
     /**

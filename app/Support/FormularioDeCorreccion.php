@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Domain\Enums\FormaDePago;
-use App\Domain\Enums\RegimenIsv;
+use App\Domain\Enums\RubroDeDescuento;
 use App\Domain\Enums\TipoIdentificador;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\CargoException;
@@ -13,18 +13,22 @@ use App\Domain\Exceptions\FacturaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\CorreccionDeFactura;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\DescuentoDelBorrador;
 use App\Domain\ValueObjects\LineaCorregida;
 use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\RenglonDeCuenta;
 use App\Models\Almacen;
 use App\Models\Cargo;
 use App\Models\Convenio;
+use App\Models\Cuenta;
 use App\Models\Factura;
 use App\Models\FacturaBorrador;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Medico;
 use App\Models\PrincipioActivo;
+use App\Services\AplicadorDeDescuentoDeFarmacia;
+use App\Services\AplicadorDeDescuentoDeLaCuenta;
 use App\Services\ConsultorDeExistencias;
 use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
@@ -44,11 +48,14 @@ final class FormularioDeCorreccion
     private const CAMPOS = [
         'cliente_nombre', 'cliente_documento_tipo', 'cliente_documento', 'cliente_direccion', 'cliente_telefono',
         'cliente_orden_exenta', 'cliente_constancia_exonerado', 'cliente_registro_sag', 'nota', 'cubre_el_seguro',
-        'renglones', 'nuevos', 'cargos_vistos',
+        'descuentos', 'renglones', 'nuevos', 'cargos_vistos',
     ];
 
-    /** Lo de cada renglón que sí se teclea. */
-    private const TECLEADO = ['cantidad', 'precio', 'descuento', 'regimen_isv'];
+    /** Lo de cada renglón que sí se teclea. El impuesto lo trae el producto y el descuento sale de los tres de la cuenta. */
+    private const TECLEADO = ['cantidad', 'precio'];
+
+    /** Los de la sección «Descuentos», iguales a los de la cuenta. */
+    public const DESCUENTOS = ['farmacia', 'servicios', 'honorarios'];
 
     /** Lo que además se elige en un renglón nuevo. */
     private const DEL_NUEVO = ['item_id', 'forma', 'almacen_id', 'medico_id'];
@@ -101,14 +108,12 @@ final class FormularioDeCorreccion
                 'unidad'      => $comoSeLee->unidad,
                 'cantidad'    => self::sinCerosDeMas($papel['cantidad']),
                 'precio'      => self::sinCerosDeMas($papel['precio_unitario'], 2),
-                'descuento'   => $cargo->descuento_comercial,
-                'regimen_isv' => $cargo->regimen_isv->value,
             ], array_intersect_key($tecleado ?? [], array_flip(self::TECLEADO)));
         }
 
         return array_merge(
             self::cliente($borrador),
-            ['cubre_el_seguro' => null],
+            ['cubre_el_seguro' => null, 'descuentos' => self::descuentosDe($borrador->cuenta)],
             array_intersect_key($guardado, array_flip(self::CAMPOS)),
             [
                 'renglones'     => $renglones,
@@ -166,10 +171,92 @@ final class FormularioDeCorreccion
     public static function soloLoDelBorrador(array $datos): array
     {
         $limpio = array_intersect_key($datos, array_flip(self::CAMPOS));
+        $limpio['descuentos'] = self::soloLosDescuentos($limpio['descuentos'] ?? null);
         $limpio['renglones'] = self::soloEstas(self::filas($limpio['renglones'] ?? null), ['cargo_id', ...self::TECLEADO]);
         $limpio['nuevos'] = self::soloEstas(self::filas($limpio['nuevos'] ?? null), [...self::DEL_NUEVO, ...self::TECLEADO]);
 
         return $limpio;
+    }
+
+    /**
+     * Los que la cuenta ya tenía: el borrador arranca con ellos puestos.
+     *
+     * @return array<string, array{modo: string, valor: string|null, motivo: string|null}>
+     */
+    private static function descuentosDe(Cuenta $cuenta): array
+    {
+        $enFarmacia = AplicadorDeDescuentoDeFarmacia::fraccionDe($cuenta);
+
+        $descuentos = ['farmacia' => [
+            'modo'   => 'porcentaje',
+            'valor'  => $enFarmacia instanceof Decimal ? self::sinCerosDeMas($enFarmacia->por('100')->redondeado(2)) : null,
+            'motivo' => $cuenta->motivo_descuento_hospital,
+        ]];
+
+        foreach (RubroDeDescuento::cases() as $rubro) {
+            $monto = AplicadorDeDescuentoDeLaCuenta::montoDe($cuenta, $rubro);
+            $fraccion = AplicadorDeDescuentoDeLaCuenta::fraccionDe($cuenta, $rubro);
+
+            $descuentos[$rubro->value] = [
+                'modo'  => $monto instanceof Decimal ? 'monto' : 'porcentaje',
+                'valor' => $monto instanceof Decimal
+                    ? $monto->redondeado(2)
+                    : ($fraccion instanceof Decimal ? self::sinCerosDeMas($fraccion->por('100')->redondeado(2)) : null),
+                'motivo' => AplicadorDeDescuentoDeLaCuenta::motivoDe($cuenta, $rubro),
+            ];
+        }
+
+        return $descuentos;
+    }
+
+    /**
+     * @return array<string, array{modo: string, valor: string|null, motivo: string|null}>
+     */
+    private static function soloLosDescuentos(mixed $descuentos): array
+    {
+        $limpios = [];
+
+        foreach (self::DESCUENTOS as $cual) {
+            $suyo = is_array($descuentos) ? ($descuentos[$cual] ?? null) : null;
+
+            if (is_array($suyo)) {
+                $limpios[$cual] = [
+                    /* Farmacia va siempre en porcentaje, como en la cuenta. */
+                    'modo'   => $cual !== 'farmacia' && ($suyo['modo'] ?? null) === 'monto' ? 'monto' : 'porcentaje',
+                    'valor'  => self::texto($suyo['valor'] ?? null),
+                    'motivo' => TextoCanonico::parrafoEnMayusculas(self::texto($suyo['motivo'] ?? null)),
+                ];
+            }
+        }
+
+        return $limpios;
+    }
+
+    /**
+     * @return array<string, DescuentoDelBorrador>
+     */
+    private static function descuentos(mixed $descuentos): array
+    {
+        $leidos = [];
+
+        foreach (self::soloLosDescuentos($descuentos) as $cual => $suyo) {
+            $valor = self::numero($suyo['valor'], 'el descuento en '.$cual, vacioEsCero: true);
+            $enLempiras = $suyo['modo'] === 'monto';
+            $hay = $valor->mayorQue('0');
+
+            if ($valor->esNegativo() || (! $enLempiras && $valor->mayorQue('100'))) {
+                throw FacturaException::noSeEntiendeElNumero('el descuento en '.$cual);
+            }
+
+            $leidos[$cual] = new DescuentoDelBorrador(
+                fraccion: $hay && ! $enLempiras ? $valor->entre('100') : null,
+                monto: $hay && $enLempiras ? $valor : null,
+                motivo: $suyo['motivo'] ?? '',
+                enLempiras: $enLempiras,
+            );
+        }
+
+        return $leidos;
     }
 
     /**
@@ -250,6 +337,7 @@ final class FormularioDeCorreccion
             cargosVistos: self::ids($datos['cargos_vistos'] ?? null),
             nota: self::texto($datos['nota'] ?? null),
             cubreElSeguro: $seguro instanceof Decimal ? Monto::de($seguro->redondeado(2)) : null,
+            descuentos: self::descuentos($datos['descuentos'] ?? null),
         );
     }
 
@@ -262,27 +350,9 @@ final class FormularioDeCorreccion
     }
 
     /**
-     * La rebaja que le toca a la cantidad o al precio nuevos: si eran diez
-     * con L 10 y ahora son cinco, L 5. Se puede volver a escribir.
-     */
-    public static function rebajaEnProporcion(mixed $rebaja, mixed $antes, mixed $ahora): ?string
-    {
-        $era = NumeroDeFormulario::aDecimal($antes);
-        $es = NumeroDeFormulario::aDecimal($ahora);
-        $monto = NumeroDeFormulario::aDecimal($rebaja);
-
-        if (! $era instanceof Decimal || ! $es instanceof Decimal || ! $monto instanceof Decimal
-            || $era->esCero() || $monto->esCero()) {
-            return null;
-        }
-
-        return $monto->por($es)->entre($era)->redondeado(2);
-    }
-
-    /**
      * Las cirugías presupuestadas, que se ven y no se cambian.
      *
-     * @return list<array{texto: string, total: string}>
+     * @return list<array{cargo_id: int, texto: string, total: string}>
      */
     public static function paquetes(FacturaBorrador $borrador): array
     {
@@ -290,7 +360,7 @@ final class FormularioDeCorreccion
 
         foreach (app(EmisorDeBorrador::class)->cargosDe($borrador) as $cargo) {
             if ($cargo->presupuesto_id !== null) {
-                $paquetes[] = ['texto' => $cargo->texto, 'total' => $cargo->total];
+                $paquetes[] = ['cargo_id' => $cargo->id, 'texto' => $cargo->texto, 'total' => $cargo->total];
             }
         }
 
@@ -395,8 +465,6 @@ final class FormularioDeCorreccion
             'medico_id'   => null,
             'cantidad'    => '1',
             'precio'      => null,
-            'descuento'   => null,
-            'regimen_isv' => $item->regimen_isv->value,
         ];
     }
 
@@ -521,20 +589,6 @@ final class FormularioDeCorreccion
     /**
      * @return array<string, string>
      */
-    public static function regimenes(): array
-    {
-        $opciones = [];
-
-        foreach (RegimenIsv::cases() as $regimen) {
-            $opciones[$regimen->value] = $regimen->etiqueta();
-        }
-
-        return $opciones;
-    }
-
-    /**
-     * @return array<string, string>
-     */
     public static function bancos(): array
     {
         $configurados = config('sihla.caja.bancos');
@@ -551,9 +605,8 @@ final class FormularioDeCorreccion
     private static function renglon(array $fila): LineaCorregida
     {
         $cargo = $fila['cargo_id'] ?? null;
-        $regimen = RegimenIsv::tryFrom(self::texto($fila['regimen_isv'] ?? null) ?? '');
 
-        if (! is_numeric($cargo) || ! $regimen instanceof RegimenIsv) {
+        if (! is_numeric($cargo)) {
             throw FacturaException::eseRenglonNoSeCorrige();
         }
 
@@ -561,8 +614,6 @@ final class FormularioDeCorreccion
             cargoId: (int) $cargo,
             cantidad: self::numero($fila['cantidad'] ?? null, 'la cantidad'),
             precio: self::numero($fila['precio'] ?? null, 'el precio'),
-            descuento: self::numero($fila['descuento'] ?? null, 'el descuento', vacioEsCero: true),
-            regimen: $regimen,
         );
     }
 
@@ -594,8 +645,6 @@ final class FormularioDeCorreccion
             item: $item,
             cantidad: self::numero($fila['cantidad'] ?? null, 'la cantidad'),
             precio: self::texto($fila['precio'] ?? null) === null ? null : self::numero($fila['precio'], 'el precio'),
-            descuento: self::numero($fila['descuento'] ?? null, 'el descuento', vacioEsCero: true),
-            regimen: RegimenIsv::tryFrom(self::texto($fila['regimen_isv'] ?? null) ?? ''),
             presentacion: app(FormasDeCobro::class)->presentacionDe($forma, self::presentaciones($item)),
             almacen: $almacen instanceof Almacen ? $almacen : null,
             medicoId: self::pideMedico($item) && is_numeric($fila['medico_id'] ?? null) ? (int) $fila['medico_id'] : null,
@@ -624,7 +673,7 @@ final class FormularioDeCorreccion
 
     private static function texto(mixed $valor): ?string
     {
-        if ($valor instanceof RegimenIsv || $valor instanceof FormaDePago || $valor instanceof TipoIdentificador) {
+        if ($valor instanceof FormaDePago || $valor instanceof TipoIdentificador) {
             return $valor->value;
         }
 

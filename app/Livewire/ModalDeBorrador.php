@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Livewire;
 
 use App\Domain\Enums\FormaDePago;
+use App\Domain\Enums\RubroDeDescuento;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\FacturaException;
 use App\Domain\Exceptions\SihlaException;
@@ -12,9 +13,12 @@ use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\ResultadoDeCorreccion;
 use App\Filament\Resources\Facturas\FacturaResource;
+use App\Models\Cuenta;
 use App\Models\Factura;
 use App\Models\FacturaBorrador;
 use App\Models\User;
+use App\Services\AplicadorDeDescuentoDeFarmacia;
+use App\Services\AplicadorDeDescuentoDeLaCuenta;
 use App\Services\EmisorDeBorrador;
 use App\Support\FormularioDeCorreccion;
 use App\Support\NumeroDeFormulario;
@@ -32,7 +36,7 @@ use Marcelorodrigo\FilamentBarcodeScannerField\Forms\Components\BarcodeInput;
 /**
  * El borrador de factura, con la forma del modal de la cuenta (ADR-0010).
  *
- * Buscador arriba, renglones con − y +, totales abajo. Lo tecleado vive
+ * Descuentos y buscador arriba, renglones con − y +, totales abajo. Lo tecleado vive
  * acá hasta «Guardar»: ni la cuenta ni la factura se enteran, y guardar
  * pisa lo anterior sin dejar historial.
  *
@@ -190,16 +194,24 @@ class ModalDeBorrador extends Component implements HasSchemas
     }
 
     /**
-     * Al cambiar la cantidad o el precio, la rebaja se mueve con ellos: si
-     * eran diez con L 10 y ahora son cinco, L 5. Se puede volver a escribir.
+     * De % a L, o al revés, como en la cuenta: no convierte el número, lo
+     * vacía y espera el nuevo.
      */
-    public function updatingDatos(mixed $valor, ?string $campo = null): void
+    public function cambiarModoDelDescuento(string $rubro, string $modo): void
     {
-        if ($campo === null || preg_match('/^(renglones|nuevos)\.(\d+)\.(cantidad|precio)$/', $campo, $partes) !== 1) {
+        $descuentos = is_array($this->datos['descuentos'] ?? null) ? $this->datos['descuentos'] : [];
+        $suyo = $descuentos[$rubro] ?? null;
+
+        if (RubroDeDescuento::tryFrom($rubro) === null
+            || ! in_array($modo, ['porcentaje', 'monto'], true)
+            || ! is_array($suyo)
+            || ($suyo['modo'] ?? null) === $modo) {
             return;
         }
 
-        $this->moverLaRebaja($partes[1], (int) $partes[2], $partes[3], $valor);
+        $descuentos[$rubro] = [...$suyo, 'modo' => $modo, 'valor' => null];
+        $this->datos['descuentos'] = $descuentos;
+        $this->cambio();
     }
 
     public function updatedDatos(): void
@@ -309,22 +321,75 @@ class ModalDeBorrador extends Component implements HasSchemas
         $encontrados = FormularioDeCorreccion::encontrar($escrito);
 
         return view('livewire.modal-de-borrador', [
-            'borrador'     => $borrador,
-            'anterior'     => $factura,
-            'escrito'      => $escrito,
-            'encontrados'  => $encontrados,
-            'hayMas'       => count($encontrados) >= FormularioDeCorreccion::cuantosSeVen(),
-            'paquetes'     => $borrador === null ? [] : FormularioDeCorreccion::paquetes($borrador),
-            'opciones'     => $borrador === null ? [] : $this->opcionesDeLosNuevos($borrador),
-            'delSeguro'    => $convenio?->tipo->facturaANombreDelSeguro() === true,
-            'pagador'      => $convenio?->tipo->pagaUnTercero() === true ? $convenio->nombre : null,
-            'documentos'   => self::documentos(),
-            'regimenes'    => FormularioDeCorreccion::regimenes(),
-            'formasDePago' => FormaDePago::paraSelector(),
-            'bancos'       => FormularioDeCorreccion::bancos(),
-            'cifra'        => self::cifra(...),
-            'puedeEmitir'  => $borrador !== null && Gate::allows('emitir', $borrador),
+            'borrador'      => $borrador,
+            'anterior'      => $factura,
+            'escrito'       => $escrito,
+            'encontrados'   => $encontrados,
+            'hayMas'        => count($encontrados) >= FormularioDeCorreccion::cuantosSeVen(),
+            'paquetes'      => $borrador === null ? [] : FormularioDeCorreccion::paquetes($borrador),
+            'opciones'      => $borrador === null ? [] : $this->opcionesDeLosNuevos($borrador),
+            'losDescuentos' => $borrador === null ? [] : $this->losDescuentos($borrador->cuenta),
+            'delSeguro'     => $convenio?->tipo->facturaANombreDelSeguro() === true,
+            'pagador'       => $convenio?->tipo->pagaUnTercero() === true ? $convenio->nombre : null,
+            'documentos'    => self::documentos(),
+            'hoy'           => now()->format('d/m/Y'),
+            'formasDePago'  => FormaDePago::paraSelector(),
+            'bancos'        => FormularioDeCorreccion::bancos(),
+            'cifra'         => self::cifra(...),
+            'puedeEmitir'   => $borrador !== null && Gate::allows('emitir', $borrador),
         ]);
+    }
+
+    /**
+     * Lo que pide la sección «Descuentos» de la cuenta, que es la que se
+     * muestra: lo escrito sale del borrador y lo «aplicado», del motor.
+     *
+     * @return array<string, mixed>
+     */
+    private function losDescuentos(Cuenta $cuenta): array
+    {
+        $enFarmacia = app(AplicadorDeDescuentoDeFarmacia::class);
+        $aplicados = is_array($this->calculo['aplicados'] ?? null) ? $this->calculo['aplicados'] : [];
+        $maximos = is_array($this->calculo['maximos'] ?? null) ? $this->calculo['maximos'] : [];
+        $puedeHonorarios = $this->quien()->can('DescontarHonorarios:Cuenta');
+
+        $datos = [
+            'cuenta'    => (clone $cuenta)->forceFill(['descuento_hospital' => $aplicados['farmacia'] ?? null]),
+            'puede'     => true,
+            'tope'      => $enFarmacia->tope($cuenta)->por('100')->redondeado(2),
+            'ayuda'     => $enFarmacia->ayuda($cuenta),
+            'descuento' => $this->delDescuento('farmacia', 'valor'),
+            'motivo'    => $this->delDescuento('farmacia', 'motivo'),
+            'atados'    => [],
+        ];
+
+        foreach (FormularioDeCorreccion::DESCUENTOS as $cual) {
+            $datos['atados'][$cual] = "datos.descuentos.{$cual}.valor";
+            $datos['atados']['motivo_'.$cual] = "datos.descuentos.{$cual}.motivo";
+        }
+
+        foreach (RubroDeDescuento::cases() as $rubro) {
+            $datos[$rubro->value] = [
+                ...app(AplicadorDeDescuentoDeLaCuenta::class)->ayudaDe($rubro),
+                'valor'    => $this->delDescuento($rubro->value, 'valor'),
+                'modo'     => $this->delDescuento($rubro->value, 'modo') ?? 'porcentaje',
+                'motivo'   => $this->delDescuento($rubro->value, 'motivo'),
+                'maximo'   => $maximos[$rubro->value] ?? null,
+                'puede'    => $rubro !== RubroDeDescuento::Honorarios || $puedeHonorarios,
+                'aplicado' => $aplicados[$rubro->value] ?? null,
+            ];
+        }
+
+        return $datos;
+    }
+
+    private function delDescuento(string $cual, string $que): ?string
+    {
+        $descuentos = $this->datos['descuentos'] ?? null;
+        $suyo = is_array($descuentos) ? ($descuentos[$cual] ?? null) : null;
+        $valor = is_array($suyo) ? ($suyo[$que] ?? null) : null;
+
+        return is_scalar($valor) ? (string) $valor : null;
     }
 
     /**
@@ -408,10 +473,13 @@ class ModalDeBorrador extends Component implements HasSchemas
             $clave = str_starts_with($llave, 'n') ? 'n'.$posiciones[(int) substr($llave, 1)] : $llave;
 
             $renglones[$clave] = [
-                'precio'  => $renglon->precioUnitario,
-                'ley'     => $renglon->descuentoDeLey()->redondeado(2),
-                'total'   => $renglon->total->redondeado(2),
-                'nocubre' => $renglon->noLoCubreElSeguro(),
+                'cantidad'   => self::corta($renglon->cantidad),
+                'precio'     => $renglon->precioUnitario,
+                'descuento'  => $renglon->descuento->redondeado(2),
+                'porcentaje' => $renglon->porcentajeDeDescuento(),
+                'total'      => $renglon->total->redondeado(2),
+                'nocubre'    => $renglon->noLoCubreElSeguro(),
+                'regimen'    => $renglon->regimenQueSeDice(),
             ];
         }
 
@@ -431,6 +499,8 @@ class ModalDeBorrador extends Component implements HasSchemas
             'cobrar'     => $resultado->faltaCobrar(),
             'devolver'   => $resultado->hayQueDevolver()?->redondeado(2),
             'renglones'  => $renglones,
+            'aplicados'  => $resultado->descuentos,
+            'maximos'    => $resultado->maximos,
         ];
     }
 
@@ -476,25 +546,8 @@ class ModalDeBorrador extends Component implements HasSchemas
             return;
         }
 
-        $cantidad = self::corta($queda);
-        $this->moverLaRebaja($lista, $posicion, 'cantidad', $cantidad);
-        $this->escribir($lista, $posicion, 'cantidad', $cantidad);
+        $this->escribir($lista, $posicion, 'cantidad', self::corta($queda));
         $this->cambio();
-    }
-
-    private function moverLaRebaja(string $lista, int $posicion, string $campo, mixed $ahora): void
-    {
-        $fila = $this->filas($lista)[$posicion] ?? null;
-
-        if ($fila === null) {
-            return;
-        }
-
-        $rebaja = FormularioDeCorreccion::rebajaEnProporcion($fila['descuento'] ?? null, $fila[$campo] ?? null, $ahora);
-
-        if ($rebaja !== null) {
-            $this->escribir($lista, $posicion, 'descuento', $rebaja);
-        }
     }
 
     private function escribir(string $lista, int $posicion, string $campo, string $valor): void

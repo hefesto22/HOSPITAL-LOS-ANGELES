@@ -444,6 +444,40 @@ final class AplicadorDeDescuentoDeLaCuenta
         return is_numeric($valor) ? Decimal::de((string) $valor) : null;
     }
 
+    /** «10 %» o «L 500.00», como lo dice la sección de descuentos. Nulo si no hay. */
+    public static function aplicadoEn(Cuenta $cuenta, RubroDeDescuento $rubro): ?string
+    {
+        $monto = self::montoDe($cuenta, $rubro);
+
+        return $monto instanceof Decimal
+            ? 'L '.number_format((float) $monto->redondeado(2), 2)
+            : self::fraccionDe($cuenta, $rubro)?->comoPorcentaje(2);
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * EN PORCENTAJE HASTA 20 %, EN LEMPIRAS LIBRE (12-oct-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * Mauricio: «si es monto se le puede colocar cantidad libre; en
+     * porcentaje que no pase del 20 %; en honorarios lo mismo». Una
+     * sola línea parejo para todos, en vez de un tope por categoría
+     * que al adulto mayor le dejaba «hasta L 0.00».
+     *
+     * @return array{ayuda: string, detalle: string}
+     */
+    public function ayudaDe(RubroDeDescuento $rubro): array
+    {
+        $tope = $this->politica->topeDelDescuentoDeLaCuenta()->comoPorcentaje();
+
+        return [
+            'ayuda'   => 'Hasta '.$tope.', encima del de ley.',
+            'detalle' => 'En porcentaje, hasta '.$tope.' en cada '.$rubro->enSingular()
+                .', además del descuento de ley. En lempiras, el monto que haga falta, repartido entre lo '
+                .'cargado sin que ningún renglón quede en negativo.',
+        ];
+    }
+
     public static function motivoDe(Cuenta $cuenta, RubroDeDescuento $rubro): ?string
     {
         $valor = $cuenta->getAttribute($rubro->columnaMotivo());

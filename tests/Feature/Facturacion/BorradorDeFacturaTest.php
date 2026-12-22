@@ -10,6 +10,7 @@ use App\Domain\Enums\FormaDePago;
 use App\Domain\Enums\RegimenIsv;
 use App\Domain\Enums\TipoAlmacen;
 use App\Domain\Enums\TipoIdentificador;
+use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\FacturaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
@@ -24,6 +25,8 @@ use App\Models\Convenio;
 use App\Models\Cuenta;
 use App\Models\Factura;
 use App\Models\FacturaBorrador;
+use App\Models\Item;
+use App\Models\Medico;
 use App\Models\RangoCai;
 use App\Models\TurnoDeCaja;
 use App\Models\User;
@@ -246,7 +249,7 @@ it('🔴 emitir anula la vieja sin tocarla y saca otra con el numero que sigue',
         'cliente_nombre'         => 'Inversiones Pérez',
         'cliente_documento_tipo' => TipoIdentificador::Rtn->value,
         'cliente_documento'      => '08011990123456',
-        'renglones'              => renglonesDelBorrador($borrador, '500.00', ['cantidad' => '2', 'precio' => '200', 'descuento' => '50']),
+        'renglones'              => renglonesDelBorrador($borrador, '500.00', ['cantidad' => '2', 'precio' => '200']),
     ]);
 
     $despues = comoEstaEscrita($factura);
@@ -260,30 +263,31 @@ it('🔴 emitir anula la vieja sin tocarla y saca otra con el numero que sigue',
         ->and($nueva->correlativo)->toBe($factura->correlativo + 1)
         ->and($nueva->cliente_nombre)->toBe('INVERSIONES PÉREZ')
         ->and($nueva->cliente_documento)->toBe('08011990123456')
-        ->and($nueva->descuento_comercial)->toBe('50.00')
-        ->and($nueva->total)->toBe('650.00')
-        ->and($cuenta->refresh()->saldoPendienteDelPaciente()->redondeado(2))->toBe('-150.00')
+        ->and($nueva->total)->toBe('700.00')
+        ->and($cuenta->refresh()->saldoPendienteDelPaciente()->redondeado(2))->toBe('-100.00')
         ->and(FacturaBorrador::query()->count())->toBe(0);
 
     quedaCuadrada($nueva);
 });
 
-it('quita un renglon, agrega otro y cambia el impuesto', function (): void {
+it('🔴 quita un renglon y agrega otro, y el impuesto es el del producto', function (): void {
     ['factura' => $factura, 'quien' => $quien] = unaFacturaParaElBorrador();
     $nuevo = unServicioDe('120.0000');
+    $nuevo->update(['regimen_isv' => RegimenIsv::Gravado15]);
 
+    /* Lo que diga el navegador sobre el impuesto no cuenta. */
     $nueva = reemitirCon($factura, $quien, fn (FacturaBorrador $borrador): array => [
         'renglones' => array_values(array_filter(
             renglonesDelBorrador($borrador, '500.00', ['regimen_isv' => RegimenIsv::Gravado15->value]),
             static fn (array $fila): bool => $fila['precio'] !== '300.00',
         )),
-        'nuevos' => [['item_id' => $nuevo->id, 'cantidad' => '1', 'precio' => null, 'descuento' => null]],
+        'nuevos' => [['item_id' => $nuevo->id, 'cantidad' => '1', 'precio' => null, 'regimen_isv' => 'exento']],
     ]);
 
-    expect($nueva->gravado_15)->toBe('500.00')
-        ->and($nueva->isv_15)->toBe('75.00')
-        ->and($nueva->exento)->toBe('120.00')
-        ->and($nueva->total)->toBe('695.00');
+    expect($nueva->exento)->toBe('500.00')
+        ->and($nueva->gravado_15)->toBe('120.00')
+        ->and($nueva->isv_15)->toBe('18.00')
+        ->and($nueva->total)->toBe('638.00');
 
     quedaCuadrada($nueva);
 });
@@ -341,10 +345,13 @@ it('exonerado pide la constancia y sin renglones no sale', function (): void {
     ['factura' => $factura, 'quien' => $quien] = unaFacturaParaElBorrador();
     $borrador = app(EmisorDeBorrador::class)->deLaFactura($factura);
 
+    $exonerado = unServicioDe('120.0000');
+    $exonerado->update(['regimen_isv' => RegimenIsv::Exonerado]);
+
     expect(guardarElBorrador($borrador, $quien, [
-        'renglones' => renglonesDelBorrador($borrador, '500.00', ['regimen_isv' => RegimenIsv::Exonerado->value]),
+        'nuevos' => [['item_id' => $exonerado->id, 'cantidad' => '1', 'precio' => null]],
     ]))->toContain('constancia')
-        ->and(guardarElBorrador($borrador, $quien, ['renglones' => []]))->toContain('sin renglones');
+        ->and(guardarElBorrador($borrador, $quien, ['renglones' => [], 'nuevos' => []]))->toContain('sin renglones');
 });
 
 it('🔴 sin motivo no se anula la anterior', function (): void {
@@ -663,18 +670,121 @@ it('🔴 el buscador agrega, suma lo repetido, y − + y ✕ mueven el total de 
         ->assertSee('No hay nada con');
 });
 
-it('la rebaja se mueve con la cantidad', function (): void {
+it('🔴 los descuentos son los tres de la cuenta: se ponen, se cambian y se quitan desde el modal', function (): void {
     conLosRolesParaElBorrador();
-    $modal = abrirElBorradorDe(unaFacturaParaElBorrador());
+    $emitida = unaFacturaParaElBorrador();
+    $modal = abrirElBorradorDe($emitida);
     $fila = filaDelPrecio($modal, '500.00');
 
-    $modal->set("datos.renglones.{$fila}.descuento", '50')
-        ->call('sumarUno', 'renglones', $fila)
-        ->assertSet("datos.renglones.{$fila}.cantidad", '2')
-        ->assertSet("datos.renglones.{$fila}.descuento", '100.00')
-        ->set("datos.renglones.{$fila}.cantidad", '4')
-        ->assertSet("datos.renglones.{$fila}.descuento", '200.00')
-        ->assertSet('calculo.total', '2100.00');
+    /* Sin decir por qué todavía no rebaja, y no deja emitir. */
+    $modal->assertSee('Poner un descuento')
+        ->set('datos.descuentos.servicios.valor', '10')
+        ->assertSet('calculo.total', '800.00')
+        ->assertSee('Falta decir por qué')
+        ->set('datos.descuentos.servicios.motivo', 'lo autorizó la doctora')
+        ->assertSet('calculo.total', '720.00')
+        ->assertSet('calculo.descuentos', '80.00')
+        ->assertSet('calculo.aplicados.servicios', '10 %')
+        ->assertSee('− 50.00');
+
+    /* Como en la cuenta: lo que cambia o entra después también lo lleva. */
+    $modal->set("datos.renglones.{$fila}.cantidad", '2')
+        ->assertSet('calculo.total', '1170.00')
+        ->call('agregar', unServicioDe('100.0000')->id)
+        ->assertSet('calculo.total', '1260.00')
+        ->call('quitar', 'nuevos', 0)
+        ->set("datos.renglones.{$fila}.cantidad", '1');
+
+    /* De % a L: vacía, espera el número y lo reparte. */
+    $modal->call('cambiarModoDelDescuento', 'servicios', 'monto')
+        ->assertSet('calculo.total', '800.00')
+        ->assertSet('calculo.maximos.servicios', '800.00')
+        ->set('datos.descuentos.servicios.valor', '80.01')
+        ->assertSet('calculo.total', '719.99')
+        ->call('prepararLaEmision')
+        ->call('emitir')
+        ->assertRedirect();
+
+    $nueva = Factura::query()->latest('id')->firstOrFail();
+    $cuenta = $emitida['cuenta']->refresh();
+
+    expect($nueva->total)->toBe('719.99')
+        ->and($nueva->descuento_comercial)->toBe('80.01')
+        ->and($cuenta->descuento_servicios_monto)->toBe('80.01')
+        ->and($cuenta->motivo_descuento_servicios)->toBe('LO AUTORIZÓ LA DOCTORA');
+    quedaCuadrada($nueva);
+
+    /* Y al corregir ESA factura, el borrador trae puesto el que tenía. */
+    $otro = abrirElBorradorDe(['factura' => $nueva, 'quien' => $emitida['quien']]);
+    $otro->assertSet('datos.descuentos.servicios.valor', '80.01')
+        ->assertSet('datos.descuentos.servicios.modo', 'monto')
+        ->assertSet('calculo.total', '719.99')
+        ->set('datos.descuentos.servicios.valor', '')
+        ->assertSet('calculo.total', '800.00')
+        ->assertSet('calculo.aplicados.servicios', null);
+
+    expect($nueva->refresh()->total)->toBe('719.99');
+});
+
+it('🔴 el descuento de farmacia rebaja solo lo de farmacia, con el tope de la cuenta', function (): void {
+    conLosRolesParaElBorrador();
+    $cuenta = unaCuentaCon(Convenio::factory()->contado()->create());
+    $almacen = Almacen::factory()->de(TipoAlmacen::FarmaciaVenta)->create(['sede_id' => $cuenta->sede_id]);
+    $item = unMedicamentoDeStockInfinito(infinito: false);
+    recibirParaElStockInfinito($item, $almacen, '20');
+    cargarConStockInfinito($cuenta, $item, '3', $almacen);
+    conUnServicioDe($cuenta, '500.0000');
+    $emitida = emitirParaElBorrador($cuenta);
+    $cuando = Cargo::query()->where('cuenta_id', $cuenta->id)->where('item_id', $item->id)->firstOrFail()->ocurrido_en;
+    $modal = abrirElBorradorDe($emitida);
+
+    $modal->set('datos.descuentos.farmacia.motivo', 'cliente frecuente')
+        ->set('datos.descuentos.farmacia.valor', '10')
+        ->assertSet('calculo.total', '527.00')
+        ->set('datos.descuentos.farmacia.valor', '95')
+        ->assertSet('calculo.total', null);
+    expect($modal->get('calculo.aviso'))->toBeString();
+
+    $modal->set('datos.descuentos.farmacia.valor', '10')->call('prepararLaEmision')->call('emitir')->assertRedirect();
+
+    $nuevo = Cargo::query()->where('cuenta_id', $cuenta->id)->where('item_id', $item->id)->latest('id')->firstOrFail();
+
+    expect(elSaldoDe($item, $almacen))->toBe('17.0000')
+        ->and($nuevo->descuento_comercial)->toBe('3.00')
+        ->and($nuevo->ocurrido_en->equalTo($cuando))->toBeTrue();
+    quedaCuadrada(Factura::query()->latest('id')->firstOrFail());
+});
+
+it('🔴 rebajar honorarios es solo de quien puede en la cuenta', function (): void {
+    $cuenta = cuentaConHonorarioDe(Medico::factory()->create(), '1000.0000');
+    Item::query()->update(['tipo' => TipoItem::Honorario]);
+    ['factura' => $factura, 'quien' => $quien] = emitirParaElBorrador($cuenta);
+    $borrador = app(EmisorDeBorrador::class)->deLaFactura($factura);
+    $descuentos = ['honorarios' => ['modo' => 'porcentaje', 'valor' => '10', 'motivo' => 'LO PIDIÓ EL MÉDICO']];
+
+    expect(guardarElBorrador($borrador, $quien, ['descuentos' => $descuentos]))->toContain('solo lo hace dirección');
+
+    Permission::findOrCreate('DescontarHonorarios:Cuenta', 'web');
+    $quien->givePermissionTo('DescontarHonorarios:Cuenta');
+
+    expect(guardarElBorrador($borrador, $quien->refresh(), ['descuentos' => $descuentos]))->toBeNull()
+        ->and($borrador->refresh()->total)->toBe('900.00');
+});
+
+it('la fecha se ve y no se edita, y el impuesto no se muestra si todo es exento', function (): void {
+    conLosRolesParaElBorrador();
+    $emitida = unaFacturaParaElBorrador();
+    $gravado = unServicioDe('100.0000');
+    $gravado->update(['regimen_isv' => RegimenIsv::Gravado15]);
+
+    abrirElBorradorDe($emitida)
+        ->assertSee('Fecha de emisión')
+        ->assertSee('21/12/2026')
+        ->assertDontSee('Exento')
+        ->assertDontSee('ISV')
+        ->call('agregar', $gravado->id)
+        ->assertSet('calculo.isv', '15.00')
+        ->assertSee('Gravado');
 });
 
 it('🔴 un medicamento sin existencia entra al borrador pero no suma, y dice por que', function (): void {
@@ -704,8 +814,13 @@ it('🔴 lo que se ve en el modal es lo que sale en la factura', function (): vo
     $modal = abrirElBorradorDe($emitida);
     $fila = filaDelPrecio($modal, '500.00');
 
-    $modal->set("datos.renglones.{$fila}.regimen_isv", RegimenIsv::Gravado15->value)
-        ->set("datos.renglones.{$fila}.descuento", '33.33')
+    $gravado = unServicioDe('99.9900');
+    $gravado->update(['regimen_isv' => RegimenIsv::Gravado15]);
+
+    $modal->set("datos.renglones.{$fila}.precio", '512.35')
+        ->call('agregar', $gravado->id)
+        ->set('datos.descuentos.servicios.motivo', 'convenio con la empresa')
+        ->set('datos.descuentos.servicios.valor', '7.5')
         ->call('prepararLaEmision');
     $visto = (array) $modal->get('calculo');
     $modal->set('cierre.cobrar_con', FormaDePago::Efectivo->value)->call('emitir')->assertRedirect();

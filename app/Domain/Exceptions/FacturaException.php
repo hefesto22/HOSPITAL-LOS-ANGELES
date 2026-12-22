@@ -258,6 +258,16 @@ final class FacturaException extends SihlaException
         return new self("{$producto}: {$que}.");
     }
 
+    public static function noPuedeRebajarHonorarios(): self
+    {
+        return new self('Rebajar un honorario es rebajarle al médico: solo lo hace dirección.');
+    }
+
+    public static function faltaElPorqueDelDescuento(string $deQue): self
+    {
+        return new self("Falta decir por qué se le rebaja en {$deQue}, con diez letras o más. Mientras tanto, ese descuento no se aplica.");
+    }
+
     public static function elSaldoCambio(string $ahora): self
     {
         return new self("El saldo del paciente cambió: ahora le falta pagar L {$ahora}. Volvé a revisar y emití otra vez.");

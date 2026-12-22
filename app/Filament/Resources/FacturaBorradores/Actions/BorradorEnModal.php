@@ -98,7 +98,7 @@ final class BorradorEnModal
         $factura = $borrador?->factura_id === null ? null : $borrador->factura;
 
         return ($factura instanceof Factura
-            ? 'Corrige la factura '.$factura->numero.' de L '.number_format((float) $factura->total, 2)
+            ? 'Corrige la factura '.$factura->numero.' del '.$factura->emitida_en->format('d/m/Y').', de L '.number_format((float) $factura->total, 2)
                 .', que sigue igual hasta que emitas esta.'
             : 'Todavía sin número ni CAI: la cuenta no cambia hasta que la emitas.')
             .' Disponible hasta el '.PlazoDeBorradores::hasta()->format('d/m/Y').'.';

@@ -17,6 +17,7 @@ final readonly class CorreccionDeFactura
      * @param list<LineaCorregida> $nuevos
      * @param list<int> $cargosVistos los cargos que había al guardar el borrador
      * @param Monto|null $cubreElSeguro lo que el seguro autorizó, si cambió
+     * @param array<string, DescuentoDelBorrador> $descuentos farmacia, servicios y honorarios; sin la llave, queda el de la cuenta
      */
     public function __construct(
         public ClienteDeFactura $cliente,
@@ -25,5 +26,6 @@ final readonly class CorreccionDeFactura
         public array $cargosVistos,
         public ?string $nota = null,
         public ?Monto $cubreElSeguro = null,
+        public array $descuentos = [],
     ) {}
 }

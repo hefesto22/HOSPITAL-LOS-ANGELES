@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Domain\ValueObjects;
 
-use App\Domain\Enums\RegimenIsv;
 use App\Domain\Exceptions\CargoException;
 use App\Models\Almacen;
 use App\Models\Item;
@@ -15,7 +14,9 @@ use App\Models\ItemPresentacion;
  *
  * Con `cargoId` es uno que ya estaba; con `item`, uno que se agrega. La
  * cantidad y el precio van como se leen en el papel: dos cajas a L 200,
- * no doscientas tabletas a L 2.
+ * no doscientas tabletas a L 2. El impuesto no va acá: lo trae el
+ * producto. Y el descuento tampoco: sale de los tres de la cuenta, como en
+ * la cuenta abierta (Mauricio, 22-dic-2026).
  */
 final readonly class LineaCorregida
 {
@@ -24,8 +25,6 @@ final readonly class LineaCorregida
         public ?Item $item,
         public Decimal $cantidad,
         public ?Decimal $precio,
-        public Decimal $descuento,
-        public ?RegimenIsv $regimen,
         public ?ItemPresentacion $presentacion = null,
         public ?Almacen $almacen = null,
         public ?int $medicoId = null,
@@ -41,21 +40,17 @@ final readonly class LineaCorregida
         int $cargoId,
         Decimal $cantidad,
         Decimal $precio,
-        Decimal $descuento,
-        RegimenIsv $regimen,
     ): self {
-        return new self($cargoId, null, $cantidad, $precio, $descuento, $regimen);
+        return new self($cargoId, null, $cantidad, $precio);
     }
 
     /**
-     * Sin precio, sale del tarifario del pagador; sin régimen, el del ítem.
+     * Sin precio, sale del tarifario del pagador.
      */
     public static function nueva(
         Item $item,
         Decimal $cantidad,
         ?Decimal $precio = null,
-        ?Decimal $descuento = null,
-        ?RegimenIsv $regimen = null,
         ?ItemPresentacion $presentacion = null,
         ?Almacen $almacen = null,
         ?int $medicoId = null,
@@ -65,8 +60,6 @@ final readonly class LineaCorregida
             $item,
             $cantidad,
             $precio,
-            $descuento ?? Decimal::cero(),
-            $regimen,
             $presentacion,
             $almacen,
             $medicoId,

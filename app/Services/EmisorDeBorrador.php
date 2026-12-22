@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\FormaDePago;
 use App\Domain\Enums\RegimenIsv;
+use App\Domain\Enums\RubroDeDescuento;
 use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\CargoException;
@@ -15,6 +16,7 @@ use App\Domain\Exceptions\SihlaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\CorreccionDeFactura;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\DescuentoDelBorrador;
 use App\Domain\ValueObjects\LineaCorregida;
 use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\MedioDePago;
@@ -71,6 +73,8 @@ final class EmisorDeBorrador
         private readonly RegistradorDeCargo $registrador,
         private readonly RegistradorDeAutorizacion $autorizaciones,
         private readonly ReceptorDeAbono $caja,
+        private readonly AplicadorDeDescuentoDeFarmacia $enFarmacia,
+        private readonly AplicadorDeDescuentoDeLaCuenta $enLaCuenta,
     ) {}
 
     // ── El borrador ───────────────────────────────────────────────────
@@ -204,7 +208,9 @@ final class EmisorDeBorrador
                 saldoDelPaciente: $listo['cuenta']->saldoPendienteDelPaciente(),
                 sumas: $sumas,
                 renglones: $listo['renglones'],
-                falta: $this->loQueFalta($listo['cuenta'], $listo['cliente'])?->getMessage(),
+                falta: $this->loQueFalta($listo['cuenta'], $listo['cliente'], $listo['descuentos'])?->getMessage(),
+                descuentos: self::aplicados($listo['cuenta']),
+                maximos: $this->maximos($listo['cuenta'], $listo['descuentos']),
             );
         } finally {
             DB::rollBack();
@@ -251,7 +257,7 @@ final class EmisorDeBorrador
             $saldo = $cuenta->saldoPendienteDelPaciente();
             $recibo = null;
 
-            $falta = $this->loQueFalta($cuenta, $listo['cliente']);
+            $falta = $this->loQueFalta($cuenta, $listo['cliente'], $listo['descuentos']);
 
             if ($falta instanceof SihlaException) {
                 throw $falta;
@@ -315,7 +321,7 @@ final class EmisorDeBorrador
     /**
      * Todo lo que va antes de cobrar y de tomar el número.
      *
-     * @return array{cuenta: Cuenta, anterior: Factura|null, cliente: ClienteDeFactura, nota: string|null, renglones: array<string, RenglonDeCuenta>}
+     * @return array{cuenta: Cuenta, anterior: Factura|null, cliente: ClienteDeFactura, nota: string|null, renglones: array<string, RenglonDeCuenta>, descuentos: array<string, DescuentoDelBorrador>}
      */
     private function preparar(FacturaBorrador $borrador, string $motivo, User $quien): array
     {
@@ -353,7 +359,7 @@ final class EmisorDeBorrador
             throw FacturaException::laCuentaCambioDespuesDelBorrador($cuenta->numero);
         }
 
-        $renglones = $this->corregirLosCargos($anterior, $cuenta, $this->plan($cargos, $correccion), $correccion, $quien);
+        $renglones = $this->corregirLosCargos($anterior, $cuenta, $cargos, $correccion, $quien);
 
         if ($correccion->cubreElSeguro instanceof Monto) {
             $this->autorizaciones->registrar($cuenta, null, $correccion->cubreElSeguro, $quien);
@@ -363,20 +369,30 @@ final class EmisorDeBorrador
         $cliente = $this->emisor->conElRtnDelPagador($cuenta, $correccion->cliente);
 
         return [
-            'cuenta'    => $cuenta,
-            'anterior'  => $anterior,
-            'cliente'   => $cliente,
-            'nota'      => $correccion->nota,
-            'renglones' => $renglones,
+            'cuenta'     => $cuenta,
+            'anterior'   => $anterior,
+            'cliente'    => $cliente,
+            'nota'       => $correccion->nota,
+            'renglones'  => $renglones,
+            'descuentos' => $correccion->descuentos,
         ];
     }
 
     /**
      * Lo que impide emitir aunque la factura ya esté armada: el RTN que
-     * se pide por el monto, y la constancia del exonerado.
+     * se pide por el monto, la constancia del exonerado, y el porqué de
+     * un descuento a medio escribir.
+     *
+     * @param array<string, DescuentoDelBorrador> $descuentos
      */
-    private function loQueFalta(Cuenta $cuenta, ClienteDeFactura $cliente): ?SihlaException
+    private function loQueFalta(Cuenta $cuenta, ClienteDeFactura $cliente, array $descuentos): ?SihlaException
     {
+        foreach ($descuentos as $cual => $descuento) {
+            if ($descuento->leFaltaElMotivo()) {
+                return FacturaException::faltaElPorqueDelDescuento($cual);
+            }
+        }
+
         $cargos = $this->emisor->cargosAFacturar($cuenta);
 
         $hayExonerado = $cargos->contains(static fn (Cargo $cargo): bool => $cargo->regimen_isv === RegimenIsv::Exonerado);
@@ -480,9 +496,7 @@ final class EmisorDeBorrador
         $papel = $this->emisor->renglonDelCargo($cargo);
 
         return ! self::iguales($papel['cantidad'], $linea->cantidad, 4)
-            || ! self::iguales($papel['precio_unitario'], $linea->precio, 4)
-            || ! self::iguales($cargo->descuento_comercial, $linea->descuento, 2)
-            || $cargo->regimen_isv !== $linea->regimen;
+            || ! self::iguales($papel['precio_unitario'], $linea->precio, 4);
     }
 
     private static function iguales(mixed $uno, ?Decimal $otro, int $decimales): bool
@@ -494,21 +508,30 @@ final class EmisorDeBorrador
     }
 
     /**
-     * @param array{quitar: list<Cargo>, rehacer: list<array{cargo: Cargo, linea: LineaCorregida}>, igual: list<Cargo>} $plan
+     * @param ColeccionDeModelos<int, Cargo> $cargos
      *
      * @return array<string, RenglonDeCuenta> cómo quedó cada renglón
      */
     private function corregirLosCargos(
         ?Factura $anterior,
         Cuenta $cuenta,
-        array $plan,
+        ColeccionDeModelos $cargos,
         CorreccionDeFactura $correccion,
         User $quien,
     ): array {
+        $plan = $this->plan($cargos, $correccion);
         $renglones = [];
+        $tocados = [];
+
+        /* Lo que no se cambia: el renglón igual y el de la cirugía. */
+        foreach ($cargos as $cargo) {
+            if ($cargo->presupuesto_id !== null) {
+                $renglones['p'.$cargo->id] = [$cargo];
+            }
+        }
 
         foreach ($plan['igual'] as $cargo) {
-            $renglones['c'.$cargo->id] = RenglonDeCuenta::de(collect([$cargo]));
+            $renglones['c'.$cargo->id] = [$cargo];
         }
 
         /*
@@ -516,29 +539,217 @@ final class EmisorDeBorrador
          * devuelve al estante alcanza para lo que se vuelve a sacar.
          */
         foreach ([...$plan['quitar'], ...array_column($plan['rehacer'], 'cargo')] as $cargo) {
+            $tocados[] = self::descuentoQueLeToca($cargo->item);
             $this->anulador->anular($cargo->refresh(), self::PORQUE);
         }
 
         foreach ($plan['rehacer'] as ['cargo' => $cargo, 'linea' => $linea]) {
-            $renglones['c'.$cargo->id] = RenglonDeCuenta::de(
-                $this->registrador->registrar($cuenta, $this->laMismaCorregida($cargo, $linea, self::PORQUE, $quien)),
+            $renglones['c'.$cargo->id] = array_values(
+                $this->registrador->registrar($cuenta, $this->laMismaCorregida($cargo, $linea, $quien))->all(),
             );
         }
 
         foreach ($correccion->nuevos as $posicion => $linea) {
-            $renglones['n'.$posicion] = RenglonDeCuenta::de(
-                $this->registrador->registrar($cuenta, $this->unaNueva($anterior, $linea, self::PORQUE, $quien)),
+            $tocados[] = self::descuentoQueLeToca($linea->item);
+            $renglones['n'.$posicion] = array_values(
+                $this->registrador->registrar($cuenta, $this->unaNueva($anterior, $linea))->all(),
             );
         }
 
-        return $renglones;
+        return $this->ponerLosDescuentos($cuenta, $correccion->descuentos, array_filter($tocados), $quien)
+            ? $this->comoQuedaron($cuenta, $renglones)
+            : array_map(static fn (array $suyos): RenglonDeCuenta => RenglonDeCuenta::de(collect($suyos)), $renglones);
+    }
+
+    // ── Los descuentos: los mismos tres de la cuenta ──────────────────
+
+    /** Cuál de los tres le alcanza a un producto. El paquete no: lo lleva por dentro. */
+    private static function descuentoQueLeToca(?Item $item): ?string
+    {
+        return match (true) {
+            ! $item instanceof Item => null,
+            $item->se_almacena      => 'farmacia',
+            default                 => AplicadorDeDescuentoDeLaCuenta::rubroDe($item)?->value,
+        };
+    }
+
+    /**
+     * Deja la cuenta con los descuentos del borrador, por los mismos
+     * servicios que usa la cuenta abierta: mismos topes, mismo reparto.
+     *
+     * Solo toca lo que cambió. Un descuento igual al de la cuenta se
+     * vuelve a poner al día solo si se movió algún renglón suyo; y el que
+     * se quedó sin renglones se va con ellos, como en la cuenta.
+     *
+     * @param array<string, DescuentoDelBorrador> $descuentos
+     * @param array<int, string> $tocados
+     *
+     * @return bool si pudo rehacer algún renglón
+     */
+    private function ponerLosDescuentos(Cuenta $cuenta, array $descuentos, array $tocados, User $quien): bool
+    {
+        $cuenta->refresh();
+        $seMovio = $this->ponerElDeFarmacia($cuenta, $descuentos['farmacia'] ?? null, in_array('farmacia', $tocados, true), $quien);
+
+        foreach (RubroDeDescuento::cases() as $rubro) {
+            $pedido = $descuentos[$rubro->value] ?? null;
+            $fraccion = AplicadorDeDescuentoDeLaCuenta::fraccionDe($cuenta, $rubro);
+            $monto = AplicadorDeDescuentoDeLaCuenta::montoDe($cuenta, $rubro);
+            $tenia = $fraccion instanceof Decimal || $monto instanceof Decimal;
+
+            $cambio = $pedido instanceof DescuentoDelBorrador
+                && ! $pedido->leFaltaElMotivo()
+                && ! $pedido->esElMismo($fraccion, $monto, AplicadorDeDescuentoDeLaCuenta::motivoDe($cuenta, $rubro));
+
+            if ($cambio && $rubro === RubroDeDescuento::Honorarios && ! $quien->can('DescontarHonorarios:Cuenta')) {
+                throw FacturaException::noPuedeRebajarHonorarios();
+            }
+
+            if (! $cambio && ! ($tenia && in_array($rubro->value, $tocados, true))) {
+                continue;
+            }
+
+            $sigue = $cambio ? $pedido->hay() : $tenia;
+
+            if ($sigue && $this->enLaCuenta->alcanzaAAlgo($cuenta, $rubro)) {
+                $cambio
+                    ? $this->enLaCuenta->fijar($cuenta, $rubro, $pedido->fraccion, $pedido->monto, $pedido->motivo, $quien->id)
+                    : $this->enLaCuenta->ponerAlDia($cuenta, $rubro);
+            } elseif ($tenia) {
+                $this->enLaCuenta->quitar($cuenta, $rubro);
+            }
+
+            $seMovio = true;
+            $cuenta->refresh();
+        }
+
+        return $seMovio;
+    }
+
+    private function ponerElDeFarmacia(Cuenta $cuenta, ?DescuentoDelBorrador $pedido, bool $tocado, User $quien): bool
+    {
+        $tiene = AplicadorDeDescuentoDeFarmacia::fraccionDe($cuenta);
+
+        $cambio = $pedido instanceof DescuentoDelBorrador
+            && ! $pedido->leFaltaElMotivo()
+            && ! $pedido->esElMismo($tiene, null, $cuenta->motivo_descuento_hospital);
+
+        if (! $cambio && ! ($tocado && $tiene instanceof Decimal)) {
+            return false;
+        }
+
+        $queda = $cambio ? $pedido->fraccion : $tiene;
+
+        if (! $this->enFarmacia->alcanzaAAlgo($cuenta)) {
+            $queda = null;
+        }
+
+        if ($cambio || ! $queda instanceof Decimal) {
+            $cuenta->forceFill([
+                'descuento_hospital'        => $queda?->redondeado(4),
+                'motivo_descuento_hospital' => $queda instanceof Decimal ? $pedido?->motivo : null,
+                'descuento_hospital_por'    => $queda instanceof Decimal ? $quien->id : null,
+                'descuento_hospital_en'     => $queda instanceof Decimal ? now() : null,
+            ])->save();
+        }
+
+        $this->enFarmacia->rehacer($cuenta, $this->enFarmacia->porRehacer($cuenta), conSuFecha: true);
+
+        foreach ($this->enFarmacia->paquetesDe($cuenta) as $paquete) {
+            app(AgregadorDePresupuestoALaCuenta::class)->sincronizar($paquete);
+        }
+
+        $cuenta->refresh();
+
+        return true;
+    }
+
+    /**
+     * Poner un descuento anula y vuelve a cargar: a cada renglón del
+     * borrador se le busca el cargo que lo reemplazó.
+     *
+     * El que sigue vivo es él mismo. El que no, es el primero libre que
+     * diga lo mismo en todo menos en la rebaja; se rehacen en orden, así
+     * que dos iguales no se cruzan.
+     *
+     * @param array<string, list<Cargo>> $renglones
+     *
+     * @return array<string, RenglonDeCuenta>
+     */
+    private function comoQuedaron(Cuenta $cuenta, array $renglones): array
+    {
+        $vivos = $this->emisor->cargosAFacturar($cuenta)->sortBy('id')->keyBy('id');
+        $antes = collect($renglones)->flatten(1)->sortBy('id');
+        $libres = [];
+
+        foreach ($vivos->except($antes->pluck('id')->all()) as $cargo) {
+            $libres[self::firma($cargo)][] = $cargo;
+        }
+
+        $quedo = [];
+
+        foreach ($antes as $cargo) {
+            $quedo[$cargo->id] = $vivos->get($cargo->id) ?? array_shift($libres[self::firma($cargo)]);
+        }
+
+        $finales = [];
+
+        foreach ($renglones as $llave => $suyos) {
+            $ahora = array_filter(array_map(static fn (Cargo $cargo): ?Cargo => $quedo[$cargo->id] ?? null, $suyos));
+
+            if ($ahora !== []) {
+                $finales[$llave] = RenglonDeCuenta::de(collect(array_values($ahora)));
+            }
+        }
+
+        return $finales;
+    }
+
+    private static function firma(Cargo $cargo): string
+    {
+        return implode('|', [
+            $cargo->item_id, $cargo->presupuesto_id, $cargo->medico_id, $cargo->lote_id,
+            $cargo->cantidad, $cargo->bruto, $cargo->texto,
+        ]);
+    }
+
+    /**
+     * @return array<string, string|null>
+     */
+    private static function aplicados(Cuenta $cuenta): array
+    {
+        $aplicados = ['farmacia' => AplicadorDeDescuentoDeFarmacia::fraccionDe($cuenta)?->redondeado(4)];
+
+        foreach (RubroDeDescuento::cases() as $rubro) {
+            $aplicados[$rubro->value] = AplicadorDeDescuentoDeLaCuenta::aplicadoEn($cuenta, $rubro);
+        }
+
+        return $aplicados;
+    }
+
+    /**
+     * @param array<string, DescuentoDelBorrador> $descuentos
+     *
+     * @return array<string, string>
+     */
+    private function maximos(Cuenta $cuenta, array $descuentos): array
+    {
+        $maximos = [];
+
+        foreach (RubroDeDescuento::cases() as $rubro) {
+            if (($descuentos[$rubro->value] ?? null)?->enLempiras === true) {
+                $maximos[$rubro->value] = $this->enLaCuenta->maximoEnLempiras($cuenta, $rubro)->redondeado(2);
+            }
+        }
+
+        return $maximos;
     }
 
     /**
      * El mismo cargo —producto, lote, estante, médico, fecha y texto— con
      * lo que se corrigió.
      */
-    private function laMismaCorregida(Cargo $cargo, LineaCorregida $linea, string $porQue, User $quien): LineaDeCargo
+    private function laMismaCorregida(Cargo $cargo, LineaCorregida $linea, User $quien): LineaDeCargo
     {
         $item = Item::query()->withTrashed()->findOrFail($cargo->item_id);
         $papel = $this->emisor->renglonDelCargo($cargo);
@@ -554,6 +765,7 @@ final class EmisorDeBorrador
             : Decimal::de($cargo->cantidad);
 
         $corregido = null;
+        $rebaja = Decimal::de($cargo->descuento_comercial);
 
         if ($cambioLaCantidad || $cambioElPrecio) {
             /*
@@ -565,10 +777,14 @@ final class EmisorDeBorrador
                 : Decimal::de($cargo->bruto)->entre($enElPapel);
 
             $corregido = Monto::de($unitario->por($linea->cantidad)->entre($cantidad));
+
+            /* La rebaja que traía, en la misma proporción: diez con L 10, cinco con L 5. */
+            $rebaja = $rebaja->mayorQue('0')
+                ? Decimal::de($rebaja->por($unitario->por($linea->cantidad))->entre($cargo->bruto)->redondeado(2))
+                : $rebaja;
         }
 
-        $mismaRebaja = self::iguales($cargo->descuento_comercial, $linea->descuento, 2);
-        $hayRebaja = $linea->descuento->mayorQue('0');
+        $hayRebaja = $rebaja->mayorQue('0');
 
         return new LineaDeCargo(
             item: $item,
@@ -576,9 +792,9 @@ final class EmisorDeBorrador
             claveIdempotencia: (string) Str::uuid(),
             almacen: $cargo->almacen_id === null ? null : $cargo->almacen,
             lote: $cargo->lote_id === null ? null : $cargo->lote,
-            descuentoComercial: $hayRebaja ? Monto::de($linea->descuento->redondeado(2)) : null,
-            motivoDescuento: $hayRebaja ? ($mismaRebaja ? $cargo->motivo_descuento ?? $porQue : mb_substr($porQue, 0, 200)) : null,
-            autorizadoPor: $hayRebaja ? ($mismaRebaja ? $cargo->autorizado_por ?? $quien->id : $quien->id) : null,
+            descuentoComercial: $hayRebaja ? Monto::de($rebaja->redondeado(2)) : null,
+            motivoDescuento: $hayRebaja ? $cargo->motivo_descuento ?? self::PORQUE : null,
+            autorizadoPor: $hayRebaja ? $cargo->autorizado_por ?? $quien->id : null,
             servicioId: $cargo->servicio_id,
             ocurridoEn: $cargo->ocurrido_en,
             medicoId: $cargo->medico_id,
@@ -589,11 +805,11 @@ final class EmisorDeBorrador
             mismoPrecioQue: $cargo,
             descuentoDeLaCuenta: $hayRebaja ? AplicadorDeDescuentoDeLaCuenta::rubroDe($item) : null,
             precioCorregido: $corregido,
-            regimenIsv: $linea->regimen,
+            regimenIsv: $cargo->regimen_isv,
         );
     }
 
-    private function unaNueva(?Factura $factura, LineaCorregida $linea, string $porQue, User $quien): LineaDeCargo
+    private function unaNueva(?Factura $factura, LineaCorregida $linea): LineaDeCargo
     {
         $item = $linea->item;
 
@@ -616,16 +832,12 @@ final class EmisorDeBorrador
             ? Decimal::de($linea->cantidad->por((string) $trae)->redondeado(4))
             : $linea->cantidad;
 
-        $hayRebaja = $linea->descuento->mayorQue('0');
-
+        /* Sin descuento: el de la cuenta le llega después, en `ponerLosDescuentos()`. */
         return new LineaDeCargo(
             item: $item,
             cantidad: $cantidad,
             claveIdempotencia: (string) Str::uuid(),
             almacen: $linea->almacen,
-            descuentoComercial: $hayRebaja ? Monto::de($linea->descuento->redondeado(2)) : null,
-            motivoDescuento: $hayRebaja ? mb_substr($porQue, 0, 200) : null,
-            autorizadoPor: $hayRebaja ? $quien->id : null,
 
             /*
              * Si corrige una factura, con la fecha de esa y no la de hoy:
@@ -636,11 +848,9 @@ final class EmisorDeBorrador
             medicoId: $linea->medicoId,
             presentacion: $linea->presentacion,
             envases: $linea->presentacion instanceof ItemPresentacion ? $linea->cantidad : null,
-            descuentoDeLaCuenta: $hayRebaja ? AplicadorDeDescuentoDeLaCuenta::rubroDe($item) : null,
             precioCorregido: $linea->precio instanceof Decimal
                 ? Monto::de($linea->precio->por($linea->cantidad)->entre($cantidad))
                 : null,
-            regimenIsv: $linea->regimen,
         );
     }
 

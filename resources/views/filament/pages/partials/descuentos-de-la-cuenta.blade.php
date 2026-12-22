@@ -39,6 +39,16 @@
     $honorarios = $honorarios ?? $vacio;
 
     /*
+     * A qué propiedad de Livewire se ata cada campo. Sin decirlo, las de
+     * `CuentasAbiertas`; el borrador de factura manda las suyas.
+     */
+    $atados = $atados ?? [
+        'farmacia'   => 'descuentoDeLaTanda', 'motivo_farmacia' => 'motivoDeLaTanda',
+        'servicios'  => 'descuentoServicios', 'motivo_servicios' => 'motivoServicios',
+        'honorarios' => 'descuentoHonorarios', 'motivo_honorarios' => 'motivoHonorarios',
+    ];
+
+    /*
      * Lo que cambia entre los dos rubros: a qué propiedad de Livewire se
      * ata cada campo y cómo se presenta. Lo demás es la misma columna.
      */
@@ -47,15 +57,15 @@
             'datos'   => $servicios,
             'nombre'  => 'Servicios',
             'toca'    => 'Hospital, consultas, laboratorio y rayos X',
-            'valor'   => 'descuentoServicios',
-            'motivo'  => 'motivoServicios',
+            'valor'   => $atados['servicios'],
+            'motivo'  => $atados['motivo_servicios'],
         ],
         'honorarios' => [
             'datos'   => $honorarios,
             'nombre'  => 'Honorarios',
             'toca'    => 'Lo que cobra el médico',
-            'valor'   => 'descuentoHonorarios',
-            'motivo'  => 'motivoHonorarios',
+            'valor'   => $atados['honorarios'],
+            'motivo'  => $atados['motivo_honorarios'],
         ],
     ];
 @endphp
@@ -142,7 +152,7 @@
                         max="{{ $tope }}"
                         step="0.01"
                         placeholder="0"
-                        wire:model.live.blur="descuentoDeLaTanda"
+                        wire:model.live.blur="{{ $atados['farmacia'] }}"
                         x-on:input="desc = $event.target.value"
                         x-on:keydown.enter.prevent="$el.blur()"
                         @disabled($tope === '0.00')
@@ -160,7 +170,7 @@
                         maxlength="200"
                         placeholder="¿Por qué se le rebaja?"
                         aria-label="Motivo del descuento en farmacia"
-                        wire:model.live.blur="motivoDeLaTanda"
+                        wire:model.live.blur="{{ $atados['motivo_farmacia'] }}"
                         x-on:input="motivo = $event.target.value"
                         x-on:keydown.enter.prevent="$el.blur()"
                     >

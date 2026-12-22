@@ -42,7 +42,7 @@ La primera versión de esta decisión, del mismo día y nunca subida, dejaba cor
 
 ## Dónde se edita
 
-En un modal con la forma del de «Cuentas abiertas» (Mauricio, 21-dic-2026): cliente plegado, buscador, renglones con − y +, totales. Lo abren el lápiz de Facturas, la lista de Borradores y el «⋯» de la cuenta, todos con `BorradorEnModal`. Adentro va `ModalDeBorrador`, un componente Livewire aparte: sumar uno no vuelve a mandar la página de atrás. Los totales en pantalla salen de `EmisorDeBorrador::calcular()`, que hace el camino de emitir y lo deshace.
+En un modal con la forma del de «Cuentas abiertas» (Mauricio, 21-dic-2026): cliente plegado, descuentos, buscador, renglones con − y +, totales. Lo abren el lápiz de Facturas, la lista de Borradores y el «⋯» de la cuenta, todos con `BorradorEnModal`. Adentro va `ModalDeBorrador`, un componente Livewire aparte: sumar uno no vuelve a mandar la página de atrás. Los descuentos son los tres de la cuenta —farmacia, servicios y honorarios—, con la misma sección y los mismos servicios (`AplicadorDeDescuentoDeFarmacia`, `AplicadorDeDescuentoDeLaCuenta`): el borrador arranca con los que la cuenta tenía. El impuesto lo trae el producto y la fecha es la del día en que se emite; ninguno de los dos se edita (Mauricio, 22-dic-2026). Los totales en pantalla salen de `EmisorDeBorrador::calcular()`, que hace el camino de emitir y lo deshace.
 
 ## Para quitarlo del todo, después del plazo
 

@@ -1,6 +1,6 @@
 {{--
     El borrador de factura, con la forma del modal de la cuenta (Mauricio,
-    21-dic-2026): a nombre de quién, el buscador, los renglones con − y +
+    21-dic-2026): a nombre de quién, los descuentos, el buscador, los renglones con − y +
     y los totales. Los estilos de la hoja son los MISMOS de la cuenta
     (`estilos-de-la-factura-en-curso`); acá solo va lo que se escribe.
 
@@ -31,6 +31,13 @@
             $cuantos = count($filas) + count($nuevos) + count($paquetes);
             $numero = count($paquetes);
             $listas = ['renglones' => $filas, 'nuevos' => $nuevos];
+
+            /* Casi todo el hospital es exento: el impuesto solo se muestra si algo lo lleva. */
+            $cifras = ['bruto' => 'Bruto', 'descuentos' => 'Descuentos'];
+
+            if ((float) ($calculo['gravado'] ?? 0) > 0) {
+                $cifras += ['exento' => 'Exento', 'gravado' => 'Gravado', 'isv' => 'ISV'];
+            }
         @endphp
 
         {{-- ── A nombre de quién: una línea, y se abre para cambiarlo ── --}}
@@ -96,6 +103,11 @@
             </div>
         </section>
 
+        {{-- ── Los descuentos: la MISMA sección de la cuenta abierta ──── --}}
+        <div wire:key="descuentos-del-borrador">
+            @include('filament.pages.partials.descuentos-de-la-cuenta', $losDescuentos)
+        </div>
+
         {{-- ── El buscador ───────────────────────────────────────────── --}}
         <section class="bdr-buscador">
             {{ $this->formularioDelBuscador }}
@@ -138,7 +150,11 @@
                     Factura en borrador
                     <span class="sihla-factura-cuantos">{{ $cuantos }} {{ $cuantos === 1 ? 'renglón' : 'renglones' }}</span>
                 </span>
-                <span class="sihla-factura-numero">Sin número</span>
+                {{-- Se ve y no se escribe: la pone el sistema al emitir. --}}
+                <span class="bdr-fecha" title="La pone el sistema al emitir: no se edita">
+                    <x-filament::icon icon="heroicon-m-lock-closed" class="bdr-fecha-icono" />
+                    Fecha de emisión <strong>{{ $hoy }}</strong>
+                </span>
             </div>
 
             @if ($cuantos === 0)
@@ -159,13 +175,19 @@
                         </thead>
                         <tbody>
                             @foreach ($paquetes as $indice => $paquete)
-                                <tr wire:key="paquete-{{ $indice }}">
+                                @php
+                                    $hecho = $hechos['p'.$paquete['cargo_id']] ?? null;
+                                @endphp
+                                <tr wire:key="paquete-{{ $paquete['cargo_id'] }}">
                                     <td class="sihla-col-n">{{ $indice + 1 }}</td>
-                                    <td colspan="4">
+                                    <td>
                                         <span class="sihla-linea-texto">{{ $paquete['texto'] }} <span class="sihla-etiqueta-paquete">Paquete</span></span>
-                                        <span class="sihla-linea-nota">No se cambia acá: su precio sale del presupuesto.</span>
+                                        <span class="sihla-linea-nota">Su precio sale del presupuesto: acá solo cambia con los descuentos.</span>
                                     </td>
-                                    <td class="sihla-num sihla-fuerte">L. {{ $cifra($paquete['total']) }}</td>
+                                    <td class="sihla-num">{{ $hecho['cantidad'] ?? '1' }}</td>
+                                    <td class="sihla-num">{{ $cifra($hecho['precio'] ?? null) }}</td>
+                                    <td class="sihla-num">@include('livewire.partials.descuento-del-renglon')</td>
+                                    <td class="sihla-num sihla-fuerte">L. {{ $cifra($hecho['total'] ?? $paquete['total']) }}</td>
                                     <td></td>
                                 </tr>
                             @endforeach
@@ -195,13 +217,11 @@
                                                         @else
                                                             <span>{{ $tipo?->etiquetaCorta() ?? 'Otro' }}</span>
                                                         @endif
-                                                        <select class="bdr-chip" wire:model.live="{{ $ruta }}.regimen_isv" aria-label="Impuesto">
-                                                            @foreach ($regimenes as $valor => $nombre)
-                                                                <option value="{{ $valor }}">{{ $nombre }}</option>
-                                                            @endforeach
-                                                        </select>
                                                         @if ($pagador !== null && ($hecho['nocubre'] ?? false))
                                                             <span class="sihla-chip sihla-chip-nocubre" title="Lo paga el paciente completo">No lo cubre {{ $pagador }}</span>
+                                                        @endif
+                                                        @if (filled($hecho['regimen'] ?? null))
+                                                            <span class="sihla-chip sihla-chip-isv">{{ $hecho['regimen'] }}</span>
                                                         @endif
                                                     </span>
 
@@ -256,16 +276,7 @@
                                             >
                                         </td>
                                         <td class="sihla-num">
-                                            <input
-                                                type="text" inputmode="decimal" class="bdr-monto"
-                                                wire:model.live.blur="{{ $ruta }}.descuento"
-                                                x-on:keydown.enter.prevent="$el.blur()" x-on:focus="$el.select()"
-                                                placeholder="0.00"
-                                                aria-label="Descuento en lempiras"
-                                            >
-                                            @if ((float) ($hecho['ley'] ?? 0) > 0)
-                                                <span class="sihla-desc-pct">y {{ $cifra($hecho['ley']) }} de ley</span>
-                                            @endif
+                                            @include('livewire.partials.descuento-del-renglon')
                                         </td>
                                         <td class="sihla-num sihla-fuerte">{{ $hecho === null ? '—' : 'L. '.$cifra($hecho['total']) }}</td>
                                         <td class="sihla-col-acc">
@@ -291,10 +302,10 @@
 
                 <div class="sihla-pie-fila">
                     <dl class="sihla-pie-cifras">
-                        @foreach (['bruto' => 'Bruto', 'descuentos' => 'Descuentos', 'exento' => 'Exento', 'gravado' => 'Gravado', 'isv' => 'ISV'] as $llave => $rotulo)
+                        @foreach ($cifras as $llave => $rotulo)
                             <div @class(['sihla-pie-cifra', 'sihla-pie-descuento' => $llave === 'descuentos' && (float) ($calculo[$llave] ?? 0) > 0])>
                                 <dt>{{ $rotulo }}</dt>
-                                <dd>{{ $cifra($calculo[$llave] ?? null) }}</dd>
+                                <dd>{{ $llave === 'descuentos' && (float) ($calculo[$llave] ?? 0) > 0 ? '− ' : '' }}{{ $cifra($calculo[$llave] ?? null) }}</dd>
                             </div>
                         @endforeach
                     </dl>
@@ -398,6 +409,7 @@
         [x-cloak] { display: none !important; }
         .bdr { display: flex; flex-direction: column; gap: .75rem; }
         .bdr .sihla-factura { margin-top: 0; }
+        .bdr .dsc { margin-bottom: 0; }
         .bdr-tenue { margin-left: .35rem; color: rgb(113 113 122); font-weight: 400; }
 
         /* ── El cliente, plegado en una línea ── */
@@ -442,6 +454,12 @@
         .bdr-ayuda { margin: .5rem 0 0; font-size: .76rem; color: rgb(113 113 122); }
         .bdr-ayuda-roja { color: rgb(220 38 38); }
 
+        .bdr-fecha { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: rgb(82 82 91); }
+        .bdr-fecha strong { font-weight: 600; color: rgb(24 24 27); font-variant-numeric: tabular-nums; }
+        .bdr-fecha-icono { width: .85rem; height: .85rem; color: rgb(161 161 170); }
+        .dark .bdr-fecha { color: rgb(161 161 170); }
+        .dark .bdr-fecha strong { color: rgb(244 244 245); }
+
         /* ── Lo que se escribe en la hoja ── */
         .bdr-tabla > thead > tr > th.sihla-ancho-cant { width: 8.5rem; }
         .bdr-tabla > thead > tr > th.sihla-ancho-precio { width: 7.5rem; }
@@ -464,12 +482,6 @@
         .bdr-seguro input:focus { box-shadow: inset 0 0 0 2px rgb(217 119 6); }
         .bdr-seguro input::placeholder { color: rgb(63 63 70); opacity: 1; }
 
-        .bdr-chip {
-            width: auto; height: 1.25rem; padding: 0 1.3rem 0 .45rem; border: 0; border-radius: 999px; outline: none; cursor: pointer;
-            font-size: .68rem; line-height: 1.25rem; font-weight: 600; color: rgb(82 82 91);
-            background-color: rgb(244 244 245); background-position: right .2rem center; background-size: 1rem;
-        }
-        .bdr-chip:focus { box-shadow: 0 0 0 2px rgb(217 119 6); }
         .bdr-elegir { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .3rem; }
         .bdr-select { width: auto; max-width: 100%; height: 1.85rem; padding: 0 1.9rem 0 .55rem; font-size: .76rem; }
         .bdr-falta { box-shadow: inset 0 0 0 2px rgb(217 119 6); background-color: rgb(255 251 235); }
@@ -516,8 +528,7 @@
         .dark .bdr-cantidad:focus { background: rgb(24 24 27); }
         .dark .bdr-seguro input { color: rgb(244 244 245); background: rgb(24 24 27); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .15); }
         .dark .bdr-seguro input::placeholder { color: rgb(244 244 245); }
-        .dark .bdr-chip { color: rgb(212 212 216); background-color: rgb(63 63 70); }
-        .dark .bdr-select option, .dark .bdr-chip option, .dark .bdr-input option { color: rgb(244 244 245); background: rgb(39 39 42); }
+        .dark .bdr-select option, .dark .bdr-input option { color: rgb(244 244 245); background: rgb(39 39 42); }
         .dark .bdr-falta { background-color: rgb(69 51 16); box-shadow: inset 0 0 0 2px rgb(217 119 6); }
         .dark .bdr-aviso { color: rgb(252 211 77); }
         .dark .bdr-pie { background: rgb(24 24 27); border-top-color: rgb(255 255 255 / .1); }
