@@ -22,6 +22,7 @@ use App\Models\TurnoDeCaja;
 use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
 use App\Support\UsuarioAutenticado;
+use Carbon\CarbonInterface;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Notifications\Notification;
@@ -35,6 +36,7 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 
 class FacturasTable
@@ -73,8 +75,7 @@ class FacturasTable
                     ->copyMessage('Número copiado')
                     ->tooltip(fn (Factura $record): string => 'CAI '.$record->cai)
                     ->grow(false)
-                    ->description(fn (Factura $record): string => $record->fecha_operacion->format('d/m/Y')
-                        .' · '.$record->emitida_en->format('H:i')),
+                    ->description(fn (Factura $record): HtmlString => self::fechas($record)),
 
                 TextColumn::make('cliente_nombre')
                     ->label('Cliente')
@@ -366,6 +367,20 @@ class FacturasTable
      * Vigente, declarada o anulada: lo único que decide qué se puede
      * hacer con el papel.
      */
+    /**
+     * La que reemplaza a otra dice primero la fecha de la original, que es
+     * la que el hospital busca, y debajo cuándo se emitió esta.
+     */
+    private static function fechas(Factura $factura): HtmlString
+    {
+        $emision = $factura->emitida_en->format('d/m/Y · H:i');
+        $original = $factura->getAttribute('original_emitida_en');
+
+        return new HtmlString($original instanceof CarbonInterface
+            ? $original->format('d/m/Y · H:i').'<br>Reemitida '.$emision
+            : $emision);
+    }
+
     private static function situacion(Factura $factura): string
     {
         if ($factura->estado === EstadoFactura::Anulada) {

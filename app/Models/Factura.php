@@ -175,6 +175,28 @@ class Factura extends Model
         return $this->belongsTo(User::class, 'anulada_por');
     }
 
+    /**
+     * La primera factura de esta cuenta, si esta la reemplaza.
+     *
+     * El seguro pide la fecha en que salió el paciente, y al corregir una
+     * factura la nueva se emite después (Mauricio, 22-dic-2026: «debe de
+     * mantener esa misma fecha siempre»). La de EMISIÓN no se atrasa: es
+     * la del día en que se tomó el número. La original se dice al lado, y
+     * aunque se corrija tres veces sigue siendo la primera.
+     *
+     * No se guarda: sale de las anuladas, que no se borran ni se editan.
+     */
+    public function laOriginal(): ?self
+    {
+        return self::query()
+            ->deTodasLasSedes()
+            ->where('cuenta_id', $this->cuenta_id)
+            ->where('tipo', $this->tipo->value)
+            ->where('id', '<', $this->id)
+            ->orderBy('id')
+            ->first();
+    }
+
     public function importe(): Monto
     {
         return Monto::de($this->total);

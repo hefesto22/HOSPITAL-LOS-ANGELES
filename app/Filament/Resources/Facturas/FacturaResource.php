@@ -13,6 +13,7 @@ use Filament\Resources\Resource;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Las facturas emitidas.
@@ -61,7 +62,24 @@ class FacturaResource extends Resource
         /** @var Builder<Factura> $consulta */
         $consulta = parent::getEloquentQuery();
 
-        return $consulta->with(['cuenta:id,numero', 'persona:id,primer_nombre,primer_apellido']);
+        /*
+         * La fecha de la primera factura de la cuenta, para la que la
+         * reemplaza (`Factura::laOriginal()`): una sola consulta para
+         * toda la lista.
+         */
+        $original = DB::table('facturas as primera')
+            ->select('primera.emitida_en')
+            ->whereColumn('primera.cuenta_id', 'facturas.cuenta_id')
+            ->whereColumn('primera.tipo', 'facturas.tipo')
+            ->whereColumn('primera.id', '<', 'facturas.id')
+            ->orderBy('primera.id')
+            ->limit(1);
+
+        return $consulta
+            ->select('facturas.*')
+            ->selectSub($original, 'original_emitida_en')
+            ->withCasts(['original_emitida_en' => 'datetime'])
+            ->with(['cuenta:id,numero', 'persona:id,primer_nombre,primer_apellido']);
     }
 
     public static function table(Table $table): Table

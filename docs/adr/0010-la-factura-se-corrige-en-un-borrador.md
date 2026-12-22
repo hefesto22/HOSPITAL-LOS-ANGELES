@@ -31,7 +31,7 @@ La primera versión de esta decisión, del mismo día y nunca subida, dejaba cor
 - Una factura declarada o anulada no da borrador.
 - Si el papel ya se entregó, lo que corresponde es una nota de crédito o de débito. ⚠️ El sistema todavía no las emite; el modal lo advierte.
 - El paciente, el convenio y una cirugía presupuestada no se cambian en el borrador.
-- La factura nueva lleva la fecha en que se emite, no la de la anterior ni la del egreso.
+- La factura nueva lleva la fecha en que se emite, no la de la anterior ni la del egreso. La original se conserva al lado: «Fecha original» y «Reemplaza a» en el papel, en la lista y en el modal (`Factura::laOriginal()`), y es siempre la de la primera aunque se corrija varias veces (Mauricio, 22-dic-2026).
 
 ## Consecuencias
 

@@ -150,10 +150,15 @@
                     Factura en borrador
                     <span class="sihla-factura-cuantos">{{ $cuantos }} {{ $cuantos === 1 ? 'renglón' : 'renglones' }}</span>
                 </span>
-                {{-- Se ve y no se escribe: la pone el sistema al emitir. --}}
-                <span class="bdr-fecha" title="La pone el sistema al emitir: no se edita">
+                {{-- Se ven y no se escriben: la original no cambia nunca, y la de emisión la pone el sistema. --}}
+                <span class="bdr-fecha" title="No se edita">
                     <x-filament::icon icon="heroicon-m-lock-closed" class="bdr-fecha-icono" />
-                    Fecha de emisión <strong>{{ $hoy }}</strong>
+                    @if ($original !== null)
+                        Fecha original <strong>{{ $original }}</strong>
+                        <span class="bdr-fecha-hoy">Emisión {{ $hoy }}</span>
+                    @else
+                        Fecha de emisión <strong>{{ $hoy }}</strong>
+                    @endif
                 </span>
             </div>
 
@@ -343,7 +348,8 @@
             @if ($emitiendo)
                 <div class="bdr-confirmar">
                     <p>
-                        Sale por <strong>L. {{ $cifra($calculo['total'] ?? null) }}</strong>, con número nuevo y fecha de hoy.
+                        Sale por <strong>L. {{ $cifra($calculo['total'] ?? null) }}</strong>, con número nuevo.
+                        Emisión: {{ $hoy }}{{ $original === null ? '.' : ', y en el papel queda también la fecha original, '.$original.'.' }}
                         @if ($anterior !== null)
                             La {{ $anterior->numero }} queda anulada y su número no se libera. Si ya se entregó el papel, no sigas: eso es una nota de crédito.
                         @endif
@@ -454,7 +460,9 @@
         .bdr-ayuda { margin: .5rem 0 0; font-size: .76rem; color: rgb(113 113 122); }
         .bdr-ayuda-roja { color: rgb(220 38 38); }
 
-        .bdr-fecha { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: rgb(82 82 91); }
+        .bdr-fecha { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-size: .8rem; color: rgb(82 82 91); }
+        .bdr-fecha-hoy { padding-left: .5rem; border-left: 1px solid rgb(212 212 216); }
+        .dark .bdr-fecha-hoy { border-left-color: rgb(255 255 255 / .15); }
         .bdr-fecha strong { font-weight: 600; color: rgb(24 24 27); font-variant-numeric: tabular-nums; }
         .bdr-fecha-icono { width: .85rem; height: .85rem; color: rgb(161 161 170); }
         .dark .bdr-fecha { color: rgb(161 161 170); }

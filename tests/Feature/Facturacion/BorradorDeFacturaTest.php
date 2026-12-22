@@ -27,11 +27,13 @@ use App\Models\Factura;
 use App\Models\FacturaBorrador;
 use App\Models\Item;
 use App\Models\Medico;
+use App\Models\Persona;
 use App\Models\RangoCai;
 use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\EmisorDeBorrador;
 use App\Services\EmisorDeFactura;
+use App\Support\AtencionesDelPaciente;
 use App\Support\FormularioDeCorreccion;
 use App\Support\PlazoDeBorradores;
 use Database\Seeders\MatrizDePermisosSeeder;
@@ -771,6 +773,36 @@ it('🔴 rebajar honorarios es solo de quien puede en la cuenta', function (): v
         ->and($borrador->refresh()->total)->toBe('900.00');
 });
 
+it('🔴 la fecha original se conserva siempre, y la de emision es la del dia en que sale', function (): void {
+    conLosRolesParaElBorrador();
+    $emitida = unaFacturaParaElBorrador();
+    ['factura' => $primera, 'quien' => $quien] = $emitida;
+
+    $this->travelTo('2026-12-23 09:15:00');
+    abrirElBorradorDe($emitida)->assertSee('Fecha original')->assertSee('21/12/2026 · 10:00');
+    $segunda = reemitirCon($primera, $quien, fn (): array => ['cliente_nombre' => 'MARIA LOPEZ']);
+
+    $this->travelTo('2026-12-28 16:40:00');
+    $tercera = reemitirCon($segunda, $quien, fn (): array => ['cliente_nombre' => 'PEDRO MEJIA']);
+
+    expect($primera->laOriginal())->toBeNull()
+        ->and($tercera->emitida_en->format('d/m/Y'))->toBe('28/12/2026')
+        ->and($tercera->laOriginal()?->id)->toBe($primera->id);
+
+    $this->actingAs($quien)->get(route('facturas.imprimir', $tercera))
+        ->assertOk()
+        ->assertSeeInOrder(['Emisión', '28/12/2026', 'Fecha original', '21/12/2026', 'Reemplaza a', $primera->numero]);
+    $this->get(route('facturas.imprimir', $primera))->assertOk()->assertDontSee('Fecha original');
+
+    Livewire::test(ListFacturas::class)
+        ->assertCanSeeTableRecords([$tercera])
+        ->assertSeeHtml('21/12/2026 · 10:00<br>Reemitida 28/12/2026 · 16:40');
+
+    /* Y en la historia del paciente sigue saliendo el día que se fue. */
+    $atenciones = app(AtencionesDelPaciente::class)->de(Persona::query()->findOrFail($tercera->persona_id));
+    expect($atenciones)->toHaveCount(1)->and($atenciones[0]->egreso->format('d/m/Y'))->toBe('21/12/2026');
+});
+
 it('la fecha se ve y no se edita, y el impuesto no se muestra si todo es exento', function (): void {
     conLosRolesParaElBorrador();
     $emitida = unaFacturaParaElBorrador();
@@ -778,8 +810,8 @@ it('la fecha se ve y no se edita, y el impuesto no se muestra si todo es exento'
     $gravado->update(['regimen_isv' => RegimenIsv::Gravado15]);
 
     abrirElBorradorDe($emitida)
-        ->assertSee('Fecha de emisión')
-        ->assertSee('21/12/2026')
+        ->assertSee('Fecha original')
+        ->assertSee('Emisión 21/12/2026')
         ->assertDontSee('Exento')
         ->assertDontSee('ISV')
         ->call('agregar', $gravado->id)
