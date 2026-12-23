@@ -319,6 +319,15 @@
                                 {{ $pagador }} pone L.
                                 <input type="text" inputmode="decimal" wire:model.live.blur="datos.cubre_el_seguro" placeholder="{{ $cifra($calculo['seguro'] ?? null) }}" x-on:keydown.enter.prevent="$el.blur()" x-on:focus="$el.select()" title="Vacío, se reparte como está en la cuenta" aria-label="Cuánto pone el seguro">
                             </label>
+                            @if ($calculo['recortado'])
+                                <span class="sihla-reparto sihla-reparto-saldo">Puede poner hasta <strong>L. {{ $cifra($calculo['seguro']) }}</strong></span>
+                            @endif
+                        @endif
+                        @if ($pagador !== null && (float) $calculo['no_cubre'] > 0)
+                            <span class="sihla-reparto" title="Va entero al paciente, aunque el seguro autorice más">No lo cubre el seguro <strong>L. {{ $cifra($calculo['no_cubre']) }}</strong></span>
+                        @endif
+                        @if ((float) $calculo['ya_pago'] > 0)
+                            <span class="sihla-reparto">El paciente ya pagó <strong>L. {{ $cifra($calculo['ya_pago']) }}</strong></span>
                         @endif
                         @if ($calculo['cobrar'] ?? false)
                             <span class="sihla-reparto sihla-reparto-saldo">Al paciente le falta pagar <strong>L. {{ $cifra($calculo['saldo']) }}</strong></span>
@@ -335,26 +344,30 @@
         {{-- ── Los botones, siempre a la vista ───────────────────────── --}}
         <div class="bdr-pie">
             @if ($calculo['cobrar'] ?? false)
-                <div class="bdr-campos">
-                    <label class="bdr-campo">
-                        <span>El paciente paga L. {{ $cifra($calculo['saldo']) }} con</span>
-                        <select class="bdr-input" wire:model.live="cierre.cobrar_con">
-                            <option value="">Elegí</option>
-                            @foreach ($formasDePago as $valor => $nombre)
+                @php
+                    $conQue = $cierre['cobrar_con'] ?? null;
+                @endphp
+                {{-- Una sola línea: cuánto, con qué y —si es transferencia— a qué banco. --}}
+                <div class="bdr-cobro">
+                    <span class="bdr-cobro-cuanto">
+                        <small>Paga el paciente</small>
+                        <strong>L. {{ $cifra($calculo['saldo']) }}</strong>
+                    </span>
+                    <span class="bdr-formas" role="radiogroup" aria-label="Con qué paga el paciente">
+                        @foreach ($formasDePago as $forma)
+                            <label class="bdr-forma" title="{{ $forma->etiqueta() }}">
+                                <input type="radio" name="cobrar_con" value="{{ $forma->value }}" wire:model.live="cierre.cobrar_con">
+                                <span>{{ $forma->name }}</span>
+                            </label>
+                        @endforeach
+                    </span>
+                    @if ($conQue === \App\Domain\Enums\FormaDePago::Transferencia->value)
+                        <select @class(['bdr-select', 'bdr-banco', 'bdr-falta' => blank($cierre['banco'] ?? null)]) wire:model.live="cierre.banco" aria-label="A qué banco">
+                            <option value="">¿A qué banco?</option>
+                            @foreach ($bancos as $valor => $nombre)
                                 <option value="{{ $valor }}">{{ $nombre }}</option>
                             @endforeach
                         </select>
-                    </label>
-                    @if (($cierre['cobrar_con'] ?? null) === \App\Domain\Enums\FormaDePago::Transferencia->value)
-                        <label class="bdr-campo">
-                            <span>¿A qué banco?</span>
-                            <select class="bdr-input" wire:model="cierre.banco">
-                                <option value="">Elegí</option>
-                                @foreach ($bancos as $valor => $nombre)
-                                    <option value="{{ $valor }}">{{ $nombre }}</option>
-                                @endforeach
-                            </select>
-                        </label>
                     @endif
                 </div>
             @endif
@@ -461,14 +474,38 @@
             position: sticky; bottom: -1rem; z-index: 2; margin: 0 -1.5rem -1.5rem; padding: .85rem 1.5rem;
             background: rgb(255 255 255); border-top: 1px solid rgb(228 228 231); border-radius: 0 0 .75rem .75rem;
         }
+        .bdr-pie { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; }
         .bdr-botones { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+
+        /* ── Lo que paga el paciente, en la misma línea de los botones ── */
+        .bdr-cobro { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
+        .bdr-cobro-cuanto { display: flex; flex-direction: column; line-height: 1.15; }
+        .bdr-cobro-cuanto small { font-size: .72rem; color: rgb(113 113 122); }
+        .bdr-cobro-cuanto strong { font-size: 1.05rem; font-weight: 700; color: rgb(180 83 9); font-variant-numeric: tabular-nums; }
+        .bdr-formas { display: inline-flex; padding: .2rem; gap: .15rem; border-radius: .6rem; background: rgb(244 244 245); }
+        .bdr-forma { position: relative; cursor: pointer; }
+        .bdr-forma input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+        .bdr-forma span {
+            display: block; padding: .4rem .8rem; border-radius: .45rem;
+            font-size: .8rem; font-weight: 600; color: rgb(82 82 91);
+        }
+        .bdr-forma:hover span { color: rgb(24 24 27); }
+        .bdr-forma input:checked + span { color: rgb(255 255 255); background: rgb(217 119 6); }
+        .bdr-forma input:focus-visible + span { outline: 2px solid rgb(217 119 6); outline-offset: 2px; }
+        .bdr-select.bdr-banco { height: 2.3rem; font-size: .8rem; }
 
         @media (max-width: 40rem) {
             .bdr-campos { grid-template-columns: minmax(0, 1fr); }
             .bdr-doble { grid-column: auto; }
+            /* Se desliza la tabla y no el modal: `contain` no deja que lo de adentro lo ensanche. */
+            .bdr { contain: inline-size; }
             .bdr-cuerpo { overflow-x: auto; }
             .bdr-tabla { min-width: 38rem; }
             .bdr-pie { margin-inline: -1rem; padding-inline: 1rem; }
+            .bdr-cobro, .bdr-formas, .bdr-banco { width: 100%; }
+            .bdr-forma { flex: 1 1 0; text-align: center; }
+            .bdr .dsc-ninguno { display: none; }
+            .bdr .dsc-resumen { overflow: hidden; }
         }
 
         .dark .bdr-cliente, .dark .bdr-buscador { background: transparent; border-color: rgb(255 255 255 / .1); }
@@ -492,6 +529,12 @@
         .dark .bdr-select option, .dark .bdr-input option { color: rgb(244 244 245); background: rgb(39 39 42); }
         .dark .bdr-falta { background-color: rgb(69 51 16); box-shadow: inset 0 0 0 2px rgb(217 119 6); }
         .dark .bdr-aviso { color: rgb(252 211 77); }
+        .dark .bdr-cobro-cuanto small { color: rgb(161 161 170); }
+        .dark .bdr-cobro-cuanto strong { color: rgb(252 211 77); }
+        .dark .bdr-formas { background: rgb(255 255 255 / .06); }
+        .dark .bdr-forma span { color: rgb(161 161 170); }
+        .dark .bdr-forma:hover span { color: rgb(250 250 250); }
+        .dark .bdr-forma input:checked + span { color: rgb(255 255 255); }
         .dark .bdr-pie { background: rgb(24 24 27); border-top-color: rgb(255 255 255 / .1); }
     </style>
 </div>

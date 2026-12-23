@@ -78,8 +78,12 @@ class ModalDeFactura extends Component implements HasSchemas
     /** @var array<string, mixed> */
     public array $buscador = ['escaneo' => null];
 
-    /** @var array<string, mixed> */
-    public array $cierre = ['cobrar_con' => null, 'banco' => null];
+    /**
+     * Con qué paga el paciente. En efectivo, como al emitir desde la cuenta.
+     *
+     * @var array<string, mixed>
+     */
+    public array $cierre = ['cobrar_con' => FormaDePago::Efectivo->value, 'banco' => null];
 
     public function mount(int $factura): void
     {
@@ -261,7 +265,7 @@ class ModalDeFactura extends Component implements HasSchemas
             'delSeguro'     => $convenio?->tipo->facturaANombreDelSeguro() === true,
             'pagador'       => $convenio?->tipo->pagaUnTercero() === true ? $convenio->nombre : null,
             'documentos'    => self::documentos(),
-            'formasDePago'  => FormaDePago::paraSelector(),
+            'formasDePago'  => FormaDePago::cases(),
             'bancos'        => FormularioDeCorreccion::bancos(),
             'cifra'         => self::cifra(...),
         ]);
@@ -288,6 +292,7 @@ class ModalDeFactura extends Component implements HasSchemas
             'descuento' => $this->delDescuento('farmacia', 'valor'),
             'motivo'    => $this->delDescuento('farmacia', 'motivo'),
             'atados'    => [],
+            'deLey'     => is_array($this->calculo['de_ley'] ?? null) ? $this->calculo['de_ley'] : [],
         ];
 
         foreach (FormularioDeCorreccion::DESCUENTOS as $cual) {
@@ -413,11 +418,15 @@ class ModalDeFactura extends Component implements HasSchemas
             'isv'        => ($sumas['isv'] ?? $cero)->redondeado(2),
             'total'      => $resultado->total->redondeado(2),
             'seguro'     => $resultado->aCargoDelSeguro->redondeado(2),
+            'recortado'  => NumeroDeFormulario::aDecimal($this->datos['cubre_el_seguro'] ?? null)?->mayorQue($resultado->aCargoDelSeguro) === true,
             'saldo'      => $resultado->saldoDelPaciente->redondeado(2),
+            'no_cubre'   => ($resultado->noLoCubre ?? $cero)->redondeado(2),
+            'ya_pago'    => ($resultado->yaPago ?? $cero)->redondeado(2),
             'cobrar'     => $resultado->faltaCobrar(),
             'devolver'   => $resultado->hayQueDevolver()?->redondeado(2),
             'renglones'  => $renglones,
             'aplicados'  => $resultado->descuentos,
+            'de_ley'     => $resultado->deLey,
             'maximos'    => $resultado->maximos,
         ];
     }

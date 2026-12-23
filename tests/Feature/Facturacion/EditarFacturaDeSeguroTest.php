@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Domain\Enums\BaseDelDescuentoLegal;
+use App\Domain\Enums\CategoriaLegalDeDescuento;
 use App\Domain\Enums\EstadoCargo;
 use App\Domain\Enums\EstadoCuenta;
 use App\Domain\Enums\EstadoFactura;
@@ -13,6 +15,7 @@ use App\Domain\Enums\TipoItem;
 use App\Domain\Exceptions\FacturaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\LineaDeCargo;
 use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\ResultadoDeCorreccion;
 use App\Filament\Resources\Facturas\Pages\ListFacturas;
@@ -26,19 +29,23 @@ use App\Models\Factura;
 use App\Models\FacturaCopia;
 use App\Models\Item;
 use App\Models\RangoCai;
+use App\Models\Tarifario;
 use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\EditorDeFactura;
 use App\Services\EmisorDeFactura;
 use App\Services\RegistradorDeAutorizacion;
+use App\Services\RegistradorDeCargo;
 use App\Support\FormularioDeCorreccion;
 use App\Support\PlazoDeEdicion;
+use Database\Seeders\DescuentosLegalesSeeder;
 use Database\Seeders\MatrizDePermisosSeeder;
 use Database\Seeders\RoleSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
@@ -317,6 +324,93 @@ it('🔴 el seguro que habia autorizado todo sigue cubriendo todo, suba o baje',
     quedaCuadrada($factura);
 })->with([['650', '650.00'], ['420', '420.00']]);
 
+/**
+ * Un servicio que la póliza de ese convenio excluye.
+ *
+ * @param numeric-string $precio
+ */
+function loQueNoCubre(Convenio $convenio, string $precio): Item
+{
+    $item = unServicioDe($precio);
+    Tarifario::factory()->delItem($item)->a($precio)->create(['convenio_id' => $convenio->id, 'elegible' => false]);
+
+    return $item;
+}
+
+it('🔴 lo que el seguro no cubre lo paga el paciente, autorice como autorice', function (string $como): void {
+    conLosRolesParaEditar();
+    $convenio = unSeguroQueCubre($como === 'el convenio' ? '1.0000' : '0.5000');
+    $excluido = loQueNoCubre($convenio, '200.0000');
+    $cuenta = unaCuentaCon($convenio);
+    conUnServicioDe($cuenta, '500.0000');
+
+    match ($como) {
+        'un monto'      => app(RegistradorDeAutorizacion::class)->registrar($cuenta->refresh(), null, Monto::de('500'), null),
+        'un porcentaje' => app(RegistradorDeAutorizacion::class)->registrar($cuenta->refresh(), Decimal::de('1'), null, null),
+        default         => null,
+    };
+
+    $emitida = emitirParaEditar($cuenta);
+    $factura = $emitida['factura'];
+    expect($factura->a_cargo_del_seguro)->toBe('500.00');
+
+    $modal = abrirLaFactura($emitida)
+        ->call('agregar', $excluido->id)
+        ->assertSet('calculo.total', '700.00')
+        ->assertSet('calculo.seguro', '500.00')
+        ->assertSet('calculo.no_cubre', '200.00')
+        ->assertSee(['No lo cubre '.$convenio->nombre, 'No lo cubre el seguro', 'Cobrar L. 200.00 y guardar']);
+
+    /* Ni escribiendo el total: el seguro no puede poner lo que no cubre. */
+    $modal->set('datos.cubre_el_seguro', '700')
+        ->assertSet('calculo.seguro', '500.00')
+        ->assertSet('calculo.saldo', '200.00')
+        ->assertSee('Puede poner hasta')
+        ->call('guardar')
+        ->assertDispatched('factura-guardada');
+
+    expect($factura->refresh()->total)->toBe('700.00')
+        ->and($factura->a_cargo_del_seguro)->toBe('500.00')
+        ->and($factura->comentarios)->toContain('COPAGO: L 200.00')
+        ->and($emitida['cuenta']->refresh()->saldoPendienteDelPaciente()->redondeado(2))->toBe('0.00');
+    quedaCuadrada($factura);
+
+    /* Con algo que no cubre adentro, lo suyo lo sigue cubriendo entero si le suben un renglón… */
+    $otra = abrirLaFactura($emitida)->assertSet('calculo.ya_pago', '200.00');
+    $otra->set('datos.renglones.'.filaDelPrecio($otra, '500.00').'.precio', '650')
+        ->assertSet('calculo.seguro', '650.00')
+        ->assertSet('calculo.saldo', '0.00')
+        ->call('guardar')
+        ->assertDispatched('factura-guardada');
+    expect($factura->refresh()->a_cargo_del_seguro)->toBe('650.00');
+
+    /* …y si lo que no cubre se quita, al paciente le queda a favor lo que había pagado. */
+    $ultima = abrirLaFactura($emitida);
+    $ultima->call('quitar', 'renglones', filaDelPrecio($ultima, '200.00'))
+        ->assertSet('calculo.total', '650.00')
+        ->assertSet('calculo.seguro', '650.00')
+        ->assertSet('calculo.no_cubre', '0.00')
+        ->assertSet('calculo.devolver', '200.00')
+        ->assertSee('Al paciente le quedan a favor')
+        ->call('guardar');
+    quedaCuadrada($factura);
+})->with(['un monto', 'un porcentaje', 'el convenio']);
+
+it('🔴 si el seguro habia autorizado menos, lo que se agrega no se le carga solo', function (): void {
+    $cuenta = unaCuentaCon(unSeguroQueCubre('1.0000'));
+    conUnServicioDe($cuenta, '500.0000');
+    app(RegistradorDeAutorizacion::class)->registrar($cuenta->refresh(), null, Monto::de('400'), null);
+    ['factura' => $factura, 'quien' => $quien] = emitirParaEditar($cuenta);
+
+    editarLaFactura($factura, $quien, [
+        'nuevos' => [['item_id' => unServicioDe('100.0000')->id, 'cantidad' => '1', 'precio' => null]],
+    ], FormaDePago::Efectivo);
+
+    expect($factura->refresh()->total)->toBe('600.00')
+        ->and($factura->a_cargo_del_seguro)->toBe('400.00');
+    quedaCuadrada($factura);
+});
+
 // ── Lo que no se puede ────────────────────────────────────────────────
 
 it('🔴 solo las de seguro: ni contado ni reembolso', function (string $estado): void {
@@ -543,7 +637,13 @@ it('🔴 si al paciente le queda algo, el boton dice que lo cobra', function ():
     $modal = abrirLaFactura($emitida);
 
     $modal->set('datos.renglones.0.precio', '1200')
-        ->assertSee('Cobrar L. 100.00 y guardar')
+        ->assertSee(['Paga el paciente', 'Cobrar L. 100.00 y guardar'])
+        ->assertSet('cierre.cobrar_con', FormaDePago::Efectivo->value)
+        ->assertDontSee('¿A qué banco?');
+
+    /* Transferencia pide el banco ahí mismo, y sin decirlo no cobra nada. */
+    $modal->set('cierre.cobrar_con', FormaDePago::Transferencia->value)
+        ->assertSee('¿A qué banco?')
         ->call('guardar')
         ->assertNotified('No se guardó');
     expect($factura->refresh()->total)->toBe('1000.00');
@@ -635,6 +735,40 @@ it('🔴 los descuentos son los tres de la cuenta: se ponen, se cambian y se qui
 
     expect($factura->refresh()->total)->toBe('800.00')->and($cuenta->refresh()->descuento_servicios_monto)->toBeNull();
     quedaCuadrada($factura);
+});
+
+it('🔴 el descuento de ley que ya llevaba se ve puesto en su columna, y sigue al agregar', function (): void {
+    conLosRolesParaEditar();
+    (new DescuentosLegalesSeeder)->run();
+
+    $convenio = unSeguroQueCubre('1.0000');
+    $convenio->update(['base_descuento_legal' => BaseDelDescuentoLegal::SobreElTotalFacturado]);
+    $cuenta = unaCuentaCon($convenio, edad: 82);
+    $examen = unServicioDe('500.0000');
+    $examen->update(['categoria_legal_descuento' => CategoriaLegalDeDescuento::RadiologiaYLaboratorio]);
+    app(RegistradorDeCargo::class)->registrar($cuenta, new LineaDeCargo($examen->refresh(), Decimal::de('1'), (string) Str::uuid()));
+    $emitida = emitirParaEditar($cuenta);
+    $modal = abrirLaFactura($emitida);
+
+    $modal->assertSet('calculo.total', '300.00')
+        ->assertSet('calculo.de_ley', ['servicios' => '40 %'])
+        ->assertSeeHtml('Servicios <strong>40 %</strong> de ley')
+        ->assertSeeHtml('<span class="dsc-estado">40 % de ley</span>')
+        ->assertDontSee('Ninguno')
+        /* El de ley no se escribe en el campo: ahí va lo que se le suma. */
+        ->assertSet('datos.descuentos.servicios.valor', null)
+        ->set('datos.descuentos.servicios.motivo', 'lo autorizó la doctora')
+        ->set('datos.descuentos.servicios.valor', '10')
+        ->assertSet('calculo.total', '250.00')
+        ->assertSeeInOrder(['40 % de ley', '10 % aplicado'])
+        ->call('guardar')
+        ->assertDispatched('factura-guardada');
+
+    /* Al volver a abrirla están los dos. */
+    abrirLaFactura($emitida)
+        ->assertSet('datos.descuentos.servicios.valor', '10')
+        ->assertSet('calculo.de_ley', ['servicios' => '40 %'])
+        ->assertSet('calculo.aplicados.servicios', '10 %');
 });
 
 it('🔴 el descuento de farmacia rebaja solo lo de farmacia, con el tope de la cuenta', function (): void {

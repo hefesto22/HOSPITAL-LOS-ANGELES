@@ -34,6 +34,9 @@
 --}}
 @php
     $cuenta = $cuenta ?? null;
+
+    /* El de ley que ya llevan los renglones. Lo manda la edición de una factura; se ve y no se escribe. */
+    $deLey = $deLey ?? [];
     $vacio = ['valor' => null, 'modo' => 'porcentaje', 'motivo' => null, 'ayuda' => '', 'detalle' => '', 'maximo' => null, 'puede' => false, 'aplicado' => null];
     $servicios = $servicios ?? $vacio;
     $honorarios = $honorarios ?? $vacio;
@@ -121,11 +124,17 @@
             <span id="dsc-titulo" class="dsc-titulo">Descuentos</span>
 
             <span class="dsc-resumen">
-                @forelse ($aplicados as $rubroAplicado => $cuanto)
+                @foreach ($aplicados as $rubroAplicado => $cuanto)
                     <span class="dsc-chip">{{ $rubroAplicado }} <strong>{{ $cuanto }}</strong></span>
-                @empty
+                @endforeach
+                @foreach (['farmacia' => 'Farmacia', 'servicios' => 'Servicios', 'honorarios' => 'Honorarios', 'cirugia' => 'Cirugía'] as $clave => $nombre)
+                    @isset($deLey[$clave])
+                        <span class="dsc-chip">{{ $nombre }} <strong>{{ $deLey[$clave] }}</strong> de ley</span>
+                    @endisset
+                @endforeach
+                @if ($aplicados === [] && $deLey === [])
                     <span class="dsc-ninguno">Ninguno</span>
-                @endforelse
+                @endif
             </span>
 
             <span class="dsc-barra-accion" x-text="abierto ? 'Cerrar' : @js($aplicados === [] ? 'Poner un descuento' : 'Cambiar')"></span>
@@ -137,9 +146,14 @@
             <div class="dsc-col" x-data="{ desc: @js($descuento), motivo: @js($motivo ?? '') }">
                 <div class="dsc-col-cabeza">
                     <label class="dsc-nombre" for="dsc-farmacia">Farmacia</label>
-                    @if ($enFarmacia)
-                        <span class="dsc-estado">{{ $enFarmacia }} aplicado</span>
-                    @endif
+                    <span class="dsc-estados">
+                        @isset($deLey['farmacia'])
+                            <span class="dsc-estado">{{ $deLey['farmacia'] }} de ley</span>
+                        @endisset
+                        @if ($enFarmacia)
+                            <span class="dsc-estado">{{ $enFarmacia }} aplicado</span>
+                        @endif
+                    </span>
                 </div>
                 <p class="dsc-toca">Medicamentos y materiales</p>
 
@@ -196,9 +210,14 @@
                 >
                     <div class="dsc-col-cabeza">
                         <label class="dsc-nombre" for="dsc-{{ $clave }}">{{ $rubro['nombre'] }}</label>
-                        @if ($rubro['datos']['aplicado'])
-                            <span class="dsc-estado">{{ $rubro['datos']['aplicado'] }} aplicado</span>
-                        @endif
+                        <span class="dsc-estados">
+                            @isset($deLey[$clave])
+                                <span class="dsc-estado">{{ $deLey[$clave] }} de ley</span>
+                            @endisset
+                            @if ($rubro['datos']['aplicado'])
+                                <span class="dsc-estado">{{ $rubro['datos']['aplicado'] }} aplicado</span>
+                            @endif
+                        </span>
                     </div>
                     <p class="dsc-toca">{{ $rubro['toca'] }}</p>
 
@@ -321,6 +340,7 @@
         .dsc-nombre { font-size: .9rem; font-weight: 600; color: rgb(24 24 27); }
         .dsc-toca { font-size: .74rem; color: rgb(113 113 122); margin-top: .05rem; }
 
+        .dsc-estados { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: .3rem; }
         .dsc-estado {
             flex: 0 0 auto; padding: .15rem .55rem; border-radius: 999px; white-space: nowrap;
             font-size: .72rem; font-weight: 600; font-variant-numeric: tabular-nums;

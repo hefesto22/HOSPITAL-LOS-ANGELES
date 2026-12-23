@@ -166,7 +166,10 @@ final class EditorDeFactura
                 renglones: $listo['renglones'],
                 falta: $this->loQueFalta($listo['cuenta'], $listo['cliente'], $listo['descuentos'])?->getMessage(),
                 descuentos: self::aplicados($listo['cuenta']),
+                deLey: $this->elDeLey($listo['cuenta']),
                 maximos: $this->maximos($listo['cuenta'], $listo['descuentos']),
+                noLoCubre: Decimal::de($listo['cuenta']->totalQueElSeguroNoCubre()->cantidad()),
+                yaPago: $listo['cuenta']->abonado(),
             );
         } finally {
             DB::rollBack();
@@ -267,9 +270,11 @@ final class EditorDeFactura
             throw FacturaException::cambioMientrasSeEditaba($bloqueada->numero);
         }
 
+        $cubriaTodoLoSuyo = self::cubriaTodoLoSuyo($bloqueada, $cuenta);
+
         $renglones = $this->corregirLosCargos($bloqueada, $cuenta, $cargos, $correccion, $quien);
 
-        $this->ponerLoDelSeguro($bloqueada, $cuenta->refresh(), $correccion->cubreElSeguro, $quien);
+        $this->ponerLoDelSeguro($cuenta->refresh(), $correccion->cubreElSeguro, $cubriaTodoLoSuyo, $quien);
 
         $cuenta->refresh();
 
@@ -285,20 +290,44 @@ final class EditorDeFactura
     }
 
     /**
-     * Lo que se escribió, o lo de la cuenta. Un seguro que había
-     * autorizado TODA la factura sigue cubriéndola toda: si no, subir un
-     * renglón le dejaría la diferencia al paciente, que ya se fue.
+     * ¿Le habían autorizado un monto que cubría TODO lo que el seguro
+     * puede cubrir? Lo que no cubre no cuenta: eso lo pagó el paciente.
      */
-    private function ponerLoDelSeguro(Factura $factura, Cuenta $cuenta, ?Monto $escrito, User $quien): void
+    private static function cubriaTodoLoSuyo(Factura $factura, Cuenta $cuenta): bool
     {
-        $cubriaTodo = $cuenta->monto_autorizado !== null
-            && Decimal::de($factura->a_cargo_del_seguro)->redondeado(2) === Decimal::de($factura->total)->redondeado(2);
+        $loSuyo = Decimal::de($factura->total)->restar($cuenta->totalQueElSeguroNoCubre()->cantidad());
 
-        $monto = $escrito ?? ($cubriaTodo ? Monto::de($cuenta->total) : null);
+        return $cuenta->monto_autorizado !== null
+            && $loSuyo->mayorQue('0')
+            && $loSuyo->redondeado(2) === Decimal::de($factura->a_cargo_del_seguro)->redondeado(2);
+    }
 
-        if ($monto instanceof Monto) {
-            $this->autorizaciones->registrar($cuenta, null, $monto, $quien);
+    /**
+     * Cuánto pone el seguro después de los cambios.
+     *
+     *   · Se escribió un monto → ese, sin pasar de lo que puede cubrir.
+     *   · No se escribió, y cubría todo lo suyo → lo sigue cubriendo todo.
+     *     Si no, subir un renglón le dejaría la diferencia al paciente,
+     *     que ya se fue.
+     *   · En cualquier otro caso → lo que dice la cuenta: el monto o el
+     *     porcentaje que autorizó, o el del convenio.
+     *
+     * 🔴 Lo que el seguro NO cubre lo paga siempre el paciente, también si
+     * se agrega al editar (Mauricio, 6-dic y 22-dic-2026).
+     */
+    private function ponerLoDelSeguro(Cuenta $cuenta, ?Monto $escrito, bool $cubriaTodoLoSuyo, User $quien): void
+    {
+        if (! $escrito instanceof Monto && ! $cubriaTodoLoSuyo) {
+            return;
         }
+
+        $loSuyo = Decimal::de($cuenta->total)->restar($cuenta->totalQueElSeguroNoCubre()->cantidad());
+
+        $monto = $escrito instanceof Monto && ! $escrito->cantidad()->mayorQue($loSuyo)
+            ? $escrito
+            : Monto::de($loSuyo->redondeado(2));
+
+        $this->autorizaciones->registrar($cuenta, null, $monto, $quien);
     }
 
     /**
@@ -652,6 +681,42 @@ final class EditorDeFactura
         }
 
         return $aplicados;
+    }
+
+    /**
+     * El descuento de ley que llevan los renglones, por cada uno de los
+     * tres descuentos y aparte el de una cirugía. No se escribe: sale de
+     * la edad del paciente. Se muestra porque es parte de lo que se le
+     * rebajó (Mauricio, 22-dic-2026).
+     *
+     * @return array<string, string> «40 %», o «25 % a 40 %» si no es parejo
+     */
+    private function elDeLey(Cuenta $cuenta): array
+    {
+        $fracciones = [];
+
+        foreach ($this->emisor->cargosAFacturar($cuenta) as $cargo) {
+            $rebaja = Decimal::de($cargo->descuento_legal);
+
+            if (! $rebaja->mayorQue('0')) {
+                continue;
+            }
+
+            /* La fracción de la ley, salvo que por el pagador haya llegado solo una parte. */
+            $bruto = Decimal::de($cargo->bruto);
+            $deLaLey = Decimal::de($cargo->descuento_legal_fraccion);
+            $entera = $bruto->por($deLaLey)->redondeado(2) === $rebaja->redondeado(2);
+
+            $cual = self::descuentoQueLeToca($cargo->item) ?? 'cirugia';
+            $fracciones[$cual][] = ($entera ? $deLaLey : $rebaja->entre($bruto))->redondeado(3);
+        }
+
+        return array_map(static function (array $suyas): string {
+            $menor = Decimal::de(min($suyas))->comoPorcentaje();
+            $mayor = Decimal::de(max($suyas))->comoPorcentaje();
+
+            return $menor === $mayor ? $mayor : $menor.' a '.$mayor;
+        }, $fracciones);
     }
 
     /**

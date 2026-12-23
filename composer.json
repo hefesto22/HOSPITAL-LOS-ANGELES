@@ -130,6 +130,11 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "audit": {
+            "ignore": {
+                "PKSA-fzw3-cjhk-3239": "Solo afecta al leer xlsx/ods con openspout; SIHLA no lo hace. Quitar cuando Filament acepte openspout ^5.16.1."
+            }
         }
     },
     "minimum-stability": "stable",
