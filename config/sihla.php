@@ -236,6 +236,16 @@ return [
         'roles_que_autorizan_ajuste' => ['direccion'],
 
         /*
+         * ¿El laboratorio controla su estante sin pedirle a nadie?
+         * (Mauricio, 23-dic-2026: «laboratorio no le pide a nadie, él
+         * controla todo»). En su estante, «Contar» corrige la existencia
+         * al guardar y no hay tope en lempiras. En `false` vuelve a la
+         * regla de los demás: el conteo lo cierra otra persona y por
+         * encima del tope autoriza dirección.
+         */
+        'laboratorio_controla_su_estante' => true,
+
+        /*
          * A partir de qué diferencia (en unidades de dispensación) una
          * línea de conteo exige que alguien vuelva a contar antes de
          * poder cerrar.

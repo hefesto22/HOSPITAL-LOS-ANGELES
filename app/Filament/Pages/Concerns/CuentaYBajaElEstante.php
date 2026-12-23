@@ -20,6 +20,7 @@ use App\Models\ItemPresentacion;
 use App\Models\Lote;
 use App\Models\Unidad;
 use App\Services\ContadorDesdeExistencias;
+use App\Services\CorrectorDesdeExistencias;
 use App\Services\DescargadorDeExistencias;
 use App\Services\DeshacedorDeBaja;
 use App\Services\HistorialDelProducto;
@@ -41,7 +42,7 @@ use Illuminate\Support\Str;
 
 /**
  * ─────────────────────────────────────────────────────────────────────
- * «CONTAR» Y «BAJAR», EN LA FILA DEL PRODUCTO (21-dic-2026)
+ * «CONTAR», «SUBIR» Y «BAJAR», EN LA FILA DEL PRODUCTO (21-dic-2026)
  * ─────────────────────────────────────────────────────────────────────
  *
  * Mauricio: «que desde aquí se pueda contar, y ajustes y bajas desde aquí,
@@ -49,7 +50,11 @@ use Illuminate\Support\Str;
  *
  *   · Contar: lote por lote, a ciegas. Entra al conteo físico abierto del
  *     almacén (`ContadorDesdeExistencias`); la diferencia se asienta al
- *     cerrarlo, y lo cierra otra persona.
+ *     cerrarlo, y lo cierra otra persona. En el estante del laboratorio
+ *     no: ahí guardar YA corrige, y no le pide a nadie (23-dic-2026,
+ *     `CorrectorDesdeExistencias`).
+ *   · Subir: de qué lote, cuánto y por qué, cuando hay más de lo que dice
+ *     el sistema. Lo que llega del proveedor sigue entrando por Recibir.
  *   · Bajar: de qué lote, cuánto y por qué. Un ajuste de un renglón
  *     (`DescargadorDeExistencias`), en su reporte según el motivo.
  *
@@ -58,6 +63,9 @@ use Illuminate\Support\Str;
  */
 trait CuentaYBajaElEstante
 {
+    /** Cuántos lotes agotados se ofrecen al subir: los últimos que se movieron. */
+    private const LOTES_EN_CERO = 10;
+
     /**
      * Las existencias con saldo de cada producto en los estantes que esta
      * persona opera: el kit abierto primero, después el que vence antes.
@@ -65,6 +73,13 @@ trait CuentaYBajaElEstante
      * @var array<int, array<int, Existencia>>
      */
     private array $existenciasDelEstante = [];
+
+    /**
+     * Los últimos lotes en cero de cada producto, para «Subir».
+     *
+     * @var array<int, array<int, Existencia>>
+     */
+    private array $existenciasEnCero = [];
 
     // ── Contar ────────────────────────────────────────────────────────
 
@@ -77,10 +92,10 @@ trait CuentaYBajaElEstante
             ->link()
             ->modalIcon(Heroicon::OutlinedClipboardDocumentList)
             ->modalHeading(fn (Item $record): string => 'Contar · '.$record->nombre)
-            ->modalDescription(
-                'Contá lo que hay en el estante, lote por lote. Si sabés por qué no cuadraría, decilo: lo lee '
-                .'quien cierra el conteo y aprueba la diferencia.'
-            )
+            ->modalDescription(fn (Item $record): string => $this->seCorrigeAlContar($record)
+                ? 'Contá lo que hay en el estante, lote por lote. Al guardar, la existencia queda en lo que contaste.'
+                : 'Contá lo que hay en el estante, lote por lote. Si sabés por qué no cuadraría, decilo: lo lee '
+                    .'quien cierra el conteo y aprueba la diferencia.')
             ->modalWidth('4xl')
             ->modalSubmitActionLabel('Guardar el conteo')
             ->visible(fn (Item $record): bool => Gate::allows('create', Conteo::class)
@@ -124,7 +139,13 @@ trait CuentaYBajaElEstante
                                 ->step('any')
                                 ->minValue(0)
                                 ->placeholder('0')
-                                ->suffix(self::unidadDelEstante($record)),
+                                ->suffix(self::unidadDelEstante($record))
+                                ->live(onBlur: true)
+                                ->helperText(fn (Get $get): ?string => $this->comoVaElConteo(
+                                    $record,
+                                    $get('existencia_id'),
+                                    $get('cantidad'),
+                                )),
 
                             Select::make('por_que')
                                 ->label('Si no cuadra, ¿por qué?')
@@ -187,12 +208,18 @@ trait CuentaYBajaElEstante
         }
 
         $lineas = [];
+        $corregidas = [];
 
         try {
             foreach ($porAlmacen as $almacenId => $lecturas) {
                 $almacen = Almacen::query()->find($almacenId);
 
-                if ($almacen instanceof Almacen) {
+                if ($almacen instanceof Almacen && $almacen->seControlaSolo() && ! $producto->es_controlado) {
+                    $corregidas = [
+                        ...$corregidas,
+                        ...app(CorrectorDesdeExistencias::class)->dejarEnLoContado($producto, $almacen, $lecturas),
+                    ];
+                } elseif ($almacen instanceof Almacen) {
                     $lineas = [...$lineas, ...app(ContadorDesdeExistencias::class)->contar($producto, $almacen, $lecturas)];
                 }
             }
@@ -203,6 +230,16 @@ trait CuentaYBajaElEstante
         }
 
         $this->existenciasDelEstante = [];
+        $this->existenciasEnCero = [];
+
+        if ($corregidas !== []) {
+            $this->olvidarLoLeido();
+            $this->avisarLoCorregido($producto, $corregidas);
+        }
+
+        if ($lineas === []) {
+            return true;
+        }
 
         $detalle = array_map(fn (ConteoLinea $linea): string => self::comoQuedoLaLinea($linea, $producto), $lineas);
         $recontar = array_filter($lineas, static fn (ConteoLinea $linea): bool => (bool) $linea->exige_recuento);
@@ -218,6 +255,77 @@ trait CuentaYBajaElEstante
             ->send();
 
         return true;
+    }
+
+    /**
+     * @param list<array{lote: string, habia: Decimal, contado: Decimal}> $corregidas
+     */
+    private function avisarLoCorregido(Item $producto, array $corregidas): void
+    {
+        $unidad = self::unidadDelEstante($producto);
+        $detalle = [];
+        $cambio = false;
+
+        foreach ($corregidas as $fila) {
+            $diferencia = $fila['contado']->restar($fila['habia']);
+            $cambio = $cambio || ! $diferencia->esCero();
+
+            $detalle[] = $diferencia->esCero()
+                ? "{$fila['lote']}: coincide"
+                : "{$fila['lote']}: había ".self::numero($fila['habia']).', quedó en '.self::numero($fila['contado'])." {$unidad}";
+        }
+
+        Notification::make()
+            ->success()
+            ->title($cambio ? 'Existencia corregida' : 'Todo coincide')
+            ->body($producto->nombre.' · '.implode(' · ', $detalle))
+            ->send();
+    }
+
+    /**
+     * ¿Guardar el conteo de este producto ya corrige? Sí, si todo lo que
+     * se está contando es del estante que se controla solo.
+     */
+    private function seCorrigeAlContar(Item $producto): bool
+    {
+        if ($producto->es_controlado) {
+            return false;
+        }
+
+        foreach ($this->existenciasDelEstante($producto) as $fila) {
+            if (! $fila->almacen->seControlaSolo()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * «El sistema dice 21: sobran 2», al escribir. Solo donde guardar ya
+     * corrige: ahí es lo que atrapa un número mal tecleado. En los demás
+     * estantes se cuenta a ciegas y no se dice nada.
+     */
+    private function comoVaElConteo(Item $producto, mixed $existenciaId, mixed $cantidad): ?string
+    {
+        $fila = is_numeric($existenciaId) ? ($this->existenciasDelEstante($producto)[(int) $existenciaId] ?? null) : null;
+
+        if (! $fila instanceof Existencia || ! is_numeric($cantidad) || $producto->es_controlado || ! $fila->almacen->seControlaSolo()) {
+            return null;
+        }
+
+        $diferencia = Decimal::de((string) $cantidad)->restar($fila->cantidadDecimal());
+
+        return 'El sistema dice '.self::numero($fila->cantidadDecimal()).': '.match (true) {
+            $diferencia->esCero()     => 'coincide.',
+            $diferencia->esNegativo() => 'faltan '.self::numero($diferencia->por('-1')).'.',
+            default                   => 'sobran '.self::numero($diferencia).'.',
+        };
+    }
+
+    private static function numero(Decimal $cantidad): string
+    {
+        return ItemPresentacion::sinCerosDeMas($cantidad->redondeado(2));
     }
 
     /**
@@ -275,6 +383,190 @@ trait CuentaYBajaElEstante
             $diferencia->esNegativo() => "{$lote}: faltan {$cuanto} {$unidad}",
             default                   => "{$lote}: sobran {$cuanto} {$unidad}",
         };
+    }
+
+    // ── Subir (23-dic-2026) ───────────────────────────────────────────
+
+    private function subirAction(): Action
+    {
+        return Action::make('subir')
+            ->label('Subir')
+            ->icon(Heroicon::OutlinedPlusCircle)
+            ->color('success')
+            ->link()
+            ->modalIcon(Heroicon::OutlinedPlusCircle)
+            ->modalHeading(fn (Item $record): string => 'Subir · '.$record->nombre)
+            ->modalDescription('Cuando en el estante hay más de lo que dice el sistema. Lo que llega del proveedor entra por Recibir mercadería.')
+            ->modalWidth('xl')
+            ->modalSubmitActionLabel('Subir al inventario')
+            ->visible(fn (Item $record): bool => Gate::allows('create', Ajuste::class)
+                && ! $record->tieneStockInfinito()
+                && ! $record->es_controlado
+                && ProductosDelRol::puedeManejar($record)
+                && ($this->existenciasDelEstante($record) !== [] || $this->existenciasEnCero($record) !== []))
+            ->fillForm(fn (Item $record): array => [
+                'clave'         => (string) Str::uuid(),
+                'existencia_id' => array_key_first($this->existenciasParaSubir($record)),
+                'cantidad'      => '1',
+                'por_que'       => null,
+                'nota'          => null,
+            ])
+            ->schema(fn (Item $record): array => [
+                Hidden::make('clave'),
+
+                Select::make('existencia_id')
+                    ->label('¿En qué lote?')
+                    ->options(fn (): array => array_map(
+                        static fn (Existencia $fila): string => self::comoSeLeeLaFila($fila, conCantidad: true),
+                        $this->existenciasParaSubir($record),
+                    ))
+                    ->required()
+                    ->native(false)
+                    ->live(),
+
+                TextInput::make('cantidad')
+                    ->label('¿Cuántas se suman?')
+                    ->required()
+                    ->numeric()
+                    ->inputMode('decimal')
+                    ->step('any')
+                    ->minValue(0.0001)
+                    ->suffix(self::unidadDelEstante($record))
+                    ->live(onBlur: true)
+                    ->helperText(function (Get $get) use ($record): ?string {
+                        $fila = $this->existenciaElegidaParaSubir($record, $get('existencia_id'));
+                        $cuantas = $get('cantidad');
+
+                        if (! $fila instanceof Existencia || ! is_numeric($cuantas)) {
+                            return null;
+                        }
+
+                        $hay = $fila->cantidadDecimal();
+
+                        return 'En ese lote hay '.self::numero($hay).': van a quedar '
+                            .self::numero($hay->sumar(Decimal::de((string) $cuantas))).' '.self::unidadDelEstante($record).'.';
+                    }),
+
+                Select::make('por_que')
+                    ->label('¿Por qué?')
+                    ->options(self::porQueSeSube())
+                    ->required()
+                    ->native(false)
+                    ->live(),
+
+                CampoMayusculas::make('nota')
+                    ->label('Nota')
+                    ->maxLength(150)
+                    ->placeholder('OPCIONAL')
+                    ->required(fn (Get $get): bool => $get('por_que') === 'otro'),
+            ])
+            ->action(function (array $data, Item $record, Action $action): void {
+                if (! $this->guardarLaSubida($record, $data)) {
+                    $action->halt();
+                }
+            });
+    }
+
+    /**
+     * @param array<array-key, mixed> $data
+     */
+    private function guardarLaSubida(Item $producto, array $data): bool
+    {
+        $existencia = $this->existenciaElegidaParaSubir($producto, $data['existencia_id'] ?? null);
+        $porQue = is_string($data['por_que'] ?? null) ? (self::porQueSeSube()[$data['por_que']] ?? null) : null;
+
+        if (! $existencia instanceof Existencia || $porQue === null || ! is_numeric($data['cantidad'] ?? null)) {
+            Notification::make()->danger()->title('Elegí el lote, cuántas y por qué.')->send();
+
+            return false;
+        }
+
+        $cantidad = Decimal::de((string) $data['cantidad']);
+        $nota = is_string($data['nota'] ?? null) ? trim($data['nota']) : '';
+
+        try {
+            app(CorrectorDesdeExistencias::class)->subir(
+                $existencia,
+                $cantidad,
+                mb_strtoupper($nota === '' ? $porQue : $porQue.' · '.$nota),
+                is_string($data['clave'] ?? null) ? $data['clave'] : null,
+            );
+        } catch (SihlaException $e) {
+            Notification::make()->danger()->title('No se subió')->body($e->getMessage())->persistent()->send();
+
+            return false;
+        }
+
+        $this->existenciasDelEstante = [];
+        $this->existenciasEnCero = [];
+        $this->olvidarLoLeido();
+
+        Notification::make()
+            ->success()
+            ->title('Subido: '.self::numero($cantidad).' '.self::unidadDelEstante($producto))
+            ->body($producto->nombre.' · '.$porQue.'. Queda en Ajustes y bajas con tu nombre.')
+            ->send();
+
+        return true;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function porQueSeSube(): array
+    {
+        return [
+            'aparecio'      => 'Había más en el estante',
+            'bajado_de_mas' => 'Se bajó o se cobró de más',
+            'mal_recibido'  => 'Se recibió o se cargó de menos',
+            'otro'          => 'Otra razón',
+        ];
+    }
+
+    /**
+     * Los lotes que tienen algo y, después, los últimos que quedaron en
+     * cero: el sistema dice que se acabó y en el estante todavía hay.
+     *
+     * @return array<int, Existencia>
+     */
+    private function existenciasParaSubir(Item $producto): array
+    {
+        return $this->existenciasDelEstante($producto) + $this->existenciasEnCero($producto);
+    }
+
+    /**
+     * @return array<int, Existencia>
+     */
+    private function existenciasEnCero(Item $producto): array
+    {
+        $id = (int) $producto->id;
+
+        if (array_key_exists($id, $this->existenciasEnCero)) {
+            return $this->existenciasEnCero[$id];
+        }
+
+        $filas = [];
+
+        $existencias = Existencia::query()
+            ->with(['lote', 'almacen'])
+            ->where('item_id', $id)
+            ->whereIn('almacen_id', $this->estantesQueOpera())
+            ->where('cantidad', 0)
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->limit(self::LOTES_EN_CERO)
+            ->get();
+
+        foreach ($existencias as $existencia) {
+            $filas[(int) $existencia->id] = $existencia;
+        }
+
+        return $this->existenciasEnCero[$id] = $filas;
+    }
+
+    private function existenciaElegidaParaSubir(Item $producto, mixed $id): ?Existencia
+    {
+        return is_numeric($id) ? ($this->existenciasParaSubir($producto)[(int) $id] ?? null) : null;
     }
 
     // ── Bajar ─────────────────────────────────────────────────────────
@@ -402,6 +694,7 @@ trait CuentaYBajaElEstante
         }
 
         $this->existenciasDelEstante = [];
+        $this->existenciasEnCero = [];
         $this->olvidarLoLeido();
 
         Notification::make()
@@ -561,6 +854,7 @@ trait CuentaYBajaElEstante
                 }
 
                 $this->existenciasDelEstante = [];
+                $this->existenciasEnCero = [];
                 $this->olvidarLoLeido();
 
                 Notification::make()

@@ -239,6 +239,21 @@ final class AjusteException extends SihlaException
         );
     }
 
+    public static function yaEstaContadoSinCerrar(string $item, int $conteo, bool $seCorrigeContando): self
+    {
+        return new self(
+            "{$item}: ese lote está contado en el conteo físico #{$conteo}, que sigue abierto, y no cuadró. "
+            .($seCorrigeContando
+                ? 'Usá «Contar»: lo deja en lo que hay y no se suma dos veces.'
+                : 'Se corrige al cerrar ese conteo; subirlo ahora lo sumaría dos veces.')
+        );
+    }
+
+    public static function loCorrigeElConteo(string $almacen): self
+    {
+        return new self("En {$almacen} lo contado se corrige al cerrar el conteo físico, y lo cierra otra persona.");
+    }
+
     public static function faltaLaExplicacion(string $motivo): self
     {
         return new self(

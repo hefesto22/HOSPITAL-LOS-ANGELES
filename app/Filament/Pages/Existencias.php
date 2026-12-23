@@ -435,6 +435,7 @@ class Existencias extends Page implements HasTable
             ->recordActions([
                 $this->inventarioInicialAction(),
                 $this->contarAction(),
+                $this->subirAction(),
                 $this->bajarAction(),
                 $this->historialAction(),
                 $this->lotesAction(),

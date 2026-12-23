@@ -199,6 +199,15 @@ class Almacen extends Model
     }
 
     /**
+     * ¿Lo corrige quien lo maneja, sin que otro autorice ni cierre el
+     * conteo? Hoy solo el estante del laboratorio (23-dic-2026).
+     */
+    public function seControlaSolo(): bool
+    {
+        return config('sihla.inventario.laboratorio_controla_su_estante') === true && $this->esDelLaboratorio();
+    }
+
+    /**
      * ¿Se le puede recibir mercadería del proveedor?
      *
      * Un stock de servicio se surte desde bodega o farmacia —el carrito

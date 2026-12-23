@@ -58,6 +58,9 @@ use Illuminate\Support\Facades\DB;
  * inmunoglobulina son el mismo número y no son el mismo hecho. Un tope en
  * unidades deja pasar exactamente el ajuste que había que mirar.
  *
+ * El estante del laboratorio no tiene tope: lo controla él solo
+ * (`Almacen::seControlaSolo()`, 23-dic-2026).
+ *
  * El monto y los roles que autorizan son configuración (§1.1): otra
  * clínica cambia `config/sihla.php` y no toca una línea de código.
  */
@@ -177,7 +180,7 @@ final class RegistradorDeAjuste
                     $this->exigirQueSeaLaPrimeraCarga($almacen, $lineas);
                 }
 
-                $this->exigirAutorizacionSiPasaElTope($total, $autorizador);
+                $this->exigirAutorizacionSiPasaElTope($almacen, $total, $autorizador);
 
                 $ajuste = Ajuste::query()->create([
                     'almacen_id'         => $almacen->id,
@@ -447,9 +450,10 @@ final class RegistradorDeAjuste
     /**
      * @throws AjusteException
      */
-    private function exigirAutorizacionSiPasaElTope(Decimal $total, ?User $autorizador): void
+    private function exigirAutorizacionSiPasaElTope(Almacen $almacen, Decimal $total, ?User $autorizador): void
     {
-        if ($autorizador instanceof User) {
+        /* El estante que se controla solo no le pide a nadie (23-dic-2026). */
+        if ($autorizador instanceof User || $almacen->seControlaSolo()) {
             return;
         }
 
