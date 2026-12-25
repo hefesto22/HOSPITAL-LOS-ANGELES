@@ -6,8 +6,10 @@ use App\Domain\Enums\BaseDelDescuentoLegal;
 use App\Domain\Enums\CategoriaLegalDeDescuento;
 use App\Domain\Enums\RangoEdad;
 use App\Domain\Enums\TipoConvenio;
+use App\Domain\Enums\TipoEncuentro;
 use App\Domain\Exceptions\PresupuestoException;
 use App\Domain\ValueObjects\Decimal;
+use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\ProyeccionDeLaCotizacion;
 use App\Filament\Resources\Presupuestos\Pages\CreatePresupuesto;
 use App\Filament\Resources\Presupuestos\Pages\EditPresupuesto;
@@ -15,16 +17,21 @@ use App\Filament\Resources\Presupuestos\RelationManagers\RenglonesRelationManage
 use App\Filament\Resources\Presupuestos\Schemas\PresupuestoForm;
 use App\Models\Cargo;
 use App\Models\Convenio;
+use App\Models\Cuenta;
 use App\Models\Encuentro;
+use App\Models\Factura;
 use App\Models\Item;
+use App\Models\Persona;
 use App\Models\Presupuesto;
 use App\Models\PresupuestoLinea;
 use App\Models\Sede;
+use App\Models\Tarifario;
 use App\Models\User;
 use App\Services\AgregadorDePresupuestoALaCuenta;
 use App\Services\CotizadorDePresupuesto;
 use App\Services\DesglosadorDePaquete;
 use App\Services\ProyectorDeLaCotizacion;
+use App\Services\RegistradorDeAutorizacion;
 use Database\Seeders\DescuentosLegalesSeeder;
 use Database\Seeders\MatrizDePermisosSeeder;
 use Database\Seeders\RoleSeeder;
@@ -487,3 +494,106 @@ it('el papel con seguro dice cuánto pone el seguro y cuánto el paciente', func
         ->assertSee('464.20')
         ->assertSee('Paga el paciente');
 });
+
+/*
+|--------------------------------------------------------------------------
+| Qué cubre el seguro, renglón por renglón (24-dic-2026)
+|--------------------------------------------------------------------------
+|
+| El Militar cubre lo de su lista: HEMOGRAMA y ELECTROLITOS (580.00). El
+| frasco y la observación (348.40) son del paciente.
+*/
+
+function elMilitarConSuLista(?string $fraccion = null): Convenio
+{
+    return Convenio::factory()->create([
+        'tipo'                 => TipoConvenio::Institucional,
+        'base_descuento_legal' => BaseDelDescuentoLegal::SobreElTotalFacturado,
+        'cobertura_fraccion'   => $fraccion,
+        'cubre_por_defecto'    => false,
+    ]);
+}
+
+function cotizadoConLaListaDel(Convenio $convenio, ?RangoEdad $edad = null, ?Sede $sede = null): Presupuesto
+{
+    $cotizacion = unaCotizacionConLey($convenio, $edad, $sede);
+
+    foreach ($cotizacion->detalle()->with('item')->whereIn('texto', ['HEMOGRAMA', 'ELECTROLITOS'])->get() as $linea) {
+        Tarifario::factory()->delItem($linea->item)->a('100.0000')->create(['convenio_id' => $convenio->id]);
+    }
+
+    return $cotizacion;
+}
+
+it('🔴 el seguro cubre lo que esta en su lista y lo demas se dice y es del paciente', function (): void {
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizadoConLaListaDel(elMilitarConSuLista(), sede: $sede);
+    $proyeccion = loQueAdelanta($cotizacion);
+
+    expect($proyeccion->seguro)->toBe(ProyeccionDeLaCotizacion::SEGURO_AL_AUTORIZAR)
+        ->and($proyeccion->sinCubrir)->toHaveCount(2)
+        ->and($proyeccion->notaDelSeguro())->toContain('lo define su autorización')->toContain('L 348.40');
+
+    quienCotizaConLaLey('caja', $sede);
+    $this->get(route('presupuestos.imprimir', $cotizacion))
+        ->assertOk()
+        ->assertSee('No lo cubre el seguro')
+        ->assertSee('348.40')
+        ->assertDontSee('no cubre nada');
+});
+
+it('con porcentaje, el seguro lo pone solo sobre lo que cubre', function (): void {
+    $proyeccion = loQueAdelanta(cotizadoConLaListaDel(elMilitarConSuLista('0.5000')));
+
+    expect($proyeccion->cubreElSeguro->redondeado(2))->toBe('290.00')
+        ->and($proyeccion->pagaElPaciente->redondeado(2))->toBe('638.40');
+});
+
+it('si no cubre nada de lo cotizado, lo dice una vez y no en cada renglon', function (): void {
+    $proyeccion = loQueAdelanta(unaCotizacionConLey(elMilitarConSuLista()));
+
+    expect($proyeccion->seguro)->toBe(ProyeccionDeLaCotizacion::SEGURO_NO_CUBRE)
+        ->and($proyeccion->notaDelSeguro())->toContain('no cubre nada de lo cotizado')
+        ->and($proyeccion->noLoCubreElSeguro($proyeccion->sinCubrir[0]))->toBeFalse();
+});
+
+it('🔴 en la cuenta, lo que el seguro autoriza por la cotizacion lo pone el seguro', function (bool $enSuLista, string $pone): void {
+    $militar = elMilitarConSuLista();
+    $sede = Sede::factory()->create();
+    $cotizacion = $enSuLista ? cotizadoConLaListaDel($militar, sede: $sede) : unaCotizacionConLey($militar, sede: $sede);
+    $paciente = Persona::factory()->create(['fecha_nacimiento' => now()->subYears(40)->toDateString()]);
+
+    $cargo = app(AgregadorDePresupuestoALaCuenta::class)->abrirCuentaYAgregar($cotizacion, $paciente, TipoEncuentro::Ambulatorio);
+
+    $cuenta = app(RegistradorDeAutorizacion::class)->registrar(
+        Cuenta::query()->findOrFail($cargo?->cuenta_id),
+        null,
+        Monto::de('500'),
+    );
+
+    expect($cargo?->elegible)->toBe($enSuLista)
+        ->and($cuenta->total_aseguradora)->toBe($pone);
+})->with([
+    'trae cosas de su lista' => [true, '500.00'],
+    'no trae ninguna'        => [false, '0.00'],
+]);
+
+it('🔴 con la factura emitida, rehacer el renglon no le pasa la cirugia al seguro', function (bool $facturada): void {
+    $militar = elMilitarConSuLista();
+    $sede = Sede::factory()->create();
+    $cotizacion = unaCotizacionConLey($militar, sede: $sede);
+    $paciente = Persona::factory()->create(['fecha_nacimiento' => now()->subYears(40)->toDateString()]);
+    $agregador = app(AgregadorDePresupuestoALaCuenta::class);
+    $cargo = $agregador->abrirCuentaYAgregar($cotizacion, $paciente, TipoEncuentro::Ambulatorio);
+
+    if ($facturada) {
+        Factura::factory()->create(['cuenta_id' => $cargo?->cuenta_id, 'sede_id' => $sede->id, 'lineas' => 0]);
+    }
+
+    /* El examen entra a la lista después, y el renglón se rehace porque cambió el monto. */
+    $linea = $cotizacion->detalle()->where('texto', 'HEMOGRAMA')->with('item')->firstOrFail();
+    Tarifario::factory()->delItem($linea->item)->a('100.0000')->create(['convenio_id' => $militar->id]);
+    DB::table('presupuestos')->where('id', $cotizacion->id)->update(['total_bruto' => '900.00', 'total_exento' => '900.00', 'total' => '900.00']);
+
+    expect($agregador->sincronizar(Presupuesto::query()->findOrFail($cotizacion->id))?->elegible)->toBe(! $facturada);
+})->with(['facturada' => [true], 'abierta' => [false]]);

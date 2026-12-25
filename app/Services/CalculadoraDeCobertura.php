@@ -10,9 +10,11 @@ use App\Domain\ValueObjects\Decimal;
 use App\Models\Convenio;
 use App\Models\Cuenta;
 use App\Models\Item;
+use App\Models\Presupuesto;
 use App\Models\Tarifario;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 /**
  * Cuánto pone el pagador en esta línea — decidido AHORA, no al cerrar.
@@ -116,27 +118,55 @@ final class CalculadoraDeCobertura
 
     /**
      * ─────────────────────────────────────────────────────────────────
-     * LO QUE CUBRIRÍA EL SEGURO, ANTES DE QUE HAYA CUENTA (21-dic-2026)
+     * QUÉ RENGLONES DE UNA COTIZACIÓN CUBRE EL SEGURO (24-dic-2026)
      * ─────────────────────────────────────────────────────────────────
      *
-     * La cotización adelanta cuánto pone el seguro y cuánto el paciente.
-     * Es la misma escalera que `para()`, para el renglón con que se cobra
-     * el paquete —que no tiene fila propia en el tarifario: su precio es
-     * el acordado—, con una diferencia: sin cuenta no hay tope del evento
-     * que mirar, y el papel lo dice («sujeto a las condiciones de la
-     * póliza»).
+     * La misma escalera que `para()`, renglón por renglón: lo que está en
+     * su lista de precios, con su «elegible», y lo demás según «Cubre lo
+     * que no tiene precio propio». Antes se miraba solo esto último, y con
+     * eso apagado el papel decía que el Militar no cubría ni los exámenes
+     * que tiene en su lista.
+     *
+     * Si la cotización se cobra con un ítem propio que el seguro tiene en
+     * su lista —la cirugía entera—, lo cubre todo.
+     *
+     * @return array<int, bool> por id de la línea: ¿la cubre?
+     */
+    public function renglonesQueCubre(Convenio $convenio, Presupuesto $presupuesto, CarbonInterface $fecha): array
+    {
+        $lineas = $presupuesto->detalle()->get(['id', 'presupuesto_id', 'item_id', 'orden']);
+
+        if (! $convenio->tipo->pagaUnTercero()) {
+            return array_fill_keys($lineas->modelKeys(), false);
+        }
+
+        $enSuLista = $this->enLaListaDe(
+            $convenio,
+            array_values(array_filter([$presupuesto->item_cobro_id, ...$lineas->pluck('item_id')->all()], is_int(...))),
+            $fecha,
+            $presupuesto->sede_id,
+        );
+
+        $entera = $enSuLista[$presupuesto->item_cobro_id ?? 0] ?? false;
+        $cubre = [];
+
+        foreach ($lineas as $linea) {
+            $cubre[$linea->id] = $entera || ($enSuLista[$linea->item_id ?? 0] ?? (bool) $convenio->cubre_por_defecto);
+        }
+
+        return $cubre;
+    }
+
+    /**
+     * Con cuánto cubre lo que cubre, sin cuenta todavía: no hay tope del
+     * evento que mirar, y el papel lo dice («sujeto a las condiciones de
+     * la póliza»).
      */
     public function paraCotizar(Convenio $convenio): CoberturaAplicada
     {
         if (! $convenio->tipo->pagaUnTercero()) {
             return CoberturaAplicada::ninguna(
                 'Paga el paciente: '.$convenio->nombre.' no es un pagador tercero.'
-            );
-        }
-
-        if (! $this->esElegible($convenio, null)) {
-            return CoberturaAplicada::ninguna(
-                $convenio->nombre.' no cubre este ítem: se cobra completo al paciente.'
             );
         }
 
@@ -147,6 +177,31 @@ final class CalculadoraDeCobertura
         }
 
         return CoberturaAplicada::segunElConvenio($convenio, $fraccion, null);
+    }
+
+    /**
+     * El renglón con que la cotización entra a la cuenta. Es uno solo, y
+     * lo cubre si adentro hay algo que el seguro cubre: si no, lo que
+     * autorice se recorta a cero y el paciente paga hasta los exámenes de
+     * la lista (24-dic-2026).
+     *
+     * ⚠️ Con un seguro por PORCENTAJE y cosas que no cubre adentro, el
+     * renglón sigue sin cubrirse, como hasta ahora: el porcentaje caería
+     * también sobre lo que la póliza no paga. Cuando se decide al facturar
+     * —el Militar y PALIG— no hay ese riesgo: el monto se escribe.
+     */
+    public function paraElPaquete(Cuenta $cuenta, Presupuesto $presupuesto, CarbonInterface $fecha): CoberturaAplicada
+    {
+        $convenio = $cuenta->convenio;
+        $cubre = $this->renglonesQueCubre($convenio, $presupuesto, $fecha);
+        $fraccion = $convenio->coberturaGeneral();
+        $alFacturar = ! $fraccion instanceof Decimal || $fraccion->esCero();
+
+        $loCubre = $alFacturar
+            ? in_array(true, $cubre, true)
+            : $cubre !== [] && ! in_array(false, $cubre, true);
+
+        return $this->para($cuenta, null, pactadoConElPagador: $loCubre);
     }
 
     /**
@@ -167,18 +222,12 @@ final class CalculadoraDeCobertura
             return [];
         }
 
-        $suyas = Tarifario::query()
-            ->vigentesEn($fecha)
-            ->where('convenio_id', $convenio->id)
-            ->whereIn('item_id', $items)
-            ->where(static fn (Builder $consulta): Builder => $consulta->whereNull('sede_id')->orWhere('sede_id', $sedeId))
-            ->get(['item_id', 'elegible'])
-            ->groupBy('item_id');
+        $suyas = $this->enLaListaDe($convenio, $items, $fecha, $sedeId);
 
         $sinFila = $convenio->cubre_por_defecto
             ? []
             : Item::query()
-                ->whereKey(array_values(array_diff($items, $suyas->keys()->all())))
+                ->whereKey(array_values(array_diff($items, array_keys($suyas))))
                 ->where('tipo', '<>', TipoItem::Honorario->value)
                 ->pluck('id')
                 ->all();
@@ -186,8 +235,29 @@ final class CalculadoraDeCobertura
         return array_values(array_filter(
             $items,
             static fn (int $item): bool => in_array($item, $sinFila, true)
-                || ($suyas->has($item) && ! $suyas->get($item)?->contains('elegible', true)),
+                || ($suyas[$item] ?? true) === false,
         ));
+    }
+
+    /**
+     * Los que tienen precio propio en la lista del convenio, y si los
+     * cubre: «elegible» apagado es que la póliza lo excluye.
+     *
+     * @param array<int, int> $items
+     *
+     * @return array<int, bool> por id del ítem
+     */
+    private function enLaListaDe(Convenio $convenio, array $items, CarbonInterface $fecha, ?int $sedeId): array
+    {
+        return Tarifario::query()
+            ->vigentesEn($fecha)
+            ->where('convenio_id', $convenio->id)
+            ->whereIn('item_id', $items)
+            ->where(static fn (Builder $consulta): Builder => $consulta->whereNull('sede_id')->orWhere('sede_id', $sedeId))
+            ->get(['item_id', 'elegible'])
+            ->groupBy('item_id')
+            ->map(static fn (Collection $filas): bool => $filas->contains('elegible', true))
+            ->all();
     }
 
     /**

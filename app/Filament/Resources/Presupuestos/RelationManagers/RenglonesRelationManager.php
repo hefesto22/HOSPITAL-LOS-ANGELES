@@ -1245,8 +1245,8 @@ class RenglonesRelationManager extends RelationManager
     // ── Interno ───────────────────────────────────────────────────────
 
     /**
-     * Lo que va debajo del concepto: si completa el monto acordado, si es
-     * opcional y su nota.
+     * Lo que va debajo del concepto: si completa el monto acordado, si no
+     * lo cubre el seguro, si es opcional y su nota.
      */
     private function debajoDelConcepto(PresupuestoLinea $linea): ?string
     {
@@ -1256,6 +1256,10 @@ class RenglonesRelationManager extends RelationManager
 
         if ($linea->completa_el_monto && $acordado !== null) {
             $partes[] = 'Completa los '.self::lempiras($acordado).' que se le cobran · se ajusta sola';
+        }
+
+        if ($this->proyeccion()->noLoCubreElSeguro($linea->id)) {
+            $partes[] = 'No lo cubre el seguro';
         }
 
         if ($linea->opcional === true) {

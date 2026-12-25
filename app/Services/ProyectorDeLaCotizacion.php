@@ -28,7 +28,8 @@ use Carbon\CarbonInterface;
  *   2. lo que queda: el total menos la ley;
  *   3. sobre eso, lo que pone el seguro y lo que pone el paciente, con el
  *      residuo del redondeo del lado del paciente
- *      (`CoberturaAplicada::porcionDelPagador()`).
+ *      (`CoberturaAplicada::porcionDelPagador()`). El seguro pone solo
+ *      sobre los renglones que cubre; los demás son copago (24-dic-2026).
  *
  * ⚠️ El tope del evento, el deducible y la autorización de cada caso no
  * existen todavía en una cotización: el papel dice «sujeto a las
@@ -52,26 +53,37 @@ final readonly class ProyectorDeLaCotizacion
         $convenio = Convenio::query()->withTrashed()->findOrFail($presupuesto->convenio_id);
         $base = $convenio->base_descuento_legal;
         $cobertura = $this->coberturas->paraCotizar($convenio);
+        $cubre = $this->coberturas->renglonesQueCubre($convenio, $presupuesto, $fecha);
+        $sinCubrir = CoberturaAplicada::ninguna($convenio->nombre.' no cubre este renglón.');
         $renglones = $this->ley->deLaCotizacion($presupuesto, $fecha);
 
         $porRenglon = [];
+        $deLey = Decimal::cero();
+        $noLoCubre = Decimal::cero();
 
-        foreach (array_keys($renglones->renglones) as $id) {
-            $porRenglon[$id] = [
-                'fraccion' => $renglones->fraccionDelRenglon($id, $base, $cobertura),
-                'monto'    => $renglones->delRenglon($id, $base, $cobertura),
-            ];
+        foreach ($renglones->renglones as $id => $renglon) {
+            $suya = ($cubre[$id] ?? false) ? $cobertura : $sinCubrir;
+            $monto = $renglones->delRenglon($id, $base, $suya);
+
+            $porRenglon[$id] = ['fraccion' => $renglones->fraccionDelRenglon($id, $base, $suya), 'monto' => $monto];
+            $deLey = $deLey->sumar($monto);
+
+            if (! $suya->elegible) {
+                $noLoCubre = $noLoCubre->sumar($renglon['base']->restar($monto));
+            }
         }
 
         $total = Decimal::de($presupuesto->total);
-        $deLey = $renglones->llega($base, $cobertura);
+        $deLey = Decimal::de($deLey->redondeado(2));
         $aPagar = Decimal::de($total->restar($deLey)->redondeado(2));
 
         if ($aPagar->esNegativo()) {
             $aPagar = Decimal::cero();
         }
 
-        $cubre = $cobertura->porcionDelPagador(Monto::de($aPagar->redondeado(2)))->cantidad();
+        $loSuyo = $aPagar->restar($noLoCubre);
+        $pone = $cobertura->porcionDelPagador(Monto::de($loSuyo->esNegativo() ? '0' : $loSuyo->redondeado(2)))->cantidad();
+        $cubreAlgo = $cubre === [] || in_array(true, $cubre, true);
 
         return new ProyeccionDeLaCotizacion(
             rango: $presupuesto->rangoDeEdad($fecha),
@@ -82,10 +94,12 @@ final readonly class ProyectorDeLaCotizacion
             total: $total,
             descuentoDeLey: $deLey,
             aPagar: $aPagar,
-            seguro: self::modoDelSeguro($convenio->tipo, $cobertura),
+            seguro: self::modoDelSeguro($convenio->tipo, $cubreAlgo ? $cobertura : $sinCubrir),
             fraccionDelSeguro: $cobertura->fraccion,
-            cubreElSeguro: $cubre,
-            pagaElPaciente: Decimal::de($aPagar->restar($cubre)->redondeado(2)),
+            cubreElSeguro: $pone,
+            pagaElPaciente: Decimal::de($aPagar->restar($pone)->redondeado(2)),
+            sinCubrir: $convenio->tipo->pagaUnTercero() ? array_keys($cubre, false, true) : [],
+            noLoCubre: Decimal::de($noLoCubre->redondeado(2)),
         );
     }
 

@@ -335,6 +335,9 @@
                             @if ($linea->opcional)
                                 <span class="opcional">Opcional</span>
                             @endif
+                            @if ($proyeccion->noLoCubreElSeguro($linea->id))
+                                <span class="opcional">No lo cubre el seguro</span>
+                            @endif
                         </td>
                         <td class="num">{{ number_format((float) $linea->cantidad, 2) }}</td>
                         <td class="num">{{ number_format((float) $linea->precio_unitario, 2) }}</td>
@@ -423,7 +426,7 @@
                                 <span>Paga el paciente</span>
                                 <b>L {{ number_format((float) $proyeccion->pagaElPaciente->redondeado(2), 2) }}</b>
                             </div>
-                            <p>Sujeto a las condiciones de la póliza.</p>
+                            <p>{{ $proyeccion->notaDelSeguro() }}</p>
                         @else
                             <p>{{ $proyeccion->notaDelSeguro() }}</p>
                         @endif

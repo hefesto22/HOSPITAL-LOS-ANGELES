@@ -22,12 +22,14 @@ use App\Models\Almacen;
 use App\Models\Cargo;
 use App\Models\ConvenioCondicion;
 use App\Models\Cuenta;
+use App\Models\Factura;
 use App\Models\Item;
 use App\Models\ItemPresentacion;
 use App\Models\Lote;
 use App\Models\Medico;
 use App\Models\MovimientoKardex;
 use App\Models\Persona;
+use App\Models\Presupuesto;
 use App\Models\Tarifario;
 use App\Support\TextoCanonico;
 use Carbon\CarbonInterface;
@@ -833,6 +835,11 @@ final class RegistradorDeCargo
                 : CoberturaAplicada::ninguna($cuenta->convenio->nombre.' no cubre este ítem: se cobra completo al paciente.');
         }
 
+        /* El renglón de una cotización: depende de lo que trae adentro. */
+        if ($linea->presupuestoId !== null && $linea->presupuestoLineaId === null && $cuenta->convenio->tipo->pagaUnTercero()) {
+            return $this->coberturaDelPaquete($linea->presupuestoId, $cuenta, $fechaServicio);
+        }
+
         if ($precio->fila instanceof Tarifario
             || $linea->item->tipo !== TipoItem::Honorario
             || ! $cuenta->convenio->tipo->pagaUnTercero()) {
@@ -856,6 +863,31 @@ final class RegistradorDeCargo
             ) instanceof Monto;
 
         return $this->coberturas->para($cuenta, null, pactadoConElPagador: $conElMedico);
+    }
+
+    /**
+     * 🔴 Con la factura ya emitida se queda como estaba: editarla rehace
+     * este renglón por un descuento, y volver a preguntar le pasaría al
+     * seguro una cirugía que el paciente ya pagó.
+     */
+    private function coberturaDelPaquete(int $presupuestoId, Cuenta $cuenta, CarbonInterface $fecha): CoberturaAplicada
+    {
+        if (Factura::query()->deTodasLasSedes()->where('cuenta_id', $cuenta->id)->whereNull('anulada_en')->exists()) {
+            $facturado = Cargo::query()
+                ->where('cuenta_id', $cuenta->id)
+                ->where('presupuesto_id', $presupuestoId)
+                ->whereNull('presupuesto_linea_id')
+                ->latest('id')
+                ->first();
+
+            if ($facturado instanceof Cargo) {
+                return $facturado->elegible
+                    ? $this->coberturas->para($cuenta, null, pactadoConElPagador: true)
+                    : CoberturaAplicada::ninguna($cuenta->convenio->nombre.' no cubre este ítem: se cobra completo al paciente.');
+            }
+        }
+
+        return $this->coberturas->paraElPaquete($cuenta, Presupuesto::query()->findOrFail($presupuestoId), $fecha);
     }
 
     /**

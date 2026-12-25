@@ -33,6 +33,8 @@ final readonly class ProyeccionDeLaCotizacion
     /**
      * @param array<int, array{fraccion: Decimal, monto: Decimal}> $porRenglon por id de la línea
      * @param self::SEGURO_*|null $seguro nulo de contado
+     * @param list<int> $sinCubrir las líneas que el seguro no cubre
+     * @param Decimal|null $noLoCubre lo que suman, ya con su ley: es del paciente
      */
     public function __construct(
         public RangoEdad $rango,
@@ -47,6 +49,8 @@ final readonly class ProyeccionDeLaCotizacion
         public Decimal $fraccionDelSeguro,
         public Decimal $cubreElSeguro,
         public Decimal $pagaElPaciente,
+        public array $sinCubrir = [],
+        public ?Decimal $noLoCubre = null,
     ) {}
 
     public function llevaDescuentoDeLey(): bool
@@ -71,6 +75,22 @@ final readonly class ProyeccionDeLaCotizacion
         $renglon = $this->porRenglon[$id] ?? null;
 
         return $renglon !== null && $renglon['monto']->mayorQue('0') ? $renglon : null;
+    }
+
+    /**
+     * ¿Hay que decir que el seguro no cubre este renglón? Si no cubre
+     * ninguno no se repite en cada uno: lo dice la nota.
+     */
+    public function noLoCubreElSeguro(int $id): bool
+    {
+        return $this->seguro !== self::SEGURO_NO_CUBRE && in_array($id, $this->sinCubrir, true);
+    }
+
+    private function loQueQuedaAfuera(): string
+    {
+        return $this->seguro !== self::SEGURO_NO_CUBRE && $this->noLoCubre?->mayorQue('0') === true
+            ? ' Lo que dice «No lo cubre el seguro» lo paga el paciente: L '.number_format((float) $this->noLoCubre->redondeado(2), 2).'.'
+            : '';
     }
 
     /**
@@ -99,11 +119,11 @@ final readonly class ProyeccionDeLaCotizacion
     {
         return match ($this->seguro) {
             self::SEGURO_POR_PORCENTAJE => $this->pagador.' cubre el '.$this->fraccionDelSeguro->comoPorcentaje()
-                .'; el resto lo paga el paciente. Sujeto a las condiciones de la póliza.',
+                .'; el resto lo paga el paciente. Sujeto a las condiciones de la póliza.'.$this->loQueQuedaAfuera(),
             self::SEGURO_AL_AUTORIZAR => 'Lo que cubre '.$this->pagador.' lo define su autorización; '
-                .'el resto lo paga el paciente.',
+                .'el resto lo paga el paciente.'.$this->loQueQuedaAfuera(),
             self::SEGURO_REEMBOLSO => 'El paciente paga el total y lo reclama a '.$this->pagador.' con la factura.',
-            self::SEGURO_NO_CUBRE  => $this->pagador.' no cubre este servicio: lo paga el paciente.',
+            self::SEGURO_NO_CUBRE  => $this->pagador.' no cubre nada de lo cotizado: lo paga el paciente.',
             default                => null,
         };
     }
