@@ -20,7 +20,7 @@ Mauricio, 22-dic-2026: «se edita esa factura sin cambiar CAI ni número de fact
 | Número, correlativo, CAI, rango y fecha límite | Cliente y nota |
 | Fecha de emisión, de operación y vencimiento | Renglones: cantidad, precio, quitar y agregar |
 | Paciente, póliza y convenio | Descuentos de farmacia, servicios y honorarios |
-| | Cuánto pone el seguro |
+| | Cuánto pone el seguro, y quién paga cada renglón: el seguro o el paciente |
 
 **Solo las que paga un seguro** (`Factura::esDeSeguro()`), vivas y de un mes sin declarar. Las de contado y las de reembolso se siguen anulando.
 

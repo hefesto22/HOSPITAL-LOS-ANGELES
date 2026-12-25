@@ -166,6 +166,18 @@ class ModalDeFactura extends Component implements HasSchemas
         $this->cambio();
     }
 
+    /**
+     * Quién paga ese renglón. Nace según el convenio —lo que el seguro no
+     * cubre, del paciente— y acá se cambia (Mauricio, 23-dic-2026).
+     */
+    public function quienLoPaga(string $lista, int $posicion, bool $elSeguro): void
+    {
+        if (in_array($lista, ['renglones', 'nuevos'], true)) {
+            $this->escribir($lista, $posicion, 'lo_cubre', $elSeguro);
+            $this->cambio();
+        }
+    }
+
     public function sumarUno(string $lista, int $posicion): void
     {
         $this->cambiarCantidad($lista, $posicion, 1);
@@ -454,7 +466,7 @@ class ModalDeFactura extends Component implements HasSchemas
         $this->cambio();
     }
 
-    private function escribir(string $lista, int $posicion, string $campo, string $valor): void
+    private function escribir(string $lista, int $posicion, string $campo, string|bool $valor): void
     {
         $filas = $this->filas($lista);
 

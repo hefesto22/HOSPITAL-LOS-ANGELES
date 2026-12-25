@@ -73,6 +73,7 @@ final class FormularioDeCorreccion
                 'unidad'      => $comoSeLee->unidad,
                 'cantidad'    => self::sinCerosDeMas($papel['cantidad']),
                 'precio'      => self::sinCerosDeMas($papel['precio_unitario'], 2),
+                'lo_cubre'    => $cargo->elegible,
             ];
         }
 
@@ -348,6 +349,9 @@ final class FormularioDeCorreccion
             'medico_id'   => null,
             'cantidad'    => '1',
             'precio'      => null,
+
+            /* Nulo: lo que diga el convenio. Lo que no cubre nace del paciente. */
+            'lo_cubre' => null,
         ];
     }
 
@@ -497,6 +501,7 @@ final class FormularioDeCorreccion
             cargoId: (int) $cargo,
             cantidad: self::numero($fila['cantidad'] ?? null, 'la cantidad'),
             precio: self::numero($fila['precio'] ?? null, 'el precio'),
+            loCubre: is_bool($fila['lo_cubre'] ?? null) ? $fila['lo_cubre'] : null,
         );
     }
 
@@ -531,6 +536,7 @@ final class FormularioDeCorreccion
             presentacion: app(FormasDeCobro::class)->presentacionDe($forma, self::presentaciones($item)),
             almacen: $almacen instanceof Almacen ? $almacen : null,
             medicoId: self::pideMedico($item) && is_numeric($fila['medico_id'] ?? null) ? (int) $fila['medico_id'] : null,
+            loCubre: is_bool($fila['lo_cubre'] ?? null) ? $fila['lo_cubre'] : null,
         );
     }
 

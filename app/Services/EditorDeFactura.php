@@ -312,8 +312,9 @@ final class EditorDeFactura
      *   · En cualquier otro caso → lo que dice la cuenta: el monto o el
      *     porcentaje que autorizó, o el del convenio.
      *
-     * 🔴 Lo que el seguro NO cubre lo paga siempre el paciente, también si
-     * se agrega al editar (Mauricio, 6-dic y 22-dic-2026).
+     * 🔴 Lo que el seguro NO cubre es del paciente, también si se agrega al
+     * editar (Mauricio, 6-dic y 22-dic-2026). Para que lo pague el seguro
+     * se dice en el renglón (`LineaCorregida::$loCubre`, 23-dic-2026).
      */
     private function ponerLoDelSeguro(Cuenta $cuenta, ?Monto $escrito, bool $cubriaTodoLoSuyo, User $quien): void
     {
@@ -452,7 +453,8 @@ final class EditorDeFactura
         $papel = $this->emisor->renglonDelCargo($cargo);
 
         return ! self::iguales($papel['cantidad'], $linea->cantidad, 4)
-            || ! self::iguales($papel['precio_unitario'], $linea->precio, 4);
+            || ! self::iguales($papel['precio_unitario'], $linea->precio, 4)
+            || ($linea->loCubre !== null && $linea->loCubre !== $cargo->elegible);
     }
 
     private static function iguales(mixed $uno, ?Decimal $otro, int $decimales): bool
@@ -798,6 +800,7 @@ final class EditorDeFactura
             descuentoDeLaCuenta: $hayRebaja ? AplicadorDeDescuentoDeLaCuenta::rubroDe($item) : null,
             precioCorregido: $corregido,
             regimenIsv: $cargo->regimen_isv,
+            loCubreElSeguro: $linea->loCubre,
         );
     }
 
@@ -843,6 +846,7 @@ final class EditorDeFactura
             precioCorregido: $linea->precio instanceof Decimal
                 ? Monto::de($linea->precio->por($linea->cantidad)->entre($cantidad))
                 : null,
+            loCubreElSeguro: $linea->loCubre,
         );
     }
 

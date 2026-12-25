@@ -359,7 +359,7 @@ it('🔴 lo que el seguro no cubre lo paga el paciente, autorice como autorice',
         ->assertSet('calculo.total', '700.00')
         ->assertSet('calculo.seguro', '500.00')
         ->assertSet('calculo.no_cubre', '200.00')
-        ->assertSee(['No lo cubre '.$convenio->nombre, 'No lo cubre el seguro', 'Cobrar L. 200.00 y guardar']);
+        ->assertSee(['No lo cubre el seguro', 'Copago por lo que no cubre', 'Cobrar L. 200.00 y guardar']);
 
     /* Ni escribiendo el total: el seguro no puede poner lo que no cubre. */
     $modal->set('datos.cubre_el_seguro', '700')
@@ -395,6 +395,52 @@ it('🔴 lo que el seguro no cubre lo paga el paciente, autorice como autorice',
         ->call('guardar');
     quedaCuadrada($factura);
 })->with(['un monto', 'un porcentaje', 'el convenio']);
+
+it('🔴 quien paga se cambia por renglon: lo que no cubre lo puede poner el seguro', function (): void {
+    conLosRolesParaEditar();
+    $convenio = unSeguroQueCubre('0.5000');
+    $excluido = loQueNoCubre($convenio, '200.0000');
+    $cuenta = unaCuentaCon($convenio);
+    conUnServicioDe($cuenta, '500.0000');
+    app(RegistradorDeAutorizacion::class)->registrar($cuenta->refresh(), null, Monto::de('500'), null);
+    $emitida = emitirParaEditar($cuenta);
+    $factura = $emitida['factura'];
+
+    /* Nace del paciente; con un toque lo pone el seguro, entero. */
+    abrirLaFactura($emitida)
+        ->call('agregar', $excluido->id)
+        ->assertSet('calculo.renglones.n0.nocubre', true)
+        ->assertSet('calculo.saldo', '200.00')
+        ->call('quienLoPaga', 'nuevos', 0, true)
+        ->assertSet('calculo.renglones.n0.nocubre', false)
+        ->assertSet('calculo.seguro', '700.00')
+        ->assertSet('calculo.saldo', '0.00')
+        ->call('guardar')
+        ->assertDispatched('factura-guardada');
+
+    expect($factura->refresh()->a_cargo_del_seguro)->toBe('700.00');
+    quedaCuadrada($factura);
+
+    /* Un descuento rehace los renglones, y no cambia quién los paga. */
+    $modal = abrirLaFactura($emitida)
+        ->set('datos.descuentos.servicios.motivo', 'cliente frecuente')
+        ->set('datos.descuentos.servicios.valor', '10')
+        ->assertSet('calculo.total', '630.00')
+        ->assertSet('calculo.seguro', '630.00');
+
+    /* Y al revés: uno que sí cubre se le puede dejar al paciente. */
+    $modal->call('quienLoPaga', 'renglones', filaDelPrecio($modal, '500.00'), false)
+        ->assertSet('calculo.seguro', '180.00')
+        ->assertSet('calculo.saldo', '450.00')
+        ->assertSet('calculo.no_cubre', '450.00')
+        ->call('guardar')
+        ->assertDispatched('factura-guardada');
+
+    expect($factura->refresh()->total)->toBe('630.00')
+        ->and($factura->a_cargo_del_seguro)->toBe('180.00')
+        ->and($factura->comentarios)->toContain('COPAGO: L 450.00');
+    quedaCuadrada($factura);
+});
 
 it('🔴 si el seguro habia autorizado menos, lo que se agrega no se le carga solo', function (): void {
     $cuenta = unaCuentaCon(unSeguroQueCubre('1.0000'));

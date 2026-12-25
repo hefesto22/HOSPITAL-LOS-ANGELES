@@ -211,8 +211,15 @@
                                                         @else
                                                             <span>{{ $tipo?->etiquetaCorta() ?? 'Otro' }}</span>
                                                         @endif
-                                                        @if ($pagador !== null && ($hecho['nocubre'] ?? false))
-                                                            <span class="sihla-chip sihla-chip-nocubre" title="Lo paga el paciente completo">No lo cubre {{ $pagador }}</span>
+                                                        @if ($pagador !== null && $hecho !== null)
+                                                            {{-- Nace según el convenio; se cambia tocando el otro. --}}
+                                                            <span class="bdr-paga" role="group" aria-label="Quién lo paga">
+                                                                <button type="button" wire:click="quienLoPaga('{{ $lista }}', {{ $posicion }}, true)" @class(['bdr-paga-uno', 'bdr-paga-seguro' => ! $hecho['nocubre']]) aria-pressed="{{ $hecho['nocubre'] ? 'false' : 'true' }}" title="Lo paga {{ $pagador }}">Seguro</button>
+                                                                <button type="button" wire:click="quienLoPaga('{{ $lista }}', {{ $posicion }}, false)" @class(['bdr-paga-uno', 'bdr-paga-paciente' => $hecho['nocubre']]) aria-pressed="{{ $hecho['nocubre'] ? 'true' : 'false' }}" title="Lo paga el paciente, como copago">Paciente</button>
+                                                            </span>
+                                                            @if ($hecho['nocubre'])
+                                                                <span class="sihla-chip sihla-chip-nocubre">No lo cubre el seguro</span>
+                                                            @endif
                                                         @endif
                                                         @if (filled($hecho['regimen'] ?? null))
                                                             <span class="sihla-chip sihla-chip-isv">{{ $hecho['regimen'] }}</span>
@@ -320,11 +327,11 @@
                                 <input type="text" inputmode="decimal" wire:model.live.blur="datos.cubre_el_seguro" placeholder="{{ $cifra($calculo['seguro'] ?? null) }}" x-on:keydown.enter.prevent="$el.blur()" x-on:focus="$el.select()" title="Vacío, se reparte como está en la cuenta" aria-label="Cuánto pone el seguro">
                             </label>
                             @if ($calculo['recortado'])
-                                <span class="sihla-reparto sihla-reparto-saldo">Puede poner hasta <strong>L. {{ $cifra($calculo['seguro']) }}</strong></span>
+                                <span class="sihla-reparto sihla-reparto-saldo" title="Para que pague lo que no cubre, tocá «Seguro» en ese renglón">Puede poner hasta <strong>L. {{ $cifra($calculo['seguro']) }}</strong></span>
                             @endif
                         @endif
                         @if ($pagador !== null && (float) $calculo['no_cubre'] > 0)
-                            <span class="sihla-reparto" title="Va entero al paciente, aunque el seguro autorice más">No lo cubre el seguro <strong>L. {{ $cifra($calculo['no_cubre']) }}</strong></span>
+                            <span class="sihla-reparto" title="Lo paga el paciente. Para que lo pague el seguro, tocá «Seguro» en el renglón">Copago por lo que no cubre <strong>L. {{ $cifra($calculo['no_cubre']) }}</strong></span>
                         @endif
                         @if ((float) $calculo['ya_pago'] > 0)
                             <span class="sihla-reparto">El paciente ya pagó <strong>L. {{ $cifra($calculo['ya_pago']) }}</strong></span>
@@ -477,6 +484,14 @@
         .bdr-pie { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; }
         .bdr-botones { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 
+        /* ── Quién paga cada renglón ── */
+        .bdr-paga { display: inline-flex; border-radius: 999px; background: rgb(244 244 245); padding: .1rem; }
+        .bdr-paga-uno { padding: .1rem .55rem; border-radius: 999px; font-size: .68rem; font-weight: 600; line-height: 1.35; color: rgb(113 113 122); cursor: pointer; }
+        .bdr-paga-uno:hover { color: rgb(24 24 27); }
+        .bdr-paga-uno:focus-visible { outline: 2px solid rgb(217 119 6); outline-offset: 1px; }
+        .bdr-paga-seguro, .bdr-paga-seguro:hover { color: rgb(255 255 255); background: rgb(22 163 74); }
+        .bdr-paga-paciente, .bdr-paga-paciente:hover { color: rgb(255 255 255); background: rgb(220 38 38); }
+
         /* ── Lo que paga el paciente, en la misma línea de los botones ── */
         .bdr-cobro { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
         .bdr-cobro-cuanto { display: flex; flex-direction: column; line-height: 1.15; }
@@ -529,6 +544,9 @@
         .dark .bdr-select option, .dark .bdr-input option { color: rgb(244 244 245); background: rgb(39 39 42); }
         .dark .bdr-falta { background-color: rgb(69 51 16); box-shadow: inset 0 0 0 2px rgb(217 119 6); }
         .dark .bdr-aviso { color: rgb(252 211 77); }
+        .dark .bdr-paga { background: rgb(255 255 255 / .06); }
+        .dark .bdr-paga-uno { color: rgb(161 161 170); }
+        .dark .bdr-paga-uno:hover, .dark .bdr-paga-seguro, .dark .bdr-paga-paciente { color: rgb(250 250 250); }
         .dark .bdr-cobro-cuanto small { color: rgb(161 161 170); }
         .dark .bdr-cobro-cuanto strong { color: rgb(252 211 77); }
         .dark .bdr-formas { background: rgb(255 255 255 / .06); }
