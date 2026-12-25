@@ -486,7 +486,12 @@ class CatalogoMilitarSeeder extends Seeder
                  * facturar; el resto es el copago del paciente (13-oct-2026).
                  */
                 'cobertura_fraccion' => null,
-                'cubre_por_defecto'  => true,
+
+                /*
+                 * Apagado: cubre lo que está en su lista de precios. Lo
+                 * demás dice «no lo cubre» y es copago del paciente.
+                 */
+                'cubre_por_defecto' => false,
             ],
         );
 

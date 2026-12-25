@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Domain\Enums\TipoItem;
 use App\Domain\ValueObjects\CoberturaAplicada;
 use App\Domain\ValueObjects\Decimal;
 use App\Models\Convenio;
 use App\Models\Cuenta;
+use App\Models\Item;
 use App\Models\Tarifario;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Cuánto pone el pagador en esta línea — decidido AHORA, no al cerrar.
@@ -143,6 +147,47 @@ final class CalculadoraDeCobertura
         }
 
         return CoberturaAplicada::segunElConvenio($convenio, $fraccion, null);
+    }
+
+    /**
+     * De varios ítems, cuáles no cubre este convenio, antes de cargarlos:
+     * para decirlo en el buscador. Es la misma escalera que `para()`, en
+     * una sola consulta.
+     *
+     * Un honorario sin fila propia no se afirma: depende de lo pactado
+     * con el médico que se elija.
+     *
+     * @param array<int, int> $items
+     *
+     * @return list<int>
+     */
+    public function cualesNoCubre(Convenio $convenio, array $items, CarbonInterface $fecha, ?int $sedeId = null): array
+    {
+        if ($items === [] || ! $convenio->tipo->pagaUnTercero()) {
+            return [];
+        }
+
+        $suyas = Tarifario::query()
+            ->vigentesEn($fecha)
+            ->where('convenio_id', $convenio->id)
+            ->whereIn('item_id', $items)
+            ->where(static fn (Builder $consulta): Builder => $consulta->whereNull('sede_id')->orWhere('sede_id', $sedeId))
+            ->get(['item_id', 'elegible'])
+            ->groupBy('item_id');
+
+        $sinFila = $convenio->cubre_por_defecto
+            ? []
+            : Item::query()
+                ->whereKey(array_values(array_diff($items, $suyas->keys()->all())))
+                ->where('tipo', '<>', TipoItem::Honorario->value)
+                ->pluck('id')
+                ->all();
+
+        return array_values(array_filter(
+            $items,
+            static fn (int $item): bool => in_array($item, $sinFila, true)
+                || ($suyas->has($item) && ! $suyas->get($item)?->contains('elegible', true)),
+        ));
     }
 
     /**

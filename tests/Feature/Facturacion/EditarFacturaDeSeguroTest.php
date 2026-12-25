@@ -396,6 +396,31 @@ it('🔴 lo que el seguro no cubre lo paga el paciente, autorice como autorice',
     quedaCuadrada($factura);
 })->with(['un monto', 'un porcentaje', 'el convenio']);
 
+it('🔴 el seguro cubre lo de su lista: lo demas lo dice el buscador y entra como copago', function (): void {
+    conLosRolesParaEditar();
+    $convenio = unSeguroQueCubre('1.0000');
+    $emitida = unaFacturaDeSeguro(convenio: $convenio);
+    $convenio->update(['cubre_por_defecto' => false]);
+
+    $enLista = unServicioDe('300.0000');
+    $enLista->update(['nombre' => 'ZAFIRO EN LISTA']);
+    Tarifario::factory()->delItem($enLista)->a('250.0000')->create(['convenio_id' => $convenio->id]);
+    $fuera = unServicioDe('80.0000');
+    $fuera->update(['nombre' => 'ZAFIRO FUERA DE LISTA']);
+
+    $modal = abrirLaFactura($emitida)->set('buscador.escaneo', 'ZAFIRO');
+
+    expect($modal->viewData('encontrados'))->toHaveCount(2)
+        ->and($modal->viewData('noCubre'))->toBe([$fuera->id]);
+
+    $modal->call('agregar', $enLista->id)
+        ->call('agregar', $fuera->id)
+        ->assertSet('calculo.renglones.n0.nocubre', false)
+        ->assertSet('calculo.renglones.n1.nocubre', true)
+        ->assertSet('calculo.no_cubre', '80.00')
+        ->assertSet('calculo.saldo', '80.00');
+});
+
 it('🔴 quien paga se cambia por renglon: lo que no cubre lo puede poner el seguro', function (): void {
     conLosRolesParaEditar();
     $convenio = unSeguroQueCubre('0.5000');
@@ -815,6 +840,13 @@ it('🔴 el descuento de ley que ya llevaba se ve puesto en su columna, y sigue 
         ->assertSet('datos.descuentos.servicios.valor', '10')
         ->assertSet('calculo.de_ley', ['servicios' => '40 %'])
         ->assertSet('calculo.aplicados.servicios', '10 %');
+
+    /* La de una medicina va en Farmacia, no en Servicios. */
+    $medicina = unMedicamentoDeStockInfinito();
+    $medicina->update(['categoria_legal_descuento' => CategoriaLegalDeDescuento::MedicamentoYMaterialQuirurgico]);
+    $modal = abrirLaFactura($emitida)->call('agregar', $medicina->id);
+
+    expect(array_keys($modal->get('calculo')['de_ley']))->toEqualCanonicalizing(['servicios', 'farmacia']);
 });
 
 it('🔴 el descuento de farmacia rebaja solo lo de farmacia, con el tope de la cuenta', function (): void {

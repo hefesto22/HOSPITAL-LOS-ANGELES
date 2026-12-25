@@ -329,13 +329,17 @@ class CatalogoPaligSeeder extends Seeder
                     .'Áreas: hospitalización, equipo médico, rayos X, laboratorio y consulta externa.',
 
                 /*
-                 * Cubre el catálogo por defecto —es una aseguradora, no
-                 * un contado— pero sin porcentaje general: vacío, se
-                 * decide en cada cuenta al facturar hasta que alguien lea
-                 * el contrato y lo cargue (13-oct-2026).
+                 * Sin porcentaje general: vacío, se decide en cada cuenta
+                 * al facturar hasta que alguien lea el contrato y lo
+                 * cargue (13-oct-2026).
                  */
                 'cobertura_fraccion' => null,
-                'cubre_por_defecto'  => true,
+
+                /*
+                 * Apagado: cubre lo que está en su lista de precios. Lo
+                 * demás dice «no lo cubre» y es copago del paciente.
+                 */
+                'cubre_por_defecto' => false,
             ],
         );
 

@@ -40,6 +40,7 @@ use App\Services\RegistradorDeAutorizacion;
 use App\Services\RegistradorDeCargo;
 use App\Services\RegistradorDePacientes;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as ColeccionDeModelos;
 use Illuminate\Database\Seeder;
@@ -52,6 +53,10 @@ use Illuminate\Support\Str;
  * Nueve facturas del 3, 4 y 5 de diciembre de 2026, para probar la
  * edición de las de seguro (ADR-0010): cada día una del Hospital Militar,
  * una de PALIG y una de contado, con edades y descuentos distintos.
+ *
+ * Y seis de seguro con fecha de hoy, como salen en la vida real: unas
+ * cosas las cubre el seguro y otras —medicamentos, materiales, lo que no
+ * está en su lista— las paga el paciente como copago.
  *
  *     php artisan db:seed --class=FacturasDePruebaSeeder
  *
@@ -94,6 +99,22 @@ class FacturasDePruebaSeeder extends Seeder
         ['2026-12-05 16:15', self::CONTADO, '0401197991009', 'MARVIN|LEONEL|PAZ|AGUILAR', '1979-03-30', SexoBiologico::Masculino, 3, 'L50'],
     ];
 
+    /**
+     * Las mezcladas: quién paga, DNI, nombre, nacimiento, sexo, cuántos
+     * renglones cubre el seguro, cuántos no, cuánto autorizó de lo suyo y
+     * el descuento de servicios.
+     *
+     * @var list<array{0: string, 1: string, 2: string, 3: string, 4: SexoBiologico, 5: int, 6: int, 7: string, 8: string|null}>
+     */
+    private const MEZCLADAS = [
+        ['MILITAR', '0401199191010', 'WENDY|CAROLINA|PINEDA|ORELLANA', '1991-05-12', SexoBiologico::Femenino, 3, 2, '1', null],
+        ['PALIG', '0401198291011', 'HECTOR|MANUEL|DUARTE|SAGASTUME', '1982-11-02', SexoBiologico::Masculino, 3, 3, '1', null],
+        ['MILITAR', '0401195591012', 'RAMON|ANTONIO|CHINCHILLA|PERDOMO', '1955-03-21', SexoBiologico::Masculino, 4, 2, '1', null],
+        ['PALIG', '0401199791013', 'ANDREA|NICOLE|BUESO|TABORA', '1997-07-30', SexoBiologico::Femenino, 2, 2, '0.80', null],
+        ['MILITAR', '0401197491014', 'GLADIS|MARINA|VILLEDA|ROBLES', '1974-01-16', SexoBiologico::Femenino, 1, 4, '1', null],
+        ['PALIG', '0401194391015', 'ERNESTO|JAVIER|MEJIA|AREVALO', '1943-09-08', SexoBiologico::Masculino, 3, 2, '1', '10%'],
+    ];
+
     public function run(): void
     {
         if (App::isProduction()) {
@@ -129,6 +150,56 @@ class FacturasDePruebaSeeder extends Seeder
         } finally {
             Carbon::setTestNow($relojDeAntes);
         }
+
+        $this->soloLoDeSuLista();
+
+        foreach (self::MEZCLADAS as $i => $caso) {
+            $this->facturarMezclada($caso, count(self::FACTURAS) + $i, $sede, $quien);
+        }
+    }
+
+    /**
+     * El seguro cubre lo que está en su lista de precios. Con «Cubre lo
+     * que no tiene precio propio» encendido, todo sale como cubierto y no
+     * hay nada que mezclar.
+     */
+    private function soloLoDeSuLista(): void
+    {
+        $encendidos = Convenio::query()
+            ->whereIn('codigo', array_unique(array_column(self::MEZCLADAS, 0)))
+            ->where('cubre_por_defecto', true)
+            ->get();
+
+        foreach ($encendidos as $convenio) {
+            $convenio->update(['cubre_por_defecto' => false]);
+            $this->command?->warn("  · {$convenio->nombre}: se apagó «Cubre lo que no tiene precio propio». Lo que no está en su lista lo paga el paciente.");
+        }
+    }
+
+    /**
+     * @param array{0: string, 1: string, 2: string, 3: string, 4: SexoBiologico, 5: int, 6: int, 7: string, 8: string|null} $caso
+     */
+    private function facturarMezclada(array $caso, int $i, Sede $sede, User $quien): void
+    {
+        [$pagador, $dni, $nombres, $nacimiento, $sexo, $cubiertos, $sinCubrir, $autoriza, $descuento] = $caso;
+
+        $fuera = $this->loQueNoEstaEnLaListaDe($pagador);
+
+        /* Sin nada que mezclar no se hace: con el catálogo cargado, se corre de nuevo. */
+        if ($fuera->isEmpty()) {
+            $this->command?->warn('  ⚠ '.str_replace('|', ' ', $nombres).": no se facturó — en el catálogo no hay nada con precio fuera de la lista de {$pagador}.");
+
+            return;
+        }
+
+        $this->hacerla($pagador, $dni, $nombres, function (?Persona $persona, Convenio $convenio) use ($fuera, $dni, $nombres, $nacimiento, $sexo, $cubiertos, $sinCubrir, $autoriza, $descuento, $i, $sede, $quien): Factura {
+            $cuenta = $this->abrirLaCuenta($persona, $dni, $nombres, $nacimiento, $sexo, $convenio, $i, $sede);
+            $this->cargarle($cuenta, $convenio, $cubiertos, $i);
+            $this->cargarleLoQueNoCubre($cuenta, $fuera, $sinCubrir, $i);
+            $this->descontarle($cuenta->refresh(), $descuento, $quien);
+
+            return $this->conSeguro($cuenta->refresh(), $convenio, $quien, $autoriza, $sede);
+        });
     }
 
     /**
@@ -137,6 +208,23 @@ class FacturasDePruebaSeeder extends Seeder
     private function facturar(array $caso, int $i, Sede $sede, User $quien): void
     {
         [, $pagador, $dni, $nombres, $nacimiento, $sexo, $renglones, $descuento] = $caso;
+
+        $this->hacerla($pagador, $dni, $nombres, function (?Persona $persona, Convenio $convenio) use ($dni, $nombres, $nacimiento, $sexo, $renglones, $descuento, $i, $sede, $quien): Factura {
+            $cuenta = $this->abrirLaCuenta($persona, $dni, $nombres, $nacimiento, $sexo, $convenio, $i, $sede);
+            $this->cargarle($cuenta, $convenio, $renglones, $i);
+            $this->descontarle($cuenta->refresh(), $descuento, $quien);
+
+            return $convenio->tipo->pagaUnTercero()
+                ? $this->conSeguro($cuenta->refresh(), $convenio, $quien, '1', $sede)
+                : $this->deContado($cuenta->refresh(), $sede, $quien);
+        });
+    }
+
+    /**
+     * @param Closure(?Persona, Convenio): Factura $como
+     */
+    private function hacerla(string $pagador, string $dni, string $nombres, Closure $como): void
+    {
         $nombre = str_replace('|', ' ', $nombres);
         $persona = $this->personaConDni($dni);
 
@@ -155,24 +243,23 @@ class FacturasDePruebaSeeder extends Seeder
         }
 
         try {
-            $factura = DB::transaction(function () use ($persona, $dni, $nombres, $nacimiento, $sexo, $renglones, $descuento, $convenio, $i, $sede, $quien): Factura {
-                $cuenta = $this->abrirLaCuenta($persona, $dni, $nombres, $nacimiento, $sexo, $convenio, $i, $sede);
-                $this->cargarle($cuenta, $convenio, $renglones, $i);
-                $this->descontarle($cuenta->refresh(), $descuento, $quien);
-
-                return $convenio->tipo->pagaUnTercero()
-                    ? $this->conSeguro($cuenta->refresh(), $convenio, $quien)
-                    : $this->deContado($cuenta->refresh(), $sede, $quien);
-            });
+            $factura = DB::transaction(static fn (): Factura => $como($persona, $convenio));
         } catch (SihlaException $e) {
             $this->command?->warn("  ⚠ {$nombre} ({$convenio->nombre}): no se facturó — {$e->getMessage()}");
 
             return;
         }
 
+        $total = Decimal::de($factura->total);
+        $delSeguro = Decimal::de($factura->a_cargo_del_seguro);
+        $copago = $total->restar($delSeguro);
+
         $this->command?->info(
             "  ✓ {$factura->numero} · {$factura->emitida_en->format('d/m/Y H:i')} · {$nombre} · {$convenio->nombre} · L "
-            .number_format((float) $factura->total, 2)
+            .number_format((float) $total->redondeado(2), 2)
+            .($delSeguro->mayorQue('0') && $copago->mayorQue('0')
+                ? ' (seguro L '.number_format((float) $delSeguro->redondeado(2), 2).', copago L '.number_format((float) $copago->redondeado(2), 2).')'
+                : '')
         );
     }
 
@@ -215,8 +302,7 @@ class FacturasDePruebaSeeder extends Seeder
 
     /**
      * Servicios del tarifario de ese pagador. Lo que el seguro no cubre no
-     * se carga: habría que cobrárselo al paciente, y acá paga todo el
-     * seguro. Sin farmacia: el estante no se toca.
+     * se carga acá: eso lo pone `cargarleLoQueNoCubre()`.
      */
     private function cargarle(Cuenta $cuenta, Convenio $convenio, int $cuantos, int $i): void
     {
@@ -226,6 +312,55 @@ class FacturasDePruebaSeeder extends Seeder
          */
         $items = $this->loQueCobra($convenio, now(), '50');
         $items = $items->count() < $cuantos ? $this->loQueCobra($convenio, now(), '1') : $items;
+        $this->poner($cuenta, $items, $cuantos, $i, loCubre: true);
+    }
+
+    /**
+     * Lo que sí tiene precio en el hospital y no en la lista del seguro.
+     * De farmacia solo con stock infinito: el estante no se toca.
+     *
+     * @return ColeccionDeModelos<int, Item>
+     */
+    private function loQueNoEstaEnLaListaDe(string $pagador): ColeccionDeModelos
+    {
+        $suLista = Tarifario::query()
+            ->vigentesEn(now())
+            ->whereIn('convenio_id', Convenio::query()->where('codigo', $pagador)->select('id'))
+            ->select('item_id');
+
+        return Item::query()
+            ->vigentesEn(now())
+            ->whereNotIn('tipo', [TipoItem::Paquete->value, TipoItem::Honorario->value])
+            ->where(static fn (Builder $consulta): Builder => $consulta->where('se_almacena', false)->orWhere('stock_infinito', true))
+            ->whereIn('id', Tarifario::query()->vigentesEn(now())->whereNull('convenio_id')->whereBetween('precio', ['1', '3000'])->select('item_id'))
+            ->whereNotIn('id', $suLista)
+            ->orderBy('codigo')
+            ->get();
+    }
+
+    /**
+     * Primero medicamentos y materiales, que es lo que más pasa, y
+     * después servicios.
+     *
+     * @param ColeccionDeModelos<int, Item> $fuera
+     */
+    private function cargarleLoQueNoCubre(Cuenta $cuenta, ColeccionDeModelos $fuera, int $cuantos, int $i): void
+    {
+        [$farmacia, $servicios] = $fuera->partition(static fn (Item $item): bool => $item->se_almacena);
+
+        $puestos = $this->poner($cuenta, $farmacia->values(), max(1, $cuantos - 1), $i, loCubre: false);
+        $puestos += $this->poner($cuenta, $servicios->values(), $cuantos - $puestos, $i, loCubre: false);
+        $this->poner($cuenta, $farmacia->values(), $cuantos - $puestos, $i, loCubre: false);
+    }
+
+    /**
+     * @param ColeccionDeModelos<int, Item> $items
+     *
+     * @return int cuántos renglones puso
+     */
+    private function poner(Cuenta $cuenta, ColeccionDeModelos $items, int $cuantos, int $i, bool $loCubre): int
+    {
+        $convenio = $cuenta->convenio;
         $total = $items->count();
         $medico = Medico::query()->vigentes()->orderBy('id')->first();
         $puestos = 0;
@@ -249,9 +384,9 @@ class FacturasDePruebaSeeder extends Seeder
                 continue;
             }
 
-            if ($convenio->tipo->pagaUnTercero() && RenglonDeCuenta::de($cargos)->noLoCubreElSeguro()) {
+            if ($convenio->tipo->pagaUnTercero() && RenglonDeCuenta::de($cargos)->noLoCubreElSeguro() === $loCubre) {
                 foreach ($cargos as $cargo) {
-                    app(AnuladorDeCargo::class)->anular($cargo, 'No lo cubre el seguro de la prueba');
+                    app(AnuladorDeCargo::class)->anular($cargo, 'No es de los de esta factura de prueba');
                 }
 
                 continue;
@@ -259,6 +394,8 @@ class FacturasDePruebaSeeder extends Seeder
 
             $puestos++;
         }
+
+        return $puestos;
     }
 
     /**
@@ -312,37 +449,51 @@ class FacturasDePruebaSeeder extends Seeder
         );
     }
 
-    private function conSeguro(Cuenta $cuenta, Convenio $convenio, User $quien): Factura
+    /** Si algo queda para el paciente, lo paga antes de que salga la factura. */
+    private function conSeguro(Cuenta $cuenta, Convenio $convenio, User $quien, string $autoriza, Sede $sede): Factura
     {
-        app(RegistradorDeAutorizacion::class)->registrar($cuenta, Decimal::de('1'), null, $quien);
+        app(RegistradorDeAutorizacion::class)->registrar($cuenta, Decimal::de($autoriza), null, $quien);
 
-        return app(EmisorDeFactura::class)->emitir(
-            cuenta: $cuenta->refresh(),
-            cliente: new ClienteDeFactura($convenio->nombre, $convenio->rtn, $convenio->rtn === null ? null : TipoIdentificador::Rtn),
-            quien: $quien->id,
-        );
+        $cliente = new ClienteDeFactura($convenio->nombre, $convenio->rtn, $convenio->rtn === null ? null : TipoIdentificador::Rtn);
+
+        return $this->cobrarYEmitir($cuenta->refresh(), $cliente, $sede, $quien);
+    }
+
+    private function deContado(Cuenta $cuenta, Sede $sede, User $quien): Factura
+    {
+        return $this->cobrarYEmitir($cuenta, ClienteDeFactura::consumidorFinal(), $sede, $quien);
     }
 
     /**
-     * Con su propio turno, que se abre y se cierra ahí mismo: la caja de
-     * hoy no recibe plata de hace semanas. Si hay una abierta, la de
-     * contado no se hace y se dice.
+     * Si el paciente paga algo, entra en el turno abierto. Si no hay, abre
+     * uno y lo cierra ahí mismo. Con fecha atrasada nunca usa el abierto:
+     * la caja de hoy no recibe plata de hace semanas, y esa factura no se
+     * hace y se dice.
      */
-    private function deContado(Cuenta $cuenta, Sede $sede, User $quien): Factura
+    private function cobrarYEmitir(Cuenta $cuenta, ClienteDeFactura $cliente, Sede $sede, User $quien): Factura
     {
+        $debe = $cuenta->saldoPendienteDelPaciente();
+
+        if (! $debe->mayorQue('0')) {
+            return app(EmisorDeFactura::class)->emitir($cuenta, $cliente, $quien->id);
+        }
+
         $turnos = app(AbridorDeTurnoDeCaja::class);
-        $turno = $turnos->abrir($quien, $sede, Decimal::de('500'));
+        $abierto = Carbon::hasTestNow() ? null : $turnos->elQueOpera($quien, $sede);
+        $propio = $abierto instanceof TurnoDeCaja ? null : $turnos->abrir($quien, $sede, Decimal::de('500'));
 
         app(ReceptorDeAbono::class)->recibir(
             cuenta: $cuenta,
-            medios: [new MedioDePago(FormaDePago::Efectivo, $cuenta->saldoPendienteDelPaciente())],
+            medios: [new MedioDePago(FormaDePago::Efectivo, $debe)],
             quienRecibe: $quien,
         );
 
-        $factura = app(EmisorDeFactura::class)->emitir($cuenta->refresh(), ClienteDeFactura::consumidorFinal(), $quien->id);
+        $factura = app(EmisorDeFactura::class)->emitir($cuenta->refresh(), $cliente, $quien->id);
 
-        $turno = TurnoDeCaja::query()->findOrFail($turno->id);
-        $turnos->cerrar($turno, $turno->efectivoEsperado(), 'TURNO DE PRUEBA', $quien->id, Decimal::cero());
+        if ($propio instanceof TurnoDeCaja) {
+            $turno = TurnoDeCaja::query()->findOrFail($propio->id);
+            $turnos->cerrar($turno, $turno->efectivoEsperado(), 'TURNO DE PRUEBA', $quien->id, Decimal::cero());
+        }
 
         return $factura;
     }

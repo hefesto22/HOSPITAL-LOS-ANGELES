@@ -697,7 +697,8 @@ final class EditorDeFactura
     {
         $fracciones = [];
 
-        foreach ($this->emisor->cargosAFacturar($cuenta) as $cargo) {
+        /* El ítem entero: el emisor trae solo su código, y sin `se_almacena` una medicina se leía como servicio (§9.M6). */
+        foreach ($this->emisor->cargosAFacturar($cuenta)->load('item') as $cargo) {
             $rebaja = Decimal::de($cargo->descuento_legal);
 
             if (! $rebaja->mayorQue('0')) {

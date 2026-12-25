@@ -16,6 +16,7 @@ use App\Models\Factura;
 use App\Models\User;
 use App\Services\AplicadorDeDescuentoDeFarmacia;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
+use App\Services\CalculadoraDeCobertura;
 use App\Services\EditorDeFactura;
 use App\Support\FormularioDeCorreccion;
 use App\Support\NumeroDeFormulario;
@@ -267,9 +268,15 @@ class ModalDeFactura extends Component implements HasSchemas
         $encontrados = FormularioDeCorreccion::encontrar($escrito);
 
         return view('livewire.modal-de-factura', [
-            'factura'       => $factura,
-            'escrito'       => $escrito,
-            'encontrados'   => $encontrados,
+            'factura'     => $factura,
+            'escrito'     => $escrito,
+            'encontrados' => $encontrados,
+            'noCubre'     => $convenio === null ? [] : app(CalculadoraDeCobertura::class)->cualesNoCubre(
+                $convenio,
+                array_column($encontrados, 'id'),
+                $factura->emitida_en,
+                $factura->sede_id,
+            ),
             'hayMas'        => count($encontrados) >= FormularioDeCorreccion::cuantosSeVen(),
             'paquetes'      => FormularioDeCorreccion::paquetes($factura),
             'opciones'      => $this->opcionesDeLosNuevos($factura),

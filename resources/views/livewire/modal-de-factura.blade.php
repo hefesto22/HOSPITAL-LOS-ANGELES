@@ -124,6 +124,9 @@
                                 <span class="sihla-resultado-texto">
                                     <span class="sihla-resultado-nombre">{{ $encontrado['nombre'] }}</span>
                                     <span class="sihla-resultado-detalle">{{ $encontrado['detalle'] }}</span>
+                                    @if (in_array($encontrado['id'], $noCubre, true))
+                                        <span><span class="sihla-chip sihla-chip-nocubre">No lo cubre el seguro</span></span>
+                                    @endif
                                 </span>
                             </button>
                         @endforeach
