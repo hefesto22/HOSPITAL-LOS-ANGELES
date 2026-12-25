@@ -100,6 +100,7 @@ final class RegistradorDeCargo
         private readonly UbicadorDeProducto $ubicaciones,
         private readonly ResolutorDeHonorario $honorarios,
         private readonly GastosDelServicio $gastos,
+        private readonly ProyectorDeLaCotizacion $cotizaciones,
     ) {}
 
     /**
@@ -877,17 +878,46 @@ final class RegistradorDeCargo
                 ->where('cuenta_id', $cuenta->id)
                 ->where('presupuesto_id', $presupuestoId)
                 ->whereNull('presupuesto_linea_id')
+                ->whereNull('revierte_a_id')
                 ->latest('id')
                 ->first();
 
             if ($facturado instanceof Cargo) {
                 return $facturado->elegible
-                    ? $this->coberturas->para($cuenta, null, pactadoConElPagador: true)
+                    ? $this->comoSeFacturo($facturado, $this->coberturas->para($cuenta, null, pactadoConElPagador: true))
                     : CoberturaAplicada::ninguna($cuenta->convenio->nombre.' no cubre este ítem: se cobra completo al paciente.');
             }
         }
 
-        return $this->coberturas->paraElPaquete($cuenta, Presupuesto::query()->findOrFail($presupuestoId), $fecha);
+        $presupuesto = Presupuesto::query()->findOrFail($presupuestoId);
+        $cobertura = $this->coberturas->paraElPaquete($cuenta, $presupuesto, $fecha);
+
+        if (! $cobertura->elegible) {
+            return $cobertura;
+        }
+
+        /* Solo sobre lo que cubre: el mismo reparto que dice el papel. */
+        $proyeccion = $this->cotizaciones->de($presupuesto, $fecha, $cuenta->convenio_id);
+
+        return $cobertura->soloSobre($proyeccion->parteQueCubreElSeguro(), $proyeccion->sinCubrir);
+    }
+
+    /**
+     * La parte del renglón que el seguro cubría cuando se facturó: lo que
+     * puso, entre su porcentaje. Sin porcentaje —se decide al facturar— no
+     * hay de dónde sacarla, y manda lo autorizado en la cuenta.
+     */
+    private function comoSeFacturo(Cargo $facturado, CoberturaAplicada $cobertura): CoberturaAplicada
+    {
+        $total = Decimal::de($facturado->total);
+        $fraccion = Decimal::de($facturado->cobertura_fraccion);
+
+        if (! $total->mayorQue('0') || ! $fraccion->mayorQue('0') || $cobertura->disponibleDelTope instanceof Monto
+            || Decimal::de($facturado->porcion_aseguradora)->igualA($total->por($fraccion)->redondeado(2))) {
+            return $cobertura;
+        }
+
+        return $cobertura->soloSobre(Decimal::de($facturado->porcion_aseguradora)->entre($fraccion)->entre($total), []);
     }
 
     /**

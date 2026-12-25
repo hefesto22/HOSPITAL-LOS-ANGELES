@@ -45,7 +45,10 @@ final readonly class ProyectorDeLaCotizacion
         private CalculadoraDeCobertura $coberturas,
     ) {}
 
-    public function de(Presupuesto $presupuesto, CarbonInterface $fecha): ProyeccionDeLaCotizacion
+    /**
+     * @param int|null $pagadorId el de la cuenta, si ya no es el de la cotización
+     */
+    public function de(Presupuesto $presupuesto, CarbonInterface $fecha, ?int $pagadorId = null): ProyeccionDeLaCotizacion
     {
         /*
          * ⚠️ El convenio COMPLETO, leído acá, y no la relación ya cargada:
@@ -53,7 +56,7 @@ final readonly class ProyectorDeLaCotizacion
          * con eso `tipo`, la cobertura y la base de la ley llegan nulos sin
          * error (§9.M6). Con baja: una cotización vieja sigue explicándose.
          */
-        $convenio = Convenio::query()->withTrashed()->findOrFail($presupuesto->convenio_id);
+        $convenio = Convenio::query()->withTrashed()->findOrFail($pagadorId ?? $presupuesto->convenio_id);
         $base = $convenio->base_descuento_legal;
         $cobertura = $this->coberturas->paraCotizar($convenio);
         $cubre = $this->coberturas->renglonesQueCubre($convenio, $presupuesto, $fecha);
@@ -136,23 +139,17 @@ final readonly class ProyectorDeLaCotizacion
         $suma = Decimal::cero();
 
         foreach ($paquetes as $paquete) {
-            $proyeccion = $this->de(Presupuesto::query()->findOrFail($paquete->presupuesto_id), $paquete->ocurrido_en);
-            $afuera = $proyeccion->noLoCubre;
+            $proyeccion = $this->de(Presupuesto::query()->findOrFail($paquete->presupuesto_id), $paquete->ocurrido_en, $cuenta->convenio_id);
 
             /* Si no cubre NADA manda el cargo: entró como cubierto. */
-            if ($proyeccion->seguro === ProyeccionDeLaCotizacion::SEGURO_NO_CUBRE
-                || ! $afuera instanceof Decimal
-                || ! $afuera->mayorQue('0')
-                || ! $proyeccion->aPagar->mayorQue('0')) {
+            if ($proyeccion->seguro === ProyeccionDeLaCotizacion::SEGURO_NO_CUBRE) {
                 continue;
             }
 
             $total = Decimal::de($paquete->total);
-            $parte = $total->igualA($proyeccion->aPagar)
-                ? $afuera
-                : Decimal::de($total->por($afuera)->entre($proyeccion->aPagar)->redondeado(2));
+            $suya = Decimal::de($total->por($proyeccion->parteQueCubreElSeguro())->redondeado(2));
 
-            $suma = $suma->sumar($parte->mayorQue($total) ? $total : $parte);
+            $suma = $suma->sumar($total->restar($suya));
         }
 
         return Monto::de($suma->redondeado(2));

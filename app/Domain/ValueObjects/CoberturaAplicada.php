@@ -31,11 +31,18 @@ use App\Models\Convenio;
  */
 final readonly class CoberturaAplicada
 {
+    /**
+     * @param Decimal|null $parte del renglón de una cotización, qué parte es
+     *                            de cosas que el seguro cubre; nulo = todo
+     * @param list<int> $sinCubrir las líneas de esa cotización que no cubre
+     */
     public function __construct(
         public bool $elegible,
         public Decimal $fraccion,
         public ?Monto $disponibleDelTope,
         public string $explicacion,
+        public ?Decimal $parte = null,
+        public array $sinCubrir = [],
     ) {}
 
     /**
@@ -95,6 +102,40 @@ final readonly class CoberturaAplicada
     }
 
     /**
+     * El renglón de una cotización que trae cosas que el seguro cubre y
+     * cosas que no (24-dic-2026): lo suyo cae solo sobre `$parte`.
+     *
+     * @param list<int> $sinCubrir
+     */
+    public function soloSobre(Decimal $parte, array $sinCubrir): self
+    {
+        if (! $this->elegible || ! Decimal::de('1')->mayorQue($parte)) {
+            return $this;
+        }
+
+        return new self(
+            elegible: true,
+            fraccion: $this->fraccion,
+            disponibleDelTope: $this->disponibleDelTope,
+            explicacion: $this->explicacion.' Solo sobre lo que cubre de la cotización: el resto lo paga el paciente.',
+            parte: $parte,
+            sinCubrir: $sinCubrir,
+        );
+    }
+
+    /**
+     * Sobre cuánto del renglón cae lo del seguro. Se redondea al centavo
+     * ANTES del porcentaje, igual que la cotización: si no, el papel y la
+     * cuenta pueden diferir en uno.
+     */
+    public function loQueCubreDe(Monto $total): Monto
+    {
+        return $this->parte instanceof Decimal
+            ? Monto::de($total->cantidad()->por($this->parte)->redondeado(2))
+            : $total;
+    }
+
+    /**
      * Cuánto pone la aseguradora sobre un total de línea, ya con el tope
      * aplicado. El residuo del redondeo queda del lado del paciente
      * porque quien resta es el otro lado — y así el CHECK de la base
@@ -107,7 +148,7 @@ final readonly class CoberturaAplicada
             return Monto::cero();
         }
 
-        $porcion = Monto::de($total->cantidad()->por($this->fraccion)->redondeado(2));
+        $porcion = Monto::de($this->loQueCubreDe($total)->cantidad()->por($this->fraccion)->redondeado(2));
 
         if ($this->disponibleDelTope instanceof Monto && $porcion->mayorQue($this->disponibleDelTope)) {
             return $this->disponibleDelTope;

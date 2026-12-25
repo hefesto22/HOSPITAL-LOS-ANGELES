@@ -86,6 +86,22 @@ final readonly class ProyeccionDeLaCotizacion
         return $this->seguro !== self::SEGURO_NO_CUBRE && in_array($id, $this->sinCubrir, true);
     }
 
+    /**
+     * De lo que se va a pagar, qué parte es de renglones que el seguro
+     * cubre: 1 = todo. Es lo que el renglón de la cotización lleva a la
+     * cuenta, para que cobre lo mismo que dice el papel (24-dic-2026).
+     */
+    public function parteQueCubreElSeguro(): Decimal
+    {
+        if (! $this->noLoCubre instanceof Decimal || ! $this->noLoCubre->mayorQue('0') || ! $this->aPagar->mayorQue('0')) {
+            return Decimal::de('1');
+        }
+
+        return $this->noLoCubre->mayorQue($this->aPagar)
+            ? Decimal::cero()
+            : $this->aPagar->restar($this->noLoCubre)->entre($this->aPagar);
+    }
+
     private function loQueQuedaAfuera(): string
     {
         return $this->seguro !== self::SEGURO_NO_CUBRE && $this->noLoCubre?->mayorQue('0') === true

@@ -657,3 +657,64 @@ it('si la cotizacion trae solo cosas de su lista, el 100 % se queda como porcent
     expect($cuenta->total_aseguradora)->toBe('928.40')
         ->and($cuenta->monto_autorizado)->toBeNull();
 });
+
+/*
+|--------------------------------------------------------------------------
+| El seguro con porcentaje fijo (24-dic-2026)
+|--------------------------------------------------------------------------
+|
+| Así están los del hospital: el Militar al 100 % y PALIG al 50 %. La
+| cotización mezclada decía «paga el paciente L 140.25» y la caja le pedía
+| L 322.25: el renglón entraba a la cuenta como «no lo cubre».
+*/
+
+it('🔴 con porcentaje fijo, la cuenta reparte lo mismo que dice la cotizacion', function (string $fraccion, int $edad, BaseDelDescuentoLegal $base): void {
+    $militar = elMilitarConSuLista($fraccion);
+    $militar->update(['base_descuento_legal' => $base]);
+    $sede = Sede::factory()->create();
+    $paciente = Persona::factory()->create(['fecha_nacimiento' => now()->subYears($edad)->subDay()->toDateString()]);
+    $cotizacion = cotizadoConLaListaDel($militar, RangoEdad::paraEdad($edad), $sede);
+    $papel = loQueAdelanta($cotizacion);
+
+    $cargo = app(AgregadorDePresupuestoALaCuenta::class)->abrirCuentaYAgregar($cotizacion, $paciente, TipoEncuentro::Ambulatorio);
+    $cuenta = Cuenta::query()->findOrFail($cargo?->cuenta_id);
+
+    expect($cargo?->elegible)->toBeTrue()
+        ->and($cuenta->total)->toBe($papel->aPagar->redondeado(2))
+        ->and($cuenta->total_aseguradora)->toBe($papel->cubreElSeguro->redondeado(2))
+        ->and($cuenta->total_paciente)->toBe($papel->pagaElPaciente->redondeado(2))
+        ->and(Decimal::de($cuenta->total_aseguradora)->mayorQue('0'))->toBeTrue()
+        ->and($cuenta->recalcular()['total_aseguradora'])->toBe($cuenta->total_aseguradora);
+})->with(['100 %' => '1.0000', '50 %' => '0.5000', '33.33 %' => '0.3333'])
+    ->with(['joven' => 40, 'tercera' => 65, 'cuarta' => 85])
+    ->with(['sobre el total' => BaseDelDescuentoLegal::SobreElTotalFacturado, 'sobre lo del paciente' => BaseDelDescuentoLegal::SobreLoQuePagaElPaciente]);
+
+it('🔴 con la factura emitida, rehacer el renglon conserva la parte que puso el seguro', function (): void {
+    $militar = elMilitarConSuLista('1.0000');
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizadoConLaListaDel($militar, sede: $sede);
+    $paciente = Persona::factory()->create(['fecha_nacimiento' => now()->subYears(40)->toDateString()]);
+    $agregador = app(AgregadorDePresupuestoALaCuenta::class);
+    $cargo = $agregador->abrirCuentaYAgregar($cotizacion, $paciente, TipoEncuentro::Ambulatorio);
+    Factura::factory()->create(['cuenta_id' => $cargo?->cuenta_id, 'sede_id' => $sede->id, 'lineas' => 0]);
+
+    expect($cargo?->porcion_aseguradora)->toBe('580.00');
+
+    /* El doble de monto, y mientras tanto el seguro cambió su lista. */
+    Tarifario::query()->where('convenio_id', $militar->id)->delete();
+    DB::table('presupuestos')->where('id', $cotizacion->id)->update(['total_bruto' => '1856.80', 'total_exento' => '1856.80', 'total' => '1856.80']);
+
+    expect($agregador->sincronizar(Presupuesto::query()->findOrFail($cotizacion->id))?->porcion_aseguradora)->toBe('1160.00');
+});
+
+it('con porcentaje fijo y otro porcentaje autorizado, cae sobre lo que cubre', function (): void {
+    $militar = elMilitarConSuLista('1.0000');
+    $sede = Sede::factory()->create();
+    $paciente = Persona::factory()->create(['fecha_nacimiento' => now()->subYears(40)->toDateString()]);
+    $cargo = app(AgregadorDePresupuestoALaCuenta::class)
+        ->abrirCuentaYAgregar(cotizadoConLaListaDel($militar, sede: $sede), $paciente, TipoEncuentro::Ambulatorio);
+    $cuenta = app(RegistradorDeAutorizacion::class)
+        ->registrar(Cuenta::query()->findOrFail($cargo?->cuenta_id), Decimal::de('0.8'), null);
+
+    expect($cuenta->total_aseguradora)->toBe('464.00')->and($cuenta->total_paciente)->toBe('464.40');
+});

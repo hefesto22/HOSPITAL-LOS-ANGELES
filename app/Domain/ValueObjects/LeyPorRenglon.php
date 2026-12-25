@@ -78,6 +78,11 @@ final readonly class LeyPorRenglon
             return Decimal::cero();
         }
 
+        /* Lo que el seguro no cubre lo paga el paciente, y ahí la ley va entera. */
+        if (in_array($id, $cobertura->sinCubrir, true)) {
+            $cobertura = CoberturaAplicada::ninguna('El seguro no cubre este renglón.');
+        }
+
         return $base->fraccionQueLlega(self::fraccionDe($renglon['descuento']), $cobertura);
     }
 

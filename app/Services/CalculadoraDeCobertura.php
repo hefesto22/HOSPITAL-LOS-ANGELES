@@ -185,23 +185,23 @@ final class CalculadoraDeCobertura
      * autorice se recorta a cero y el paciente paga hasta los exámenes de
      * la lista (24-dic-2026).
      *
-     * ⚠️ Con un seguro por PORCENTAJE y cosas que no cubre adentro, el
-     * renglón sigue sin cubrirse, como hasta ahora: el porcentaje caería
-     * también sobre lo que la póliza no paga. Cuando se decide al facturar
-     * —el Militar y PALIG— no hay ese riesgo: el monto se escribe.
+     * 🔴 Con cosas que NO cubre adentro, cuánto le toca lo limita
+     * `CoberturaAplicada::soloSobre()`, que lo pone quien asienta el cargo
+     * (`RegistradorDeCargo::coberturaDelPaquete()`). Al principio, con un
+     * seguro por porcentaje el renglón mezclado iba entero al paciente: la
+     * cotización del Militar decía «paga L 140.25» y la caja le pedía
+     * L 322.25.
      */
     public function paraElPaquete(Cuenta $cuenta, Presupuesto $presupuesto, CarbonInterface $fecha): CoberturaAplicada
     {
         $convenio = $cuenta->convenio;
-        $cubre = $this->renglonesQueCubre($convenio, $presupuesto, $fecha);
-        $fraccion = $convenio->coberturaGeneral();
-        $alFacturar = ! $fraccion instanceof Decimal || $fraccion->esCero();
 
-        $loCubre = $alFacturar
-            ? in_array(true, $cubre, true)
-            : $cubre !== [] && ! in_array(false, $cubre, true);
+        if ($convenio->tipo->pagaUnTercero()
+            && ! in_array(true, $this->renglonesQueCubre($convenio, $presupuesto, $fecha), true)) {
+            return CoberturaAplicada::ninguna($convenio->nombre.' no cubre nada de la cotización: se cobra completa al paciente.');
+        }
 
-        return $this->para($cuenta, null, pactadoConElPagador: $loCubre);
+        return $this->para($cuenta, null, pactadoConElPagador: true);
     }
 
     /**
