@@ -76,6 +76,14 @@ class ModalDeFactura extends Component implements HasSchemas
     /** @var array<string, mixed> */
     public array $datos = [];
 
+    /**
+     * Lo que pone el seguro, como se ve y se escribe. Siempre trae el
+     * número de verdad: con uno de fondo no había nada que borrar
+     * (Mauricio, 24-dic-2026). A `datos.cubre_el_seguro` pasa solo lo que
+     * se escribe a mano; mientras nadie lo toque, lo calcula el motor.
+     */
+    public mixed $seguro = null;
+
     /** @var array<string, mixed> */
     public array $buscador = ['escaneo' => null];
 
@@ -170,11 +178,29 @@ class ModalDeFactura extends Component implements HasSchemas
     /**
      * Quién paga ese renglón. Nace según el convenio —lo que el seguro no
      * cubre, del paciente— y acá se cambia (Mauricio, 23-dic-2026).
+     *
+     * Pasarlo al seguro sube lo que pone el seguro, también si había
+     * autorizado solo una parte o si el monto se escribió a mano.
      */
     public function quienLoPaga(string $lista, int $posicion, bool $elSeguro): void
     {
-        if (in_array($lista, ['renglones', 'nuevos'], true)) {
-            $this->escribir($lista, $posicion, 'lo_cubre', $elSeguro);
+        $antes = in_array($lista, ['renglones', 'nuevos'], true) ? $this->loCalculadoDe($lista, $posicion) : [];
+
+        if ($antes === [] || ($antes['nocubre'] ?? false) !== $elSeguro) {
+            return;
+        }
+
+        $ponia = $this->loQuePoneElSeguro();
+        $this->escribir($lista, $posicion, 'lo_cubre', $elSeguro);
+        $this->cambio();
+
+        /* Ida y vuelta deja el mismo número: lo que sube al pasarlo es lo que baja al devolverlo. */
+        $total = NumeroDeFormulario::aDecimal($this->loCalculadoDe($lista, $posicion)['total'] ?? null) ?? Decimal::cero();
+        $debePoner = $elSeguro ? $ponia->sumar($total) : $ponia->restar($total);
+        $escrito = ($this->datos['cubre_el_seguro'] ?? null) !== null;
+
+        if ($escrito || ($elSeguro && $debePoner->mayorQue($this->loQuePoneElSeguro()))) {
+            $this->datos['cubre_el_seguro'] = $debePoner->esNegativo() ? '0.00' : $debePoner->redondeado(2);
             $this->cambio();
         }
     }
@@ -226,6 +252,65 @@ class ModalDeFactura extends Component implements HasSchemas
     public function updatedDatos(): void
     {
         $this->cambio();
+    }
+
+    /**
+     * Lo que se escribe manda. Si es más de lo que el seguro cubría, los
+     * renglones que hagan falta pasan a «Seguro», de arriba para abajo,
+     * hasta donde alcance (Mauricio, 23-dic-2026: «se puede editar a que
+     * lo pague todo el seguro»). Vacío, vuelve a lo calculado.
+     */
+    public function updatedSeguro(): void
+    {
+        /* «1,822.20», como se lee en la pantalla: acá la coma es de miles. */
+        $conMiles = is_string($this->seguro) && preg_match('/^\s*\d{1,3}(,\d{3})+(\.\d*)?\s*$/', $this->seguro) === 1;
+        $escrito = NumeroDeFormulario::aDecimal($conMiles ? str_replace(',', '', $this->seguro) : $this->seguro);
+
+        $this->datos['cubre_el_seguro'] = $escrito instanceof Decimal && ! $escrito->esNegativo()
+            ? $escrito->redondeado(2)
+            : null;
+
+        $this->cambio();
+
+        if ($escrito instanceof Decimal && ($this->calculo['recortado'] ?? false) === true) {
+            $this->pasarAlSeguro($escrito->restar($this->loQuePoneElSeguro()));
+        }
+    }
+
+    private function pasarAlSeguro(Decimal $faltan): void
+    {
+        foreach (['renglones', 'nuevos'] as $lista) {
+            foreach (array_keys($this->filas($lista)) as $posicion) {
+                $calculado = $this->loCalculadoDe($lista, $posicion);
+
+                if (! $faltan->mayorQue('0') || ($calculado['nocubre'] ?? false) !== true) {
+                    continue;
+                }
+
+                $this->escribir($lista, $posicion, 'lo_cubre', true);
+                $faltan = $faltan->restar(NumeroDeFormulario::aDecimal($calculado['total'] ?? null) ?? Decimal::cero());
+            }
+        }
+
+        $this->cambio();
+    }
+
+    private function loQuePoneElSeguro(): Decimal
+    {
+        return NumeroDeFormulario::aDecimal($this->calculo['seguro'] ?? null) ?? Decimal::cero();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function loCalculadoDe(string $lista, int $posicion): array
+    {
+        $cargo = $this->filas($lista)[$posicion]['cargo_id'] ?? null;
+        $clave = $lista === 'nuevos' ? 'n'.$posicion : 'c'.(is_numeric($cargo) ? (int) $cargo : '');
+        $renglones = $this->calculo['renglones'] ?? null;
+        $suyo = is_array($renglones) ? ($renglones[$clave] ?? null) : null;
+
+        return is_array($suyo) ? $suyo : [];
     }
 
     // ── Guardar ───────────────────────────────────────────────────────
@@ -448,6 +533,8 @@ class ModalDeFactura extends Component implements HasSchemas
             'de_ley'     => $resultado->deLey,
             'maximos'    => $resultado->maximos,
         ];
+
+        $this->seguro = $this->calculo['seguro'];
     }
 
     private function cambiarCantidad(string $lista, int $posicion, int $paso): void

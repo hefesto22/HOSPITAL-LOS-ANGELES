@@ -327,10 +327,10 @@
                         @if ($pagador !== null)
                             <label class="sihla-reparto bdr-seguro">
                                 {{ $pagador }} pone L.
-                                <input type="text" inputmode="decimal" wire:model.live.blur="datos.cubre_el_seguro" placeholder="{{ $cifra($calculo['seguro'] ?? null) }}" x-on:keydown.enter.prevent="$el.blur()" x-on:focus="$el.select()" title="Vacío, se reparte como está en la cuenta" aria-label="Cuánto pone el seguro">
+                                <input type="text" inputmode="decimal" wire:model.live.blur="seguro" x-on:keydown.enter.prevent="$el.blur()" x-on:focus="$el.select()" title="Escribí cuánto pone el seguro. Vacío, vuelve a lo que cubre" aria-label="Cuánto pone el seguro">
                             </label>
                             @if ($calculo['recortado'])
-                                <span class="sihla-reparto sihla-reparto-saldo" title="Para que pague lo que no cubre, tocá «Seguro» en ese renglón">Puede poner hasta <strong>L. {{ $cifra($calculo['seguro']) }}</strong></span>
+                                <span class="sihla-reparto sihla-reparto-saldo" title="No puede pasar del total de la factura">Puede poner hasta <strong>L. {{ $cifra($calculo['seguro']) }}</strong></span>
                             @endif
                         @endif
                         @if ($pagador !== null && (float) $calculo['no_cubre'] > 0)
@@ -470,7 +470,6 @@
         .bdr-seguro { display: inline-flex; align-items: center; gap: .3rem; }
         .bdr-seguro input { width: 6rem; padding: .05rem .4rem; border-radius: .35rem; font-weight: 700; background: rgb(255 255 255); box-shadow: inset 0 0 0 1px rgb(212 212 216); }
         .bdr-seguro input:focus { box-shadow: inset 0 0 0 2px rgb(217 119 6); }
-        .bdr-seguro input::placeholder { color: rgb(63 63 70); opacity: 1; }
 
         .bdr-elegir { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .3rem; }
         .bdr-select { width: auto; max-width: 100%; height: 1.85rem; padding: 0 1.9rem 0 .55rem; font-size: .76rem; }
@@ -543,7 +542,6 @@
         .dark .bdr-cantidad { color: rgb(244 244 245); }
         .dark .bdr-cantidad:focus { background: rgb(24 24 27); }
         .dark .bdr-seguro input { color: rgb(244 244 245); background: rgb(24 24 27); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .15); }
-        .dark .bdr-seguro input::placeholder { color: rgb(244 244 245); }
         .dark .bdr-select option, .dark .bdr-input option { color: rgb(244 244 245); background: rgb(39 39 42); }
         .dark .bdr-falta { background-color: rgb(69 51 16); box-shadow: inset 0 0 0 2px rgb(217 119 6); }
         .dark .bdr-aviso { color: rgb(252 211 77); }

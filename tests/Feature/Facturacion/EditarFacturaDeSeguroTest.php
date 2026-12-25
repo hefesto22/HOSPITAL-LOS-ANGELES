@@ -361,7 +361,7 @@ it('🔴 lo que el seguro no cubre lo paga el paciente, autorice como autorice',
         ->assertSet('calculo.no_cubre', '200.00')
         ->assertSee(['No lo cubre el seguro', 'Copago por lo que no cubre', 'Cobrar L. 200.00 y guardar']);
 
-    /* Ni escribiendo el total: el seguro no puede poner lo que no cubre. */
+    /* El servicio no deja que ponga lo que no cubre: para eso el renglón tiene que decir «Seguro». */
     $modal->set('datos.cubre_el_seguro', '700')
         ->assertSet('calculo.seguro', '500.00')
         ->assertSet('calculo.saldo', '200.00')
@@ -395,6 +395,82 @@ it('🔴 lo que el seguro no cubre lo paga el paciente, autorice como autorice',
         ->call('guardar');
     quedaCuadrada($factura);
 })->with(['un monto', 'un porcentaje', 'el convenio']);
+
+it('🔴 lo que pone el seguro se escribe y se borra: el numero manda sobre los renglones', function (): void {
+    conLosRolesParaEditar();
+    $convenio = unSeguroQueCubre('1.0000');
+    $cuenta = unaCuentaCon($convenio);
+    conUnServicioDe($cuenta, '300.0000');
+
+    foreach (['HILO A' => '528.0000', 'HILO B' => '115.0000', 'RADIOGRAFIA' => '800.0000'] as $nombre => $precio) {
+        $item = loQueNoCubre($convenio, $precio);
+        $item->update(['nombre' => $nombre]);
+        app(RegistradorDeCargo::class)->registrar($cuenta, new LineaDeCargo($item->refresh(), Decimal::de('1'), (string) Str::uuid()));
+    }
+
+    $emitida = emitirParaEditar($cuenta);
+    $factura = $emitida['factura'];
+    expect($factura->a_cargo_del_seguro)->toBe('300.00');
+
+    $modal = abrirLaFactura($emitida)
+        /* Trae el número de verdad, no uno de fondo. */
+        ->assertSet('seguro', '300.00')
+        /* Menos: la diferencia es del paciente. */
+        ->set('seguro', '250')
+        ->assertSet('calculo.seguro', '250.00')
+        ->assertSet('calculo.saldo', '50.00')
+        /* Borrado, vuelve a lo que cubre. */
+        ->set('seguro', '')
+        ->assertSet('seguro', '300.00')
+        ->assertSet('calculo.saldo', '0.00');
+
+    /* Más de lo que cubría: pasan al seguro los que hagan falta, en orden. */
+    $modal->set('seguro', '900')
+        ->assertSet('seguro', '900.00')
+        ->assertSet('calculo.recortado', false)
+        ->assertSet('calculo.no_cubre', '800.00')
+        ->assertSet('calculo.devolver', '600.00');
+
+    /* Todo, y ni un centavo más que la factura. */
+    $modal->set('seguro', '5000')
+        ->assertSet('seguro', '1743.00')
+        ->assertSet('calculo.no_cubre', '0.00')
+        ->assertSee('Puede poner hasta')
+        ->set('seguro', '1,743.00')
+        ->assertSet('seguro', '1743.00')
+        ->assertDontSee('Puede poner hasta')
+        ->call('guardar')
+        ->assertDispatched('factura-guardada');
+
+    expect($factura->refresh()->a_cargo_del_seguro)->toBe('1743.00');
+    quedaCuadrada($factura);
+
+    /* Y devolver un renglón al paciente se lo baja al seguro. */
+    $otra = abrirLaFactura($emitida)->assertSet('seguro', '1743.00');
+    $otra->call('quienLoPaga', 'renglones', filaDelPrecio($otra, '800.00'), false)
+        ->assertSet('seguro', '943.00')
+        ->assertSet('calculo.no_cubre', '800.00');
+});
+
+it('🔴 pasar un renglon al seguro sube lo que pone, aunque hubiera autorizado solo una parte', function (): void {
+    conLosRolesParaEditar();
+    $convenio = unSeguroQueCubre('1.0000');
+    $excluido = loQueNoCubre($convenio, '200.0000');
+    $cuenta = unaCuentaCon($convenio);
+    conUnServicioDe($cuenta, '500.0000');
+    app(RegistradorDeAutorizacion::class)->registrar($cuenta->refresh(), null, Monto::de('400'), null);
+
+    abrirLaFactura(emitirParaEditar($cuenta))
+        ->assertSet('seguro', '400.00')
+        ->call('agregar', $excluido->id)
+        ->assertSet('seguro', '400.00')
+        ->call('quienLoPaga', 'nuevos', 0, true)
+        ->assertSet('seguro', '600.00')
+        ->assertSet('calculo.saldo', '0.00')
+        /* Ida y vuelta: queda como estaba. */
+        ->call('quienLoPaga', 'nuevos', 0, false)
+        ->assertSet('seguro', '400.00');
+});
 
 it('🔴 el seguro cubre lo de su lista: lo demas lo dice el buscador y entra como copago', function (): void {
     conLosRolesParaEditar();
