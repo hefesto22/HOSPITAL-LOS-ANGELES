@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Domain\Enums\QuienCobraElHonorario;
+use App\Domain\Enums\TipoItem;
 use App\Models\Convenio;
 use App\Models\Factura;
 use App\Models\Item;
@@ -48,6 +50,13 @@ beforeEach(function (): void {
         }
     }
 
+    /* Un honorario del personal, que no pide médico. */
+    $honorario = Item::factory()->create(['tipo' => TipoItem::Honorario->value, 'se_almacena' => false, 'cobra_el_honorario' => QuienCobraElHonorario::Personal->value]);
+
+    foreach ([null, ...array_filter($pagadores)] as $pagador) {
+        Tarifario::factory()->delItem($honorario)->a('700.0000')->create(['convenio_id' => $pagador]);
+    }
+
     /* Fuera de la lista de los dos seguros: medicamentos y servicios. */
     foreach (range(1, 6) as $n) {
         unMedicamentoDeStockInfinito();
@@ -76,10 +85,10 @@ it('🔴 deja nueve facturas del 3 al 5 de diciembre, y las de seguro se pueden 
 
     /* Otra vez: no duplica a nadie. */
     $this->seed(FacturasDePruebaSeeder::class);
-    expect(Factura::query()->deTodasLasSedes()->count())->toBe(15);
+    expect(Factura::query()->deTodasLasSedes()->count())->toBe(21);
 });
 
-it('🔴 deja seis de seguro mezcladas: lo de su lista lo paga el seguro y lo demas es copago', function (): void {
+it('🔴 deja doce de seguro mezcladas, seis con descuento: lo de su lista lo paga el seguro y lo demas es copago', function (): void {
     /* Aunque el convenio diga que cubre todo: la prueba lo apaga y lo dice. */
     expect(Convenio::query()->where('codigo', 'PALIG')->firstOrFail()->cubre_por_defecto)->toBeTruthy();
 
@@ -88,7 +97,7 @@ it('🔴 deja seis de seguro mezcladas: lo de su lista lo paga el seguro y lo de
     $mezcladas = Factura::query()->deTodasLasSedes()->whereDate('fecha_operacion', '2026-12-22')->with('cuenta')->orderBy('id')->get();
     $suyo = static fn (Factura $factura): string => $factura->cuenta->totalQueElSeguroNoCubre()->valor();
 
-    expect($mezcladas)->toHaveCount(6)
+    expect($mezcladas)->toHaveCount(12)
         ->and($mezcladas->every(fn (Factura $factura): bool => $factura->esDeSeguro()
             && (float) $factura->a_cargo_del_seguro > 0
             && (float) $suyo($factura) > 0
@@ -96,9 +105,12 @@ it('🔴 deja seis de seguro mezcladas: lo de su lista lo paga el seguro y lo de
             && $factura->cuenta->saldoPendienteDelPaciente()->esCero()
             && str_contains((string) $factura->comentarios, 'COPAGO: L')))->toBeTrue()
         ->and($mezcladas->map(fn (Factura $factura): int => $factura->cuenta->cargos()->where('estado', 'facturado')->where('elegible', false)->count())->all())
-        ->toBe([2, 3, 2, 2, 4, 2])
+        ->toBe([2, 3, 2, 2, 4, 2, 3, 3, 3, 3, 3, 3])
         ->and($mezcladas->map(fn (Factura $factura): int => $factura->cuenta->cargos()->where('estado', 'facturado')->where('elegible', true)->count())->all())
-        ->toBe([3, 3, 4, 2, 1, 3])
+        ->toBe([3, 3, 4, 2, 1, 3, 3, 3, 3, 3, 3, 2])
+        ->and($mezcladas->skip(6)->every(fn (Factura $factura): bool => (float) $factura->descuento_comercial > 0))->toBeTrue()
+        ->and($mezcladas[8]->cuenta->only(['descuento_hospital', 'descuento_servicios', 'descuento_honorarios']))
+        ->toBe(['descuento_hospital' => '0.1000', 'descuento_servicios' => '0.1500', 'descuento_honorarios' => '0.0500'])
         ->and(DB::table('turnos_de_caja')->where('estado', 'abierto')->count())->toBe(0);
 });
 

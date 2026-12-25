@@ -33,6 +33,7 @@ use App\Models\User;
 use App\Services\AbridorDeEncuentro;
 use App\Services\AbridorDeTurnoDeCaja;
 use App\Services\AnuladorDeCargo;
+use App\Services\AplicadorDeDescuentoDeFarmacia;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
 use App\Services\EmisorDeFactura;
 use App\Services\ReceptorDeAbono;
@@ -57,6 +58,9 @@ use Illuminate\Support\Str;
  * Y seis de seguro con fecha de hoy, como salen en la vida real: unas
  * cosas las cubre el seguro y otras —medicamentos, materiales, lo que no
  * está en su lista— las paga el paciente como copago.
+ *
+ * Y otras seis iguales que ya salieron con descuento: de farmacia, de
+ * servicios, de honorarios o de los tres, solos o encima del de ley.
  *
  *     php artisan db:seed --class=FacturasDePruebaSeeder
  *
@@ -101,18 +105,26 @@ class FacturasDePruebaSeeder extends Seeder
 
     /**
      * Las mezcladas: quién paga, DNI, nombre, nacimiento, sexo, cuántos
-     * renglones cubre el seguro, cuántos no, cuánto autorizó de lo suyo y
-     * el descuento de servicios.
+     * renglones cubre el seguro, cuántos no, cuánto autorizó de lo suyo,
+     * los descuentos y cuántos honorarios lleva aparte.
      *
-     * @var list<array{0: string, 1: string, 2: string, 3: string, 4: SexoBiologico, 5: int, 6: int, 7: string, 8: string|null}>
+     * @var list<array{0: string, 1: string, 2: string, 3: string, 4: SexoBiologico, 5: int, 6: int, 7: string, 8: array<string, string>, 9: int}>
      */
     private const MEZCLADAS = [
-        ['MILITAR', '0401199191010', 'WENDY|CAROLINA|PINEDA|ORELLANA', '1991-05-12', SexoBiologico::Femenino, 3, 2, '1', null],
-        ['PALIG', '0401198291011', 'HECTOR|MANUEL|DUARTE|SAGASTUME', '1982-11-02', SexoBiologico::Masculino, 3, 3, '1', null],
-        ['MILITAR', '0401195591012', 'RAMON|ANTONIO|CHINCHILLA|PERDOMO', '1955-03-21', SexoBiologico::Masculino, 4, 2, '1', null],
-        ['PALIG', '0401199791013', 'ANDREA|NICOLE|BUESO|TABORA', '1997-07-30', SexoBiologico::Femenino, 2, 2, '0.80', null],
-        ['MILITAR', '0401197491014', 'GLADIS|MARINA|VILLEDA|ROBLES', '1974-01-16', SexoBiologico::Femenino, 1, 4, '1', null],
-        ['PALIG', '0401194391015', 'ERNESTO|JAVIER|MEJIA|AREVALO', '1943-09-08', SexoBiologico::Masculino, 3, 2, '1', '10%'],
+        ['MILITAR', '0401199191010', 'WENDY|CAROLINA|PINEDA|ORELLANA', '1991-05-12', SexoBiologico::Femenino, 3, 2, '1', [], 0],
+        ['PALIG', '0401198291011', 'HECTOR|MANUEL|DUARTE|SAGASTUME', '1982-11-02', SexoBiologico::Masculino, 3, 3, '1', [], 0],
+        ['MILITAR', '0401195591012', 'RAMON|ANTONIO|CHINCHILLA|PERDOMO', '1955-03-21', SexoBiologico::Masculino, 4, 2, '1', [], 0],
+        ['PALIG', '0401199791013', 'ANDREA|NICOLE|BUESO|TABORA', '1997-07-30', SexoBiologico::Femenino, 2, 2, '0.80', [], 0],
+        ['MILITAR', '0401197491014', 'GLADIS|MARINA|VILLEDA|ROBLES', '1974-01-16', SexoBiologico::Femenino, 1, 4, '1', [], 0],
+        ['PALIG', '0401194391015', 'ERNESTO|JAVIER|MEJIA|AREVALO', '1943-09-08', SexoBiologico::Masculino, 3, 2, '1', ['servicios' => '10%'], 0],
+
+        /* Con descuento: uno solo, en porcentaje o en lempiras; los tres; y encima del de tercera y cuarta edad. */
+        ['MILITAR', '0401198891016', 'LILIAN|PATRICIA|GUERRA|ESPINOZA', '1988-04-09', SexoBiologico::Femenino, 3, 3, '1', ['farmacia' => '15%'], 0],
+        ['PALIG', '0401198191017', 'CARLOS|EDUARDO|RAPALO|LEIVA', '1981-10-27', SexoBiologico::Masculino, 3, 3, '1', ['servicios' => 'L100'], 0],
+        ['MILITAR', '0401197691018', 'NORMA|LETICIA|CALIX|FUNES', '1976-06-14', SexoBiologico::Femenino, 2, 3, '1', ['farmacia' => '10%', 'servicios' => '15%', 'honorarios' => '5%'], 1],
+        ['PALIG', '0401195891019', 'JOSE|HUMBERTO|TEJADA|PINTO', '1958-02-03', SexoBiologico::Masculino, 3, 3, '1', ['servicios' => '10%'], 0],
+        ['MILITAR', '0401194291020', 'ROSA|EMILIA|BARAHONA|DIAZ', '1942-12-18', SexoBiologico::Femenino, 2, 3, '1', ['servicios' => '5%', 'honorarios' => 'L50'], 1],
+        ['PALIG', '0401199391021', 'KEVIN|ALEXANDER|MADRID|SOLIS', '1993-08-22', SexoBiologico::Masculino, 2, 3, '0.80', ['farmacia' => '20%', 'servicios' => 'L50'], 0],
     ];
 
     public function run(): void
@@ -177,11 +189,11 @@ class FacturasDePruebaSeeder extends Seeder
     }
 
     /**
-     * @param array{0: string, 1: string, 2: string, 3: string, 4: SexoBiologico, 5: int, 6: int, 7: string, 8: string|null} $caso
+     * @param array{0: string, 1: string, 2: string, 3: string, 4: SexoBiologico, 5: int, 6: int, 7: string, 8: array<string, string>, 9: int} $caso
      */
     private function facturarMezclada(array $caso, int $i, Sede $sede, User $quien): void
     {
-        [$pagador, $dni, $nombres, $nacimiento, $sexo, $cubiertos, $sinCubrir, $autoriza, $descuento] = $caso;
+        [$pagador, $dni, $nombres, $nacimiento, $sexo, $cubiertos, $sinCubrir, $autoriza, $descuentos, $honorarios] = $caso;
 
         $fuera = $this->loQueNoEstaEnLaListaDe($pagador);
 
@@ -192,11 +204,12 @@ class FacturasDePruebaSeeder extends Seeder
             return;
         }
 
-        $this->hacerla($pagador, $dni, $nombres, function (?Persona $persona, Convenio $convenio) use ($fuera, $dni, $nombres, $nacimiento, $sexo, $cubiertos, $sinCubrir, $autoriza, $descuento, $i, $sede, $quien): Factura {
+        $this->hacerla($pagador, $dni, $nombres, function (?Persona $persona, Convenio $convenio) use ($fuera, $dni, $nombres, $nacimiento, $sexo, $cubiertos, $sinCubrir, $autoriza, $descuentos, $honorarios, $i, $sede, $quien): Factura {
             $cuenta = $this->abrirLaCuenta($persona, $dni, $nombres, $nacimiento, $sexo, $convenio, $i, $sede);
+            $this->poner($cuenta, $this->loQueCobra($convenio, now(), '50')->where('tipo', TipoItem::Honorario)->values(), $honorarios, $i, loCubre: true);
             $this->cargarle($cuenta, $convenio, $cubiertos, $i);
             $this->cargarleLoQueNoCubre($cuenta, $fuera, $sinCubrir, $i);
-            $this->descontarle($cuenta->refresh(), $descuento, $quien);
+            $this->descontarle($cuenta->refresh(), $descuentos, $quien);
 
             return $this->conSeguro($cuenta->refresh(), $convenio, $quien, $autoriza, $sede);
         });
@@ -212,7 +225,7 @@ class FacturasDePruebaSeeder extends Seeder
         $this->hacerla($pagador, $dni, $nombres, function (?Persona $persona, Convenio $convenio) use ($dni, $nombres, $nacimiento, $sexo, $renglones, $descuento, $i, $sede, $quien): Factura {
             $cuenta = $this->abrirLaCuenta($persona, $dni, $nombres, $nacimiento, $sexo, $convenio, $i, $sede);
             $this->cargarle($cuenta, $convenio, $renglones, $i);
-            $this->descontarle($cuenta->refresh(), $descuento, $quien);
+            $this->descontarle($cuenta->refresh(), $descuento === null ? [] : ['servicios' => $descuento], $quien);
 
             return $convenio->tipo->pagaUnTercero()
                 ? $this->conSeguro($cuenta->refresh(), $convenio, $quien, '1', $sede)
@@ -365,9 +378,12 @@ class FacturasDePruebaSeeder extends Seeder
         $medico = Medico::query()->vigentes()->orderBy('id')->first();
         $puestos = 0;
 
+        /* De tres en tres; si el total es múltiplo de tres, cada vuelta arranca uno más allá, o repetiría siempre los mismos. */
+        $corrido = $total % 3 === 0 ? 1 : 0;
+
         for ($paso = 0; $paso < $total && $puestos < $cuantos; $paso++) {
             /* Cada factura arranca en otro punto del catálogo: que no digan todas lo mismo. */
-            $item = $items->get(($i * 7 + $paso * 3) % $total);
+            $item = $items->get(($i * 7 + $paso * 3 + $corrido * intdiv($paso * 3, $total)) % $total);
 
             if (! $item instanceof Item || $cuenta->cargos()->where('item_id', $item->id)->exists()) {
                 continue;
@@ -424,29 +440,65 @@ class FacturasDePruebaSeeder extends Seeder
             ->get();
     }
 
-    private function descontarle(Cuenta $cuenta, ?string $descuento, User $quien): void
+    /**
+     * Los mismos tres de la cuenta, por los mismos servicios. Lo que pase
+     * del tope queda en el tope.
+     *
+     * @param array<string, string> $descuentos de qué y cuánto: «10%» o «L50»
+     */
+    private function descontarle(Cuenta $cuenta, array $descuentos, User $quien): void
+    {
+        foreach ($descuentos as $deQue => $cuanto) {
+            $enPorcentaje = str_ends_with($cuanto, '%');
+            $numero = Decimal::de(trim($cuanto, 'L%'));
+            $numero = $enPorcentaje ? $numero->entre('100') : $numero;
+
+            $rubro = RubroDeDescuento::tryFrom($deQue);
+
+            $rubro instanceof RubroDeDescuento
+                ? $this->descontarleElRubro($cuenta, $rubro, $numero, $enPorcentaje, $quien)
+                : $this->descontarleLoDeFarmacia($cuenta, $numero, $quien);
+
+            $cuenta->refresh();
+        }
+    }
+
+    private function descontarleElRubro(Cuenta $cuenta, RubroDeDescuento $rubro, Decimal $numero, bool $enPorcentaje, User $quien): void
     {
         $aplicador = app(AplicadorDeDescuentoDeLaCuenta::class);
 
-        if ($descuento === null || $aplicador->lineasDe($cuenta, RubroDeDescuento::Servicios)->isEmpty()) {
-            return;
-        }
-
-        $enPorcentaje = str_ends_with($descuento, '%');
-        $numero = Decimal::de(trim($descuento, 'L%'));
-
-        if (! $enPorcentaje && ! $aplicador->maximoEnLempiras($cuenta, RubroDeDescuento::Servicios)->mayorQue($numero)) {
+        if ($aplicador->lineasDe($cuenta, $rubro)->isEmpty()
+            || (! $enPorcentaje && ! $aplicador->maximoEnLempiras($cuenta, $rubro)->mayorQue($numero))) {
             return;
         }
 
         $aplicador->fijar(
             cuenta: $cuenta,
-            rubro: RubroDeDescuento::Servicios,
-            fraccion: $enPorcentaje ? $numero->entre('100') : null,
+            rubro: $rubro,
+            fraccion: $enPorcentaje ? $numero : null,
             monto: $enPorcentaje ? null : $numero,
             motivo: 'DESCUENTO DE PRUEBA',
             quien: $quien->id,
         );
+    }
+
+    private function descontarleLoDeFarmacia(Cuenta $cuenta, Decimal $fraccion, User $quien): void
+    {
+        $aplicador = app(AplicadorDeDescuentoDeFarmacia::class);
+        $tope = $aplicador->tope($cuenta);
+
+        if (! $aplicador->alcanzaAAlgo($cuenta) || ! $tope->mayorQue('0')) {
+            return;
+        }
+
+        $cuenta->forceFill([
+            'descuento_hospital'        => ($fraccion->mayorQue($tope) ? $tope : $fraccion)->redondeado(4),
+            'motivo_descuento_hospital' => 'DESCUENTO DE PRUEBA',
+            'descuento_hospital_por'    => $quien->id,
+            'descuento_hospital_en'     => now(),
+        ])->save();
+
+        $aplicador->rehacer($cuenta, $aplicador->porRehacer($cuenta));
     }
 
     /** Si algo queda para el paciente, lo paga antes de que salga la factura. */
