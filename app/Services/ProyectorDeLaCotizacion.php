@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Domain\Enums\EstadoCargo;
+use App\Domain\Enums\PoliticaCargo;
 use App\Domain\Enums\TipoConvenio;
 use App\Domain\ValueObjects\CoberturaAplicada;
 use App\Domain\ValueObjects\Decimal;
 use App\Domain\ValueObjects\Monto;
 use App\Domain\ValueObjects\ProyeccionDeLaCotizacion;
 use App\Models\Convenio;
+use App\Models\Cuenta;
 use App\Models\Presupuesto;
 use Carbon\CarbonInterface;
 
@@ -101,6 +104,58 @@ final readonly class ProyectorDeLaCotizacion
             sinCubrir: $convenio->tipo->pagaUnTercero() ? array_keys($cubre, false, true) : [],
             noLoCubre: Decimal::de($noLoCubre->redondeado(2)),
         );
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * LO QUE EL SEGURO NO CUBRE ADENTRO DE LA COTIZACIÓN (24-dic-2026)
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * La cotización entra a la cuenta en UN renglón, y el renglón va como
+     * cubierto si adentro hay algo cubierto. Con «cubre 100 %» escrito al
+     * facturar, el seguro cargaba también con lo que el papel decía «No lo
+     * cubre el seguro». Esto es cuánto de esos renglones es del paciente.
+     *
+     * Si al renglón le cambiaron el monto en la cuenta —un descuento, un
+     * precio fijado—, la parte no cubierta cambia en la misma proporción.
+     */
+    public function loQueNoCubreAdentroDe(Cuenta $cuenta): Monto
+    {
+        if (! $cuenta->convenio->tipo->pagaUnTercero()) {
+            return Monto::cero();
+        }
+
+        $paquetes = $cuenta->cargos()
+            ->whereNotIn('estado', [EstadoCargo::Anulado->value, EstadoCargo::Anulacion->value, EstadoCargo::Trasladado->value])
+            ->where('politica_cargo', PoliticaCargo::Cobrable->value)
+            ->where('elegible', true)
+            ->whereNotNull('presupuesto_id')
+            ->whereNull('presupuesto_linea_id')
+            ->get();
+
+        $suma = Decimal::cero();
+
+        foreach ($paquetes as $paquete) {
+            $proyeccion = $this->de(Presupuesto::query()->findOrFail($paquete->presupuesto_id), $paquete->ocurrido_en);
+            $afuera = $proyeccion->noLoCubre;
+
+            /* Si no cubre NADA manda el cargo: entró como cubierto. */
+            if ($proyeccion->seguro === ProyeccionDeLaCotizacion::SEGURO_NO_CUBRE
+                || ! $afuera instanceof Decimal
+                || ! $afuera->mayorQue('0')
+                || ! $proyeccion->aPagar->mayorQue('0')) {
+                continue;
+            }
+
+            $total = Decimal::de($paquete->total);
+            $parte = $total->igualA($proyeccion->aPagar)
+                ? $afuera
+                : Decimal::de($total->por($afuera)->entre($proyeccion->aPagar)->redondeado(2));
+
+            $suma = $suma->sumar($parte->mayorQue($total) ? $total : $parte);
+        }
+
+        return Monto::de($suma->redondeado(2));
     }
 
     /**

@@ -79,6 +79,7 @@ use App\Services\FormasDeCobro;
 use App\Services\GastosDelServicio;
 use App\Services\LecturaEnEnvases;
 use App\Services\ProponedorDeHonorario;
+use App\Services\ProyectorDeLaCotizacion;
 use App\Services\ReceptorDeAbono;
 use App\Services\RegistradorDeAutorizacion;
 use App\Services\RegistradorDeCargo;
@@ -473,6 +474,9 @@ class CuentasAbiertas extends Page
      * @var array<int, Monto>
      */
     private array $noCubiertoPorCuenta = [];
+
+    /** @var array<int, Monto> */
+    private array $noCubiertoAdentroPorCuenta = [];
 
     /**
      * Memoria por pintada de los médicos ya leídos.
@@ -4680,6 +4684,7 @@ class CuentasAbiertas extends Page
         $this->cuentaFacturandoLeida = null;
         $this->abonadoAlFacturar = [];
         $this->noCubiertoPorCuenta = [];
+        $this->noCubiertoAdentroPorCuenta = [];
     }
 
     /**
@@ -5397,6 +5402,15 @@ class CuentasAbiertas extends Page
     }
 
     /**
+     * Lo que el seguro no cubre adentro de una cotización, con memoria por
+     * pintada (24-dic-2026).
+     */
+    private function noCubiertoAdentroDe(Cuenta $cuenta): Monto
+    {
+        return $this->noCubiertoAdentroPorCuenta[$cuenta->id] ??= app(ProyectorDeLaCotizacion::class)->loQueNoCubreAdentroDe($cuenta);
+    }
+
+    /**
      * ─────────────────────────────────────────────────────────────────
      * 🔴 UN SOLO CÁLCULO PARA TODO EL MODAL (13-oct-2026)
      * ─────────────────────────────────────────────────────────────────
@@ -5428,11 +5442,28 @@ class CuentasAbiertas extends Page
     {
         $autorizacion = $this->autorizacionDelFormulario($cuenta, $estado);
 
+        $adentro = $this->noCubiertoAdentroDe($cuenta);
+
         $reparto = $autorizacion['anotar']
-            ? $cuenta->repartoConLaAutorizacion($autorizacion['fraccion'], $autorizacion['monto'])
+            ? $cuenta->repartoConLaAutorizacion($autorizacion['fraccion'], $autorizacion['monto'], $adentro)
             : ['aseguradora' => $cuenta->saldoDeLaAseguradora(), 'paciente' => $cuenta->saldoDelPaciente()];
 
         $abonado = $this->abonadoAlFacturar[$cuenta->id] ??= $cuenta->abonado();
+
+        $porDecidir = $cuenta->convenio->decideLaCoberturaAlFacturar()
+            && ! $autorizacion['anotar']
+            && ! $cuenta->tieneAutorizacionPropia();
+
+        /*
+         * Con un monto escrito, el seguro puede poner también lo de la
+         * cotización que no cubre: ahí no se dice que lo paga el paciente.
+         */
+        $noCubierto = $this->noCubiertoDe($cuenta);
+        $conLaCotizacion = $noCubierto->sumar($adentro);
+
+        if ($porDecidir || ! $conLaCotizacion->mayorQue($reparto['paciente'])) {
+            $noCubierto = $conLaCotizacion;
+        }
 
         return [
             'total'       => Monto::de($cuenta->total),
@@ -5440,10 +5471,8 @@ class CuentasAbiertas extends Page
             'paciente'    => $reparto['paciente'],
             'abonado'     => $abonado,
             'falta'       => $reparto['paciente']->cantidad()->restar($abonado),
-            'por_decidir' => $cuenta->convenio->decideLaCoberturaAlFacturar()
-                && ! $autorizacion['anotar']
-                && ! $cuenta->tieneAutorizacionPropia(),
-            'no_cubierto' => $this->noCubiertoDe($cuenta),
+            'por_decidir' => $porDecidir,
+            'no_cubierto' => $noCubierto,
         ];
     }
 

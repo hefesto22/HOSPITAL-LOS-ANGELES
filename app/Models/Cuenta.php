@@ -752,12 +752,22 @@ class Cuenta extends Model
      * Con los dos nulos manda lo que sumaron los cargos, como en la
      * cuenta sin autorización.
      *
+     * `$adentro`: lo que el seguro no cubre de una cotización que entró en
+     * un solo renglón (`ProyectorDeLaCotizacion::loQueNoCubreAdentroDe()`).
+     * El porcentaje no cae sobre eso, igual que en una cuenta sin
+     * cotización; el monto escrito sí llega hasta el renglón entero, que
+     * es como aprueba una cirugía el Militar (24-dic-2026).
+     *
      * @return array{paciente: Monto, aseguradora: Monto}
      */
-    public function repartoConLaAutorizacion(?Decimal $fraccion, ?Monto $monto): array
+    public function repartoConLaAutorizacion(?Decimal $fraccion, ?Monto $monto, ?Monto $adentro = null): array
     {
         $total = Monto::de($this->total);
         $cubrible = self::loQueSePuedeCubrir($total, $this->totalQueElSeguroNoCubre()->valor());
+
+        if ($fraccion instanceof Decimal && ! $monto instanceof Monto && $adentro instanceof Monto) {
+            $cubrible = self::loQueSePuedeCubrir($cubrible, $adentro->valor());
+        }
 
         $aseguradora = self::loQueCubre(
             $cubrible,

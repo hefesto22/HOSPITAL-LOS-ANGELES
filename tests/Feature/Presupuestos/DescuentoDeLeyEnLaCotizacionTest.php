@@ -597,3 +597,63 @@ it('🔴 con la factura emitida, rehacer el renglon no le pasa la cirugia al seg
 
     expect($agregador->sincronizar(Presupuesto::query()->findOrFail($cotizacion->id))?->elegible)->toBe(! $facturada);
 })->with(['facturada' => [true], 'abierta' => [false]]);
+
+it('🔴 «cubre 100 %» no le pasa al seguro lo que la cotizacion dice que no cubre', function (string $fraccion, int $edad, string $total, string $pone): void {
+    $militar = elMilitarConSuLista();
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizadoConLaListaDel($militar, sede: $sede);
+    $paciente = Persona::factory()->create(['fecha_nacimiento' => now()->subYears($edad)->subDay()->toDateString()]);
+    $cargo = app(AgregadorDePresupuestoALaCuenta::class)->abrirCuentaYAgregar($cotizacion, $paciente, TipoEncuentro::Ambulatorio);
+    $cuenta = Cuenta::query()->findOrFail($cargo?->cuenta_id);
+
+    /* Lo que la pantalla muestra y lo que queda anotado: el mismo número. */
+    $enPantalla = $cuenta->repartoConLaAutorizacion(
+        Decimal::de($fraccion),
+        null,
+        app(ProyectorDeLaCotizacion::class)->loQueNoCubreAdentroDe($cuenta),
+    );
+    $cuenta = app(RegistradorDeAutorizacion::class)->registrar($cuenta, Decimal::de($fraccion), null);
+
+    expect($cuenta->total)->toBe($total)
+        ->and($cuenta->total_aseguradora)->toBe($pone)
+        ->and($enPantalla['aseguradora']->valor())->toBe($pone)
+        ->and(Decimal::de($cuenta->total_paciente)->sumar($cuenta->total_aseguradora)->redondeado(2))->toBe($total)
+        ->and($cuenta->monto_autorizado)->toBe($pone);
+})->with([
+    '100 % con 40 años' => ['1', 40, '928.40', '580.00'],
+    '50 % con 40 años'  => ['0.5', 40, '928.40', '290.00'],
+    /* Los exámenes con 30 %: 580 − 174. */
+    '100 % con 65 años' => ['1', 65, '667.30', '406.00'],
+    'lo negó'           => ['0', 40, '928.40', '0.00'],
+]);
+
+it('el monto escrito si llega hasta el renglon entero: el Militar aprueba por cirugia', function (): void {
+    $militar = elMilitarConSuLista();
+    $sede = Sede::factory()->create();
+    $paciente = Persona::factory()->create(['fecha_nacimiento' => now()->subYears(40)->toDateString()]);
+    $cargo = app(AgregadorDePresupuestoALaCuenta::class)
+        ->abrirCuentaYAgregar(cotizadoConLaListaDel($militar, sede: $sede), $paciente, TipoEncuentro::Ambulatorio);
+
+    $cuenta = app(RegistradorDeAutorizacion::class)
+        ->registrar(Cuenta::query()->findOrFail($cargo?->cuenta_id), null, Monto::de('900'));
+
+    expect($cuenta->total_aseguradora)->toBe('900.00');
+});
+
+it('si la cotizacion trae solo cosas de su lista, el 100 % se queda como porcentaje', function (): void {
+    $militar = elMilitarConSuLista();
+    $sede = Sede::factory()->create();
+    $cotizacion = cotizadoConLaListaDel($militar, sede: $sede);
+
+    foreach ($cotizacion->detalle()->with('item')->whereNotIn('texto', ['HEMOGRAMA', 'ELECTROLITOS'])->get() as $linea) {
+        Tarifario::factory()->delItem($linea->item)->a('100.0000')->create(['convenio_id' => $militar->id]);
+    }
+
+    $paciente = Persona::factory()->create(['fecha_nacimiento' => now()->subYears(40)->toDateString()]);
+    $cargo = app(AgregadorDePresupuestoALaCuenta::class)->abrirCuentaYAgregar($cotizacion, $paciente, TipoEncuentro::Ambulatorio);
+    $cuenta = app(RegistradorDeAutorizacion::class)
+        ->registrar(Cuenta::query()->findOrFail($cargo?->cuenta_id), Decimal::de('1'), null);
+
+    expect($cuenta->total_aseguradora)->toBe('928.40')
+        ->and($cuenta->monto_autorizado)->toBeNull();
+});

@@ -31,6 +31,8 @@ use Illuminate\Support\Facades\DB;
  */
 final class RegistradorDeAutorizacion
 {
+    public function __construct(private readonly ProyectorDeLaCotizacion $cotizaciones) {}
+
     /**
      * @param Decimal|null $fraccion 0.30 = el seguro cubre el 30 %
      * @param Monto|null $monto Lo que el seguro aprobó, en lempiras
@@ -66,6 +68,22 @@ final class RegistradorDeAutorizacion
              */
             if (! $bloqueada->estaViva()) {
                 throw CuentaException::noAdmiteCambios($bloqueada->numero, $bloqueada->estado->etiqueta());
+            }
+
+            /*
+             * Un porcentaje sobre una cotización con cosas que el seguro no
+             * cubre se anota en LEMPIRAS: el renglón es uno solo, y la
+             * cuenta no tiene cómo saber sobre qué parte cae. Queda fijo el
+             * mismo monto que la pantalla mostró, y editar la factura
+             * después no lo mueve (24-dic-2026).
+             */
+            if ($fraccion instanceof Decimal) {
+                $adentro = $this->cotizaciones->loQueNoCubreAdentroDe($bloqueada);
+
+                if (! $adentro->esCero()) {
+                    $monto = $bloqueada->repartoConLaAutorizacion($fraccion, null, $adentro)['aseguradora'];
+                    $fraccion = null;
+                }
             }
 
             $bloqueada->forceFill([
