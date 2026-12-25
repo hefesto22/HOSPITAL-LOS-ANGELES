@@ -10,8 +10,9 @@ use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
- * Los roles reales del hospital (§1.4): once que dicen qué hace cada quien
- * y uno, «reportes», que se SUMA encima de otro (7-dic-2026).
+ * Los roles reales del hospital (§1.4): once que dicen qué hace cada quien,
+ * uno, «reportes», que se SUMA encima de otro (7-dic-2026), y el de quien
+ * corrige facturas de seguro (`editor_facturas`, 24-dic-2026).
  *
  * ⚠️ ESTE ARCHIVO ES LA ÚNICA FUENTE DE VERDAD DE LOS ROLES.
  * Nunca se crean ni se ajustan roles a mano en el panel: un permiso dado
@@ -46,6 +47,7 @@ class RoleSeeder extends Seeder
         'bodega'           => 'Almacén central: entradas, traslados, conteos, ajustes con motivo. NO vende, no dispensa a paciente, no ve expediente.',
         'auditoria'        => 'Auditoría médica y de privacidad: lee bitácoras, revisa break-the-glass, audita glosas. NO escribe en expediente ni factura.',
         'reportes'         => 'Se SUMA a otro rol (ej. caja): Reporte del mes, Honorarios por médico y Consumo de productos, solo lectura. Para quien ayuda con cierres y planillas. NO cambia lo que su otro rol puede cargar ni en qué estantes trabaja.',
+        'editor_facturas'  => 'El usuario que corrige facturas de seguro ya emitidas, además del super administrador: ve las facturas y las edita, nada más. Lo asigna y lo ve solo el super administrador. Temporal, hasta el 31-dic-2026.',
     ];
 
     public function run(): void

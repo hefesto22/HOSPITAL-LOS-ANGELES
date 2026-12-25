@@ -106,7 +106,7 @@ class MatrizDePermisosSeeder extends Seeder
      * @var array<string, array<string, list<string>>>
      */
     public const MATRIZ = [
-        // Dirección ve y hace todo. §1.4 columna "qué NO puede": —
+        // Dirección ve y hace todo, menos `FUERA_DEL_COMODIN`.
         'direccion' => ['*' => ['*']],
 
         /*
@@ -686,7 +686,26 @@ class MatrizDePermisosSeeder extends Seeder
             'Almacen'             => ['ViewAny'],
             'Cargo'               => ['ViewAny'],
         ],
+
+        /*
+         * Quien corrige facturas de seguro ya emitidas (Mauricio,
+         * 24-dic-2026): «el único además de yo, super admin». Ve las
+         * facturas y las edita; no emite, no anula y no ve cuentas. El
+         * descuento en honorarios es parte de editar.
+         */
+        'editor_facturas' => [
+            'Factura' => ['ViewAny', 'View', 'Editar'],
+            'Cuenta'  => ['DescontarHonorarios'],
+        ],
     ];
+
+    /**
+     * Lo que NO entra en el comodín de dirección: lo tienen el super
+     * administrador y el rol que lo nombre en la matriz.
+     *
+     * @var list<string>
+     */
+    public const FUERA_DEL_COMODIN = ['Editar:Factura'];
 
     public function run(): void
     {
@@ -819,7 +838,7 @@ class MatrizDePermisosSeeder extends Seeder
         }
 
         if (isset($recursos['*'])) {
-            return $todos;
+            return $todos->diff(self::FUERA_DEL_COMODIN)->values();
         }
 
         $permitidos = [];

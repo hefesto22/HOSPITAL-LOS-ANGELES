@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Users\Tables;
 
 use App\Support\NombresDeTurno;
+use App\Support\QuienEditaFacturas;
 use Exception;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -109,7 +110,7 @@ class UsersTable
             ->filters([
                 SelectFilter::make('roles')
                     ->label('Filtrar por rol')
-                    ->relationship('roles', 'name')
+                    ->relationship('roles', 'name', fn (Builder $query): Builder => QuienEditaFacturas::losQuePuedeAsignar($query))
                     ->multiple()
                     ->preload(),
                 TernaryFilter::make('is_active')

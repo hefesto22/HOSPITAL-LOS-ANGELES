@@ -12,6 +12,7 @@ use App\Models\Convenio;
 use App\Models\Especialidad;
 use App\Models\Item;
 use App\Models\User;
+use App\Support\QuienEditaFacturas;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Repeater\TableColumn;
@@ -123,6 +124,7 @@ final class MedicoForm
                     ->label('Usuario del sistema')
                     ->native(false)
                     ->options(fn (): array => User::query()
+                        ->whereDoesntHave('roles', fn (Builder $roles): Builder => $roles->where('name', QuienEditaFacturas::ROL))
                         ->orderBy('name')
                         ->pluck('name', 'id')
                         ->all())

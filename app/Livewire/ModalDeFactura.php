@@ -20,6 +20,7 @@ use App\Services\CalculadoraDeCobertura;
 use App\Services\EditorDeFactura;
 use App\Support\FormularioDeCorreccion;
 use App\Support\NumeroDeFormulario;
+use App\Support\QuienEditaFacturas;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
@@ -116,7 +117,7 @@ class ModalDeFactura extends Component implements HasSchemas
      */
     public function hydrate(): void
     {
-        abort_unless($this->quien()->can('Editar:Factura'), 403);
+        abort_unless(QuienEditaFacturas::puede($this->quien()), 403);
     }
 
     public function formularioDelBuscador(Schema $schema): Schema

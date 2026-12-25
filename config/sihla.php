@@ -863,8 +863,12 @@ return [
          * turno. Quien lo abrió ya no lo opera por haberlo abierto (la del
          * A abría el C y lo cerraba ella), y quien no tiene turno asignado
          * no abre la caja. Abrir cualquier turno es de esta lista.
+         *
+         * `editor_facturas` (24-dic-2026): al corregir una factura puede
+         * quedar una diferencia del paciente, y se cobra en la gaveta que
+         * esté abierta. Abrir o cerrar turnos no puede: no tiene el permiso.
          */
-        'operan_cualquier_turno' => ['direccion'],
+        'operan_cualquier_turno' => ['direccion', 'editor_facturas'],
 
         /*
          * ─────────────────────────────────────────────────────────────
@@ -989,6 +993,7 @@ return [
             'enfermeria'       => [],
             'medico'           => [],
             'reportes'         => [],
+            'editor_facturas'  => [],
         ],
     ],
 

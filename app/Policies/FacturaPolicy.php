@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AbridorDeTurnoDeCaja;
 use App\Support\ContextoSede;
 use App\Support\PlazoDeEdicion;
+use App\Support\QuienEditaFacturas;
 use Illuminate\Auth\Access\HandlesAuthorization;
 use Illuminate\Foundation\Auth\User as AuthUser;
 
@@ -86,12 +87,13 @@ class FacturaPolicy
     /**
      * ¿Puede editar ESTA factura? (ADR-0010) Solo las de seguro, vivas y
      * sin declarar, y hasta que venza el plazo. `EditorDeFactura` lo
-     * exige otra vez al guardar.
+     * exige otra vez al guardar. Quién: el super administrador y el
+     * usuario de edición, nadie más (`QuienEditaFacturas`).
      */
     public function editar(AuthUser $authUser, Factura $Factura): bool
     {
         return PlazoDeEdicion::abierto()
-            && $authUser->can('Editar:Factura')
+            && QuienEditaFacturas::puede($authUser)
             && $Factura->esDeSeguro()
             && $Factura->sePuedeAnular();
     }

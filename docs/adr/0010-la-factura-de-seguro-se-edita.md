@@ -42,7 +42,7 @@ Vive en `sihla.facturacion.edicion_hasta` y lo pregunta `PlazoDeEdicion`, en hor
 
 ## Para quitarlo del todo
 
-`ModalDeFactura` y su vista, `EditorDeFactura`, `FormularioDeCorreccion`, `PlazoDeEdicion`, la acción `editar` de `FacturasTable`, `FacturaPolicy::editar()`, `EmisorDeFactura::reescribir()`, el permiso `Editar:Factura`, y una migración que vuelva a cerrar los triggers. `factura_copias` se queda.
+`ModalDeFactura` y su vista, `EditorDeFactura`, `FormularioDeCorreccion`, `PlazoDeEdicion`, la acción `editar` de `FacturasTable`, `FacturaPolicy::editar()`, `EmisorDeFactura::reescribir()`, el permiso `Editar:Factura`, el rol `editor_facturas` con su usuario (`EditorDeFacturasSeeder`) y `QuienEditaFacturas`, y una migración que vuelva a cerrar los triggers. `factura_copias` se queda.
 
 ## Referencias
 

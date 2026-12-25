@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Support\QuienEditaFacturas;
 use App\Traits\HasAuditFields;
 use BezhanSalleh\FilamentShield\Support\Utils as ShieldUtils;
 use BezhanSalleh\FilamentShield\Traits\HasPanelShield;
@@ -200,7 +201,28 @@ class User extends Authenticatable implements FilamentUser
      */
     public function getVisibleUserIds(): array
     {
-        return array_merge([$this->id], $this->getDescendantIds());
+        $rama = $this->getDescendantIds();
+
+        if ($rama !== [] && ! QuienEditaFacturas::esSuperAdmin($this)) {
+            $rama = array_values(array_diff($rama, self::idsDeLosReservados()));
+        }
+
+        return array_merge([$this->id], $rama);
+    }
+
+    /**
+     * Los que solo ve el super administrador: el de soporte y el que
+     * corrige facturas (24-dic-2026). Aunque alguien los tenga en su rama.
+     *
+     * @return list<int>
+     */
+    private static function idsDeLosReservados(): array
+    {
+        return array_values(self::query()
+            ->withTrashed()
+            ->whereHas('roles', fn (Builder $roles): Builder => $roles->whereIn('name', QuienEditaFacturas::rolesReservados()))
+            ->pluck('id')
+            ->all());
     }
 
     // ─── Scopes ───────────────────────────────────────────────

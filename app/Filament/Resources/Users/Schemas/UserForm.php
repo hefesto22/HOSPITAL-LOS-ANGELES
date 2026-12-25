@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Users\Schemas;
 
 use App\Support\NombresDeTurno;
+use App\Support\QuienEditaFacturas;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
@@ -12,6 +13,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 
@@ -91,7 +93,8 @@ class UserForm
                     ->schema([
                         Select::make('roles')
                             ->label('Roles')
-                            ->relationship('roles', 'name')
+                            /* super_admin y editor_facturas los pone solo el super admin. */
+                            ->relationship('roles', 'name', fn (Builder $query): Builder => QuienEditaFacturas::losQuePuedeAsignar($query))
                             ->multiple()
                             ->preload()
                             ->searchable()

@@ -656,7 +656,7 @@ function conLosRolesParaEditar(): void
  */
 function abrirLaFactura(array $emitida): Testable
 {
-    $emitida['quien']->assignRole('direccion');
+    $emitida['quien']->assignRole('editor_facturas');
     Filament::setCurrentPanel(Filament::getPanel('admin'));
 
     return Livewire::test(ModalDeFactura::class, ['factura' => $emitida['factura']->id]);
@@ -673,7 +673,7 @@ function filaDelPrecio(Testable $modal, string $precio): int
         ->search(static fn (mixed $fila): bool => is_array($fila) && $fila['precio'] === $precio);
 }
 
-it('🔴 es de direccion; caja y auditoria no', function (string $rol, bool $puede): void {
+it('🔴 solo el super admin y el usuario de edicion; direccion, caja y auditoria no', function (string $rol, bool $puede): void {
     conLosRolesParaEditar();
     ['factura' => $factura, 'quien' => $quien] = unaFacturaDeSeguro();
     $quien->assignRole($rol);
@@ -683,7 +683,7 @@ it('🔴 es de direccion; caja y auditoria no', function (string $rol, bool $pue
 
     $modal = Livewire::test(ModalDeFactura::class, ['factura' => $factura->id]);
     $puede ? $modal->assertOk() : $modal->assertForbidden();
-})->with([['direccion', true], ['caja', false], ['auditoria', false]]);
+})->with([['super_admin', true], ['editor_facturas', true], ['direccion', false], ['caja', false], ['auditoria', false]]);
 
 it('🔴 si le quitan el permiso con el modal abierto, el servidor ya no le hace caso', function (): void {
     conLosRolesParaEditar();
@@ -972,8 +972,7 @@ it('🔴 vencido el plazo no hay lapiz y el modal no abre ni guarda, ni para el 
     $this->travelTo('2027-01-01 00:00:01');
 
     Livewire::test(ListFacturas::class)
-        ->assertTableActionHidden('editar', $factura)
-        ->assertTableActionVisible('anular', $factura);
+        ->assertTableActionHidden('editar', $factura);
     Livewire::test(ModalDeFactura::class, ['factura' => $factura->id])->assertForbidden();
 
     /* La pestaña que quedó abierta desde antes de medianoche. */
@@ -981,7 +980,7 @@ it('🔴 vencido el plazo no hay lapiz y el modal no abre ni guarda, ni para el 
 
     expect(comoEstaEscrita($factura))->toEqual($escrita)
         ->and($factura->refresh()->estado)->toBe(EstadoFactura::Emitida);
-})->with(['direccion', 'super_admin']);
+})->with(['editor_facturas', 'super_admin']);
 
 it('la de contado no tiene lapiz', function (): void {
     conLosRolesParaEditar();

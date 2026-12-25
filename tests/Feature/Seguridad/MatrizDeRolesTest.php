@@ -79,9 +79,9 @@ it('crea los roles del hospital', function (): void {
         expect($existentes)->toContain($rol);
     }
 
-    expect($esperados)->toHaveCount(12)
+    expect($esperados)->toHaveCount(13)
         ->and($existentes)->toContain('super_admin');
-})->note('Doce roles del hospital —los diez del §1.4, consulta externa (12-oct-2026) y «reportes», que se suma encima de otro (7-dic-2026)— y super_admin, que es de soporte y no del hospital.');
+})->note('Trece roles del hospital —los diez del §1.4, consulta externa (12-oct-2026) «reportes», que se suma encima de otro (7-dic-2026), y el que corrige facturas (24-dic-2026)— y super_admin, que es de soporte y no del hospital.');
 
 it('deja entrar al panel a un usuario activo con rol operativo', function (): void {
     /** @var User $medico */
@@ -115,7 +115,8 @@ it('no deja entrar a un usuario inactivo aunque tenga rol', function (): void {
 it('la matriz nombra los permisos con el formato que genera Shield', function (): void {
     $acciones = implode('|', MatrizDePermisosSeeder::ACCIONES);
 
-    foreach (MatrizDePermisosSeeder::permisosDeclarados() as $permiso) {
+    /* Los personalizados (`Editar:Factura`) no los genera Shield: los nombra el config. */
+    foreach (array_diff(MatrizDePermisosSeeder::permisosDeclarados(), MatrizDePermisosSeeder::permisosSinPantalla()) as $permiso) {
         expect($permiso)->toMatch("/^({$acciones}):[A-Z][A-Za-z]+$/");
     }
 })->note('`config/filament-shield.php` usa separator ":" y case pascal. Un `view_any_item` escrito acá no casaría con nada y el rol quedaría mudo — que es exactamente lo que pasó durante todo el bloque 3.');
@@ -289,7 +290,7 @@ it('nadie puede borrar una recepcion, ni siquiera direccion', function (): void 
     expect($direccion->hasPermissionTo('Delete:Recepcion'))->toBeTrue();
 })->note('Dirección se lleva el permiso por el comodín —por eso el test de «ningún permiso de borrado» sigue en verde—, pero `RecepcionPolicy::delete()` devuelve false igual: una recepción explica movimientos de un kardex append-only, así que no la borra nadie. El permiso existe y la policy lo niega, que es el patrón de todo el catálogo.');
 
-it('direccion se lleva todos los permisos que existan', function (): void {
+it('direccion se lleva todos los permisos que existan, menos editar facturas', function (): void {
     sembrarPermisosComoShield();
 
     $this->seed(MatrizDePermisosSeeder::class);
@@ -298,7 +299,9 @@ it('direccion se lleva todos los permisos que existan', function (): void {
     /** @var Role $direccion */
     $direccion = Role::findByName('direccion', 'web');
 
-    expect($direccion->permissions)->toHaveCount(Permission::query()->count());
+    $losQueFaltan = Permission::query()->whereNotIn('name', $direccion->permissions->pluck('name'))->pluck('name')->all();
+
+    expect($losQueFaltan)->toBe(MatrizDePermisosSeeder::FUERA_DEL_COMODIN);
 })->note('Es el único rol con comodín, y por eso es el único que no se rompió cuando la matriz dejó de casar nombres.');
 
 it('borra los permisos que alguien agregue a mano en el panel', function (): void {
