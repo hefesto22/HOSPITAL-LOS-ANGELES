@@ -183,12 +183,9 @@ final readonly class LineaDeCargo
          * por unidad del kardex que se escribió al corregir: reemplaza el
          * número y conserva la fila del tarifario, porque de la fila sale
          * lo que cubre el seguro. `regimenIsv` reemplaza el del ítem.
-         * `loCubreElSeguro` es quién paga ESTE renglón cuando se eligió a
-         * mano (23-dic-2026); nulo es lo que diga el convenio.
          */
         public ?Monto $precioCorregido = null,
         public ?RegimenIsv $regimenIsv = null,
-        public ?bool $loCubreElSeguro = null,
     ) {
         /*
          * Se valida contra la cantidad REDONDEADA a los cuatro decimales

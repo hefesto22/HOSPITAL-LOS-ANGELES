@@ -28,7 +28,6 @@ final readonly class LineaCorregida
         public ?ItemPresentacion $presentacion = null,
         public ?Almacen $almacen = null,
         public ?int $medicoId = null,
-        public ?bool $loCubre = null,
     ) {
         $deQue = $item instanceof Item ? $item->nombre : 'el renglón';
 
@@ -41,9 +40,8 @@ final readonly class LineaCorregida
         int $cargoId,
         Decimal $cantidad,
         Decimal $precio,
-        ?bool $loCubre = null,
     ): self {
-        return new self($cargoId, null, $cantidad, $precio, loCubre: $loCubre);
+        return new self($cargoId, null, $cantidad, $precio);
     }
 
     /**
@@ -56,7 +54,6 @@ final readonly class LineaCorregida
         ?ItemPresentacion $presentacion = null,
         ?Almacen $almacen = null,
         ?int $medicoId = null,
-        ?bool $loCubre = null,
     ): self {
         return new self(
             null,
@@ -66,7 +63,6 @@ final readonly class LineaCorregida
             $presentacion,
             $almacen,
             $medicoId,
-            $loCubre,
         );
     }
 }

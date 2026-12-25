@@ -45,6 +45,7 @@ use Illuminate\Support\Collection;
  * @property string|null $numero_autorizacion
  * @property numeric-string|null $cobertura_autorizada
  * @property numeric-string|null $monto_autorizado
+ * @property bool $autorizado_hasta_el_total
  * @property CarbonInterface|null $autorizacion_en
  * @property int|null $autorizacion_por
  * @property int|null $responsable_persona_id
@@ -118,17 +119,18 @@ class Cuenta extends Model
     protected function casts(): array
     {
         return [
-            'estado'             => EstadoCuenta::class,
-            'numero_poliza_tipo' => NumeroDelSeguro::class,
-            'abierta_en'         => 'datetime',
-            'autorizacion_en'    => 'datetime',
-            'congelada_en'       => 'datetime',
-            'cerrada_en'         => 'datetime',
-            'anulada_en'         => 'datetime',
-            'anulada_por'        => 'integer',
-            'tipo_anulacion'     => MotivoDeAnulacionDeCuenta::class,
-            'cerrada_por'        => 'integer',
-            'lineas'             => 'integer',
+            'estado'                    => EstadoCuenta::class,
+            'numero_poliza_tipo'        => NumeroDelSeguro::class,
+            'abierta_en'                => 'datetime',
+            'autorizacion_en'           => 'datetime',
+            'autorizado_hasta_el_total' => 'boolean',
+            'congelada_en'              => 'datetime',
+            'cerrada_en'                => 'datetime',
+            'anulada_en'                => 'datetime',
+            'anulada_por'               => 'integer',
+            'tipo_anulacion'            => MotivoDeAnulacionDeCuenta::class,
+            'cerrada_por'               => 'integer',
+            'lineas'                    => 'integer',
 
             'descuento_hospital_en'  => 'datetime',
             'descuento_hospital_por' => 'integer',
@@ -652,7 +654,11 @@ class Cuenta extends Model
         $reparto = $this->repartir(
             $total,
             Monto::de((string) $suma->getAttribute('aseguradora')),
-            self::loQueSePuedeCubrir($total, is_numeric($noCubierto) ? (string) $noCubierto : '0'),
+
+            /* Escrito a mano al editar la factura: vale hasta el total (24-dic-2026). */
+            $this->autorizado_hasta_el_total
+                ? $total
+                : self::loQueSePuedeCubrir($total, is_numeric($noCubierto) ? (string) $noCubierto : '0'),
         );
 
         return [
@@ -696,6 +702,9 @@ class Cuenta extends Model
      * base —o la póliza excluye— van enteros al paciente, aunque se
      * escriba «cubre 100 %». Hasta el 6-dic el 100 % escrito cubría la
      * cuenta entera (decisión del 6-nov-2026, que esta reemplaza).
+     *
+     * La excepción es editar una factura: ahí lo que se escribe en «pone»
+     * manda, hasta el total (`autorizado_hasta_el_total`, 24-dic-2026).
      *
      * @return array{paciente: Monto, aseguradora: Monto}
      */

@@ -168,7 +168,6 @@ final class EditorDeFactura
                 descuentos: self::aplicados($listo['cuenta']),
                 deLey: $this->elDeLey($listo['cuenta']),
                 maximos: $this->maximos($listo['cuenta'], $listo['descuentos']),
-                noLoCubre: Decimal::de($listo['cuenta']->totalQueElSeguroNoCubre()->cantidad()),
                 yaPago: $listo['cuenta']->abonado(),
             );
         } finally {
@@ -270,11 +269,11 @@ final class EditorDeFactura
             throw FacturaException::cambioMientrasSeEditaba($bloqueada->numero);
         }
 
-        $cubriaTodoLoSuyo = self::cubriaTodoLoSuyo($bloqueada, $cuenta);
+        $deMas = self::loQuePoniaDeMas($bloqueada, $cuenta);
 
         $renglones = $this->corregirLosCargos($bloqueada, $cuenta, $cargos, $correccion, $quien);
 
-        $this->ponerLoDelSeguro($cuenta->refresh(), $correccion->cubreElSeguro, $cubriaTodoLoSuyo, $quien);
+        $this->ponerLoDelSeguro($cuenta->refresh(), $correccion->cubreElSeguro, $deMas, $quien);
 
         $cuenta->refresh();
 
@@ -290,45 +289,58 @@ final class EditorDeFactura
     }
 
     /**
-     * ¿Le habían autorizado un monto que cubría TODO lo que el seguro
-     * puede cubrir? Lo que no cubre no cuenta: eso lo pagó el paciente.
+     * Si el seguro ponía todo, cuánto era de lo que no cubre: cero si puso
+     * solo lo suyo, y lo que no cubría si se escribió que lo pagara
+     * también. Nulo si había autorizado una parte.
      */
-    private static function cubriaTodoLoSuyo(Factura $factura, Cuenta $cuenta): bool
+    private static function loQuePoniaDeMas(Factura $factura, Cuenta $cuenta): ?Decimal
     {
-        $loSuyo = Decimal::de($factura->total)->restar($cuenta->totalQueElSeguroNoCubre()->cantidad());
+        $noCubre = $cuenta->totalQueElSeguroNoCubre()->cantidad();
+        $pone = Decimal::de($factura->a_cargo_del_seguro)->redondeado(2);
 
-        return $cuenta->monto_autorizado !== null
-            && $loSuyo->mayorQue('0')
-            && $loSuyo->redondeado(2) === Decimal::de($factura->a_cargo_del_seguro)->redondeado(2);
+        if ($cuenta->monto_autorizado === null || ! Decimal::de($pone)->mayorQue('0')) {
+            return null;
+        }
+
+        return match ($pone) {
+            Decimal::de($factura->total)->redondeado(2)                   => $noCubre,
+            Decimal::de($factura->total)->restar($noCubre)->redondeado(2) => Decimal::cero(),
+            default                                                       => null,
+        };
     }
 
     /**
-     * Cuánto pone el seguro después de los cambios.
+     * Cuánto pone el seguro después de los cambios. El resto es copago.
      *
-     *   · Se escribió un monto → ese, sin pasar de lo que puede cubrir.
-     *   · No se escribió, y cubría todo lo suyo → lo sigue cubriendo todo.
-     *     Si no, subir un renglón le dejaría la diferencia al paciente,
-     *     que ya se fue.
+     *   · Se escribió un monto → ese, hasta el total de la factura
+     *     (Mauricio, 24-dic-2026: «todo eso se maneja desde Hospital
+     *     Militar pone»). Lo que un renglón diga que no cubre es un aviso.
+     *   · No se escribió, y ponía todo → lo sigue poniendo todo. Si no,
+     *     subir un renglón le dejaría la diferencia al paciente, que ya se
+     *     fue. Lo que se agregue y el seguro no cubra sí es del paciente.
      *   · En cualquier otro caso → lo que dice la cuenta: el monto o el
      *     porcentaje que autorizó, o el del convenio.
-     *
-     * 🔴 Lo que el seguro NO cubre es del paciente, también si se agrega al
-     * editar (Mauricio, 6-dic y 22-dic-2026). Para que lo pague el seguro
-     * se dice en el renglón (`LineaCorregida::$loCubre`, 23-dic-2026).
      */
-    private function ponerLoDelSeguro(Cuenta $cuenta, ?Monto $escrito, bool $cubriaTodoLoSuyo, User $quien): void
+    private function ponerLoDelSeguro(Cuenta $cuenta, ?Monto $escrito, ?Decimal $deMas, User $quien): void
     {
-        if (! $escrito instanceof Monto && ! $cubriaTodoLoSuyo) {
+        $total = Decimal::de($cuenta->total);
+        $noCubre = $cuenta->totalQueElSeguroNoCubre()->cantidad();
+
+        if ($escrito instanceof Monto) {
+            $pone = $escrito->cantidad()->mayorQue($total) ? $total : $escrito->cantidad();
+        } elseif ($deMas instanceof Decimal) {
+            $pone = $noCubre->mayorQue($deMas) ? $total->restar($noCubre)->sumar($deMas) : $total;
+        } else {
             return;
         }
 
-        $loSuyo = Decimal::de($cuenta->total)->restar($cuenta->totalQueElSeguroNoCubre()->cantidad());
-
-        $monto = $escrito instanceof Monto && ! $escrito->cantidad()->mayorQue($loSuyo)
-            ? $escrito
-            : Monto::de($loSuyo->redondeado(2));
-
-        $this->autorizaciones->registrar($cuenta, null, $monto, $quien);
+        $this->autorizaciones->registrar(
+            $cuenta,
+            null,
+            Monto::de($pone->redondeado(2)),
+            $quien,
+            hastaElTotal: $pone->mayorQue($total->restar($noCubre)),
+        );
     }
 
     /**
@@ -453,8 +465,7 @@ final class EditorDeFactura
         $papel = $this->emisor->renglonDelCargo($cargo);
 
         return ! self::iguales($papel['cantidad'], $linea->cantidad, 4)
-            || ! self::iguales($papel['precio_unitario'], $linea->precio, 4)
-            || ($linea->loCubre !== null && $linea->loCubre !== $cargo->elegible);
+            || ! self::iguales($papel['precio_unitario'], $linea->precio, 4);
     }
 
     private static function iguales(mixed $uno, ?Decimal $otro, int $decimales): bool
@@ -801,7 +812,6 @@ final class EditorDeFactura
             descuentoDeLaCuenta: $hayRebaja ? AplicadorDeDescuentoDeLaCuenta::rubroDe($item) : null,
             precioCorregido: $corregido,
             regimenIsv: $cargo->regimen_isv,
-            loCubreElSeguro: $linea->loCubre,
         );
     }
 
@@ -847,7 +857,6 @@ final class EditorDeFactura
             precioCorregido: $linea->precio instanceof Decimal
                 ? Monto::de($linea->precio->por($linea->cantidad)->entre($cantidad))
                 : null,
-            loCubreElSeguro: $linea->loCubre,
         );
     }
 

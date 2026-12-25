@@ -814,9 +814,8 @@ final class RegistradorDeCargo
      * que es donde se excluye—, o el precio del médico hecho para ese
      * seguro. Sin ninguno de los dos, la política general, como siempre.
      *
-     * Antes que todo eso manda lo que se eligió para el renglón al editar
-     * la factura (23-dic-2026). Y lo elegido viaja: rehacer un cargo por
-     * un descuento no le cambia quién lo paga (§9.M12).
+     * Rehacer un cargo —por un descuento, por corregir la factura— no le
+     * cambia si el seguro lo cubría: se copia del original (§9.M12).
      */
     private function coberturaDe(
         LineaDeCargo $linea,
@@ -826,12 +825,10 @@ final class RegistradorDeCargo
     ): CoberturaAplicada {
         $original = $linea->mismoPrecioQue;
 
-        $loCubre = $linea->loCubreElSeguro ?? ($original instanceof Cargo && $original->convenio_id === $cuenta->convenio_id
-            ? $original->elegible
-            : null);
-
-        if ($loCubre !== null && $cuenta->convenio->tipo->pagaUnTercero()) {
-            return $loCubre
+        if ($original instanceof Cargo
+            && $original->convenio_id === $cuenta->convenio_id
+            && $cuenta->convenio->tipo->pagaUnTercero()) {
+            return $original->elegible
                 ? $this->coberturas->para($cuenta, $precio->fila, pactadoConElPagador: true)
                 : CoberturaAplicada::ninguna($cuenta->convenio->nombre.' no cubre este ítem: se cobra completo al paciente.');
         }

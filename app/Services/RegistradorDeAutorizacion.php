@@ -40,6 +40,7 @@ final class RegistradorDeAutorizacion
         ?Decimal $fraccion,
         ?Monto $monto,
         ?User $quien = null,
+        bool $hastaElTotal = false,
     ): Cuenta {
         if ($fraccion instanceof Decimal && $monto instanceof Monto) {
             throw CuentaException::laAutorizacionEsUnaSolaForma();
@@ -53,7 +54,7 @@ final class RegistradorDeAutorizacion
             throw CuentaException::elMontoAutorizadoNoEsNegativo();
         }
 
-        return DB::transaction(function () use ($cuenta, $fraccion, $monto, $quien): Cuenta {
+        return DB::transaction(function () use ($cuenta, $fraccion, $monto, $quien, $hastaElTotal): Cuenta {
             /** @var Cuenta $bloqueada */
             $bloqueada = Cuenta::query()->whereKey($cuenta->id)->lockForUpdate()->firstOrFail();
 
@@ -68,10 +69,11 @@ final class RegistradorDeAutorizacion
             }
 
             $bloqueada->forceFill([
-                'cobertura_autorizada' => $fraccion instanceof Decimal ? $fraccion->redondeado(4) : null,
-                'monto_autorizado'     => $monto instanceof Monto ? $monto->valor() : null,
-                'autorizacion_en'      => ($fraccion instanceof Decimal || $monto instanceof Monto) ? now() : null,
-                'autorizacion_por'     => ($fraccion instanceof Decimal || $monto instanceof Monto)
+                'cobertura_autorizada'      => $fraccion instanceof Decimal ? $fraccion->redondeado(4) : null,
+                'monto_autorizado'          => $monto instanceof Monto ? $monto->valor() : null,
+                'autorizado_hasta_el_total' => $hastaElTotal && $monto instanceof Monto,
+                'autorizacion_en'           => ($fraccion instanceof Decimal || $monto instanceof Monto) ? now() : null,
+                'autorizacion_por'          => ($fraccion instanceof Decimal || $monto instanceof Monto)
                     ? $quien?->getKey()
                     : null,
             ]);

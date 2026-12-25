@@ -175,36 +175,6 @@ class ModalDeFactura extends Component implements HasSchemas
         $this->cambio();
     }
 
-    /**
-     * Quién paga ese renglón. Nace según el convenio —lo que el seguro no
-     * cubre, del paciente— y acá se cambia (Mauricio, 23-dic-2026).
-     *
-     * Pasarlo al seguro sube lo que pone el seguro, también si había
-     * autorizado solo una parte o si el monto se escribió a mano.
-     */
-    public function quienLoPaga(string $lista, int $posicion, bool $elSeguro): void
-    {
-        $antes = in_array($lista, ['renglones', 'nuevos'], true) ? $this->loCalculadoDe($lista, $posicion) : [];
-
-        if ($antes === [] || ($antes['nocubre'] ?? false) !== $elSeguro) {
-            return;
-        }
-
-        $ponia = $this->loQuePoneElSeguro();
-        $this->escribir($lista, $posicion, 'lo_cubre', $elSeguro);
-        $this->cambio();
-
-        /* Ida y vuelta deja el mismo número: lo que sube al pasarlo es lo que baja al devolverlo. */
-        $total = NumeroDeFormulario::aDecimal($this->loCalculadoDe($lista, $posicion)['total'] ?? null) ?? Decimal::cero();
-        $debePoner = $elSeguro ? $ponia->sumar($total) : $ponia->restar($total);
-        $escrito = ($this->datos['cubre_el_seguro'] ?? null) !== null;
-
-        if ($escrito || ($elSeguro && $debePoner->mayorQue($this->loQuePoneElSeguro()))) {
-            $this->datos['cubre_el_seguro'] = $debePoner->esNegativo() ? '0.00' : $debePoner->redondeado(2);
-            $this->cambio();
-        }
-    }
-
     public function sumarUno(string $lista, int $posicion): void
     {
         $this->cambiarCantidad($lista, $posicion, 1);
@@ -255,10 +225,10 @@ class ModalDeFactura extends Component implements HasSchemas
     }
 
     /**
-     * Lo que se escribe manda. Si es más de lo que el seguro cubría, los
-     * renglones que hagan falta pasan a «Seguro», de arriba para abajo,
-     * hasta donde alcance (Mauricio, 23-dic-2026: «se puede editar a que
-     * lo pague todo el seguro»). Vacío, vuelve a lo calculado.
+     * Lo que se escribe manda, hasta el total de la factura; el resto es
+     * copago del paciente. Lo que un renglón diga que el seguro no cubre
+     * es solo un aviso (Mauricio, 24-dic-2026). Vacío, vuelve a lo
+     * calculado.
      */
     public function updatedSeguro(): void
     {
@@ -271,46 +241,6 @@ class ModalDeFactura extends Component implements HasSchemas
             : null;
 
         $this->cambio();
-
-        if ($escrito instanceof Decimal && ($this->calculo['recortado'] ?? false) === true) {
-            $this->pasarAlSeguro($escrito->restar($this->loQuePoneElSeguro()));
-        }
-    }
-
-    private function pasarAlSeguro(Decimal $faltan): void
-    {
-        foreach (['renglones', 'nuevos'] as $lista) {
-            foreach (array_keys($this->filas($lista)) as $posicion) {
-                $calculado = $this->loCalculadoDe($lista, $posicion);
-
-                if (! $faltan->mayorQue('0') || ($calculado['nocubre'] ?? false) !== true) {
-                    continue;
-                }
-
-                $this->escribir($lista, $posicion, 'lo_cubre', true);
-                $faltan = $faltan->restar(NumeroDeFormulario::aDecimal($calculado['total'] ?? null) ?? Decimal::cero());
-            }
-        }
-
-        $this->cambio();
-    }
-
-    private function loQuePoneElSeguro(): Decimal
-    {
-        return NumeroDeFormulario::aDecimal($this->calculo['seguro'] ?? null) ?? Decimal::cero();
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function loCalculadoDe(string $lista, int $posicion): array
-    {
-        $cargo = $this->filas($lista)[$posicion]['cargo_id'] ?? null;
-        $clave = $lista === 'nuevos' ? 'n'.$posicion : 'c'.(is_numeric($cargo) ? (int) $cargo : '');
-        $renglones = $this->calculo['renglones'] ?? null;
-        $suyo = is_array($renglones) ? ($renglones[$clave] ?? null) : null;
-
-        return is_array($suyo) ? $suyo : [];
     }
 
     // ── Guardar ───────────────────────────────────────────────────────
@@ -358,7 +288,7 @@ class ModalDeFactura extends Component implements HasSchemas
             'encontrados' => $encontrados,
             'noCubre'     => $convenio === null ? [] : app(CalculadoraDeCobertura::class)->cualesNoCubre(
                 $convenio,
-                array_column($encontrados, 'id'),
+                [...array_column($encontrados, 'id'), ...$this->losItems()],
                 $factura->emitida_en,
                 $factura->sede_id,
             ),
@@ -373,6 +303,19 @@ class ModalDeFactura extends Component implements HasSchemas
             'bancos'        => FormularioDeCorreccion::bancos(),
             'cifra'         => self::cifra(...),
         ]);
+    }
+
+    /**
+     * @return list<int> los ítems de los renglones, para avisar cuáles no cubre el seguro
+     */
+    private function losItems(): array
+    {
+        $ids = array_filter(
+            array_column([...$this->filas('renglones'), ...$this->filas('nuevos')], 'item_id'),
+            is_numeric(...),
+        );
+
+        return array_values(array_unique(array_map(intval(...), $ids)));
     }
 
     /**
@@ -522,12 +465,10 @@ class ModalDeFactura extends Component implements HasSchemas
             'isv'        => ($sumas['isv'] ?? $cero)->redondeado(2),
             'total'      => $resultado->total->redondeado(2),
             'seguro'     => $resultado->aCargoDelSeguro->redondeado(2),
-            'recortado'  => NumeroDeFormulario::aDecimal($this->datos['cubre_el_seguro'] ?? null)?->mayorQue($resultado->aCargoDelSeguro) === true,
+            'copago'     => $resultado->total->restar($resultado->aCargoDelSeguro)->redondeado(2),
             'saldo'      => $resultado->saldoDelPaciente->redondeado(2),
-            'no_cubre'   => ($resultado->noLoCubre ?? $cero)->redondeado(2),
             'ya_pago'    => ($resultado->yaPago ?? $cero)->redondeado(2),
             'cobrar'     => $resultado->faltaCobrar(),
-            'devolver'   => $resultado->hayQueDevolver()?->redondeado(2),
             'renglones'  => $renglones,
             'aplicados'  => $resultado->descuentos,
             'de_ley'     => $resultado->deLey,
@@ -560,7 +501,7 @@ class ModalDeFactura extends Component implements HasSchemas
         $this->cambio();
     }
 
-    private function escribir(string $lista, int $posicion, string $campo, string|bool $valor): void
+    private function escribir(string $lista, int $posicion, string $campo, string $valor): void
     {
         $filas = $this->filas($lista);
 
@@ -607,14 +548,10 @@ class ModalDeFactura extends Component implements HasSchemas
 
     private function avisarQueQuedo(ResultadoDeCorreccion $resultado): void
     {
-        $sobra = $resultado->hayQueDevolver();
-
         Notification::make()
             ->success()
             ->title('Factura '.$resultado->factura?->numero.' guardada')
-            ->body('Total: L '.self::cifra($resultado->total->redondeado(2)).'.'.($sobra === null
-                ? ''
-                : ' Al paciente le quedan L '.self::cifra($sobra->redondeado(2)).' a favor: hay que devolvérselos.'))
+            ->body('Total: L '.self::cifra($resultado->total->redondeado(2)).'.')
             ->send();
     }
 
