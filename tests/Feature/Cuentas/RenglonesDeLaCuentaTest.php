@@ -144,3 +144,23 @@ it('🔴 la cuenta se lee en orden alfabetico, sin tildes y con los numeros en o
     expect($cuenta->renglonesVivos()->map(fn (RenglonDeCuenta $renglon): string => $renglon->texto)->all())
         ->toBe(['ÁCIDO TRANEXAMICO', 'JERINGA 3CC', 'JERINGA 10CC', 'SUERO FISIOLOGICO']);
 })->note('Dirección, 7-dic-2026: «que se listen en orden alfabético, en la lista y al imprimir».');
+
+it('🔴 en una cuenta larga aparece todo lo que se cobra, tambien lo ultimo', function (): void {
+    $cuenta = unaCuentaConCargos();
+    $turno = User::factory()->create();
+
+    foreach (range(1, 230) as $numero) {
+        entrega($cuenta, $turno, '1.0000', 'PRODUCTO '.str_pad((string) $numero, 3, '0', STR_PAD_LEFT));
+    }
+
+    /* Lo que pasó en la cuenta 178: el cargo 231 sumaba y no se veía. */
+    entrega($cuenta, $turno, '1.0000', 'TEGADERM MEDIANO CON APOSITO');
+    entrega($cuenta, $turno, '1.0000', 'TEGADERM MEDIANO CON APOSITO');
+
+    $renglones = $cuenta->renglonesVivos();
+    $tegaderm = $renglones->first(fn (RenglonDeCuenta $renglon): bool => $renglon->texto === 'TEGADERM MEDIANO CON APOSITO');
+
+    expect($renglones)->toHaveCount(231)
+        ->and($tegaderm?->cantidad->redondeado(0))->toBe('2')
+        ->and($renglones->sum(fn (RenglonDeCuenta $renglon): int => $renglon->cuantasEntregas()))->toBe(232);
+})->note('La lista leía los primeros 200 cargos. Un tope callado en el documento que se revisa antes de cobrar hace que lo mismo se agregue tres veces.');

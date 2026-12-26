@@ -209,9 +209,15 @@ class Cuenta extends Model
      * documento que el paciente va a recibir, no el libro. El rastro
      * completo vive en «Cargos» y en la bitácora.
      *
+     * 🔴 SIN TOPE (26-dic-2026). Leía los primeros 200 cargos: en una
+     * hospitalización de 94 renglones lo nuevo se cobraba y no aparecía, y
+     * lo agregaron varias veces creyendo que no entraba. Esto es el
+     * documento de UNA cuenta; si algún día pesa, se pagina a la vista,
+     * nunca se corta callado.
+     *
      * @return Collection<int, RenglonDeCuenta>
      */
-    public function renglonesVivos(int $tope = 200): Collection
+    public function renglonesVivos(): Collection
     {
         return $this->cargos()
             /*
@@ -237,7 +243,6 @@ class Cuenta extends Model
              */
             ->where('politica_cargo', PoliticaCargo::Cobrable->value)
             ->orderBy('id')
-            ->limit($tope)
             ->get()
             /*
              * La llave lleva el descuento POR UNIDAD y no el total: el
