@@ -1,6 +1,6 @@
 # ADR-0010 — La factura de seguro se edita sobre sí misma
 
-**Estado:** Aceptado · ⏳ **temporal: hasta el 31 de diciembre de 2026, inclusive**
+**Estado:** Aceptado · ⏳ **temporal: hasta el 5 de enero de 2027, inclusive**
 **Fecha:** 2026-12-22 (reemplaza la versión del 21, con borradores)
 **Decididores:** Mauricio Cruz (Inversiones Olympo)
 **Excepción a:** CLAUDE.md §8.6.4 y §9.H4 (la factura emitida no se edita)
@@ -39,6 +39,8 @@ El Art. 41 del mismo acuerdo manda **anular** el documento emitido con errores, 
 ## El plazo
 
 Vive en `sihla.facturacion.edicion_hasta` y lo pregunta `PlazoDeEdicion`, en hora de Honduras. Lo usa la policy (el lápiz) y lo exige `EditorDeFactura` en cada operación.
+
+Era hasta el 31 de diciembre de 2026. El 1 de enero de 2027 Mauricio lo corrió al **5 de enero, inclusive**, porque en diciembre no alcanzaron a corregirlas todas. Editada en enero, la factura sigue siendo de diciembre en los reportes: el del mes y el de honorarios van por la fecha de la factura, y el de consumo por la del cargo, que no cambia.
 
 ## Para quitarlo del todo
 

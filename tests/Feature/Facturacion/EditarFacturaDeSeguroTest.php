@@ -36,6 +36,7 @@ use App\Services\EditorDeFactura;
 use App\Services\EmisorDeFactura;
 use App\Services\RegistradorDeAutorizacion;
 use App\Services\RegistradorDeCargo;
+use App\Services\ResumenDeFacturacion;
 use App\Support\FormularioDeCorreccion;
 use App\Support\PlazoDeEdicion;
 use Database\Seeders\DescuentosLegalesSeeder;
@@ -59,7 +60,7 @@ use Spatie\Permission\PermissionRegistrar;
  *   · es la MISMA factura: número, CAI, correlativo y fechas no cambian;
  *   · la factura, los cargos, la cuenta y el estante dicen lo mismo;
  *   · si algo falla no queda nada a medias;
- *   · solo las de seguro, y solo hasta el 31 de diciembre de 2026.
+ *   · solo las de seguro, y solo hasta el 5 de enero de 2027.
  *
  * ⚠️ Con la fecha fija: después del plazo estas pruebas tienen que seguir
  * corriendo.
@@ -622,15 +623,43 @@ it('🔴 antes de cambiarla queda guardado como estaba', function (): void {
 
 // ── El plazo ──────────────────────────────────────────────────────────
 
-it('🔴 vale hasta el ultimo segundo del 31 de diciembre, hora de Honduras', function (string $cuando, bool $abierto): void {
+it('🔴 vale hasta el ultimo segundo del 5 de enero, hora de Honduras', function (string $cuando, bool $abierto): void {
     $this->travelTo($cuando);
 
     expect(PlazoDeEdicion::abierto())->toBe($abierto);
 })->with([
-    ['2026-12-31T23:59:59-06:00', true],
-    ['2027-01-01T00:00:00-06:00', false],
-    'ya es 1 de enero en UTC, pero no acá' => ['2027-01-01T03:00:00+00:00', true],
+    ['2027-01-01T00:00:00-06:00', true],
+    ['2027-01-05T23:59:59-06:00', true],
+    ['2027-01-06T00:00:00-06:00', false],
+    'ya es 6 de enero en UTC, pero no acá' => ['2027-01-06T03:00:00+00:00', true],
 ]);
+
+it('🔴 editada en enero, la de diciembre sigue siendo de diciembre en los reportes', function (): void {
+    $cuenta = unaCuentaCon(unSeguroQueCubre('1.0000'));
+    conUnServicioDe($cuenta, '500.0000');
+    conUnServicioDe($cuenta, '300.0000');
+    ['factura' => $factura, 'quien' => $quien] = emitirParaEditar($cuenta);
+
+    $this->travelTo('2027-01-05 16:40:00');
+
+    editarLaFactura($factura, $quien, [
+        'renglones' => renglonesDeLaEdicion($factura, '500.00', ['cantidad' => '2', 'precio' => '200']),
+    ]);
+
+    $reporte = app(ResumenDeFacturacion::class);
+    $diciembre = $reporte->delPeriodo('2026-12-01', '2026-12-31');
+    $enero = $reporte->delPeriodo('2027-01-01', '2027-01-31');
+    $vivos = Cargo::query()->whereIn('id', $factura->refresh()->detalle()->pluck('cargo_id'))->get();
+
+    expect($factura->fecha_operacion->toDateString())->toBe('2026-12-21')
+        ->and($diciembre['facturado']['cuantas'])->toBe(1)
+        ->and($diciembre['facturado']['total'])->toBe('700.00')
+        ->and($enero['facturado']['cuantas'])->toBe(0)
+        ->and(Decimal::de($enero['facturado']['total'])->esCero())->toBeTrue()
+        ->and($vivos->every(fn (Cargo $cargo): bool => $cargo->fecha_operacion->toDateString() === '2026-12-21'))->toBeTrue();
+
+    quedaCuadrada($factura);
+});
 
 // ── Quién puede, y el modal ───────────────────────────────────────────
 
@@ -969,7 +998,7 @@ it('🔴 vencido el plazo no hay lapiz y el modal no abre ni guarda, ni para el 
     $escrita = comoEstaEscrita($factura);
     $abierto = Livewire::test(ModalDeFactura::class, ['factura' => $factura->id])->set('datos.cliente_nombre', 'OTRO');
 
-    $this->travelTo('2027-01-01 00:00:01');
+    $this->travelTo('2027-01-06 00:00:01');
 
     Livewire::test(ListFacturas::class)
         ->assertTableActionHidden('editar', $factura);

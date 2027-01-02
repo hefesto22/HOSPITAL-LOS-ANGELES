@@ -552,10 +552,14 @@ return [
          * siguiente no hay botón ni servicio que las edite. Las ya
          * editadas quedan como están.
          *
+         * Era hasta el 31-dic-2026; el 1-ene-2027 la corrió al 5 porque
+         * en diciembre no alcanzaron. Diciembre se declara después del 9
+         * (`dia_limite_anulacion`), y declarada ya no se edita igual.
+         *
          * Escrita acá y no en el `.env`: moverla es una decisión que
          * queda en un commit, no algo que cambie de un servidor a otro.
          */
-        'edicion_hasta' => '2026-12-31',
+        'edicion_hasta' => '2027-01-05',
 
         /*
          * ⚠️ LEYENDAS DE LA FACTURA — CONFIRMAR CON EL SAR.

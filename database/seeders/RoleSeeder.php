@@ -47,7 +47,7 @@ class RoleSeeder extends Seeder
         'bodega'           => 'Almacén central: entradas, traslados, conteos, ajustes con motivo. NO vende, no dispensa a paciente, no ve expediente.',
         'auditoria'        => 'Auditoría médica y de privacidad: lee bitácoras, revisa break-the-glass, audita glosas. NO escribe en expediente ni factura.',
         'reportes'         => 'Se SUMA a otro rol (ej. caja): Reporte del mes, Honorarios por médico y Consumo de productos, solo lectura. Para quien ayuda con cierres y planillas. NO cambia lo que su otro rol puede cargar ni en qué estantes trabaja.',
-        'editor_facturas'  => 'El usuario que corrige facturas de seguro ya emitidas, además del super administrador: ve las facturas y las edita, nada más. Lo asigna y lo ve solo el super administrador. Temporal, hasta el 31-dic-2026.',
+        'editor_facturas'  => 'El usuario que corrige facturas de seguro ya emitidas, además del super administrador: ve las facturas y las edita, nada más. Lo asigna y lo ve solo el super administrador. Temporal, hasta el 5-ene-2027.',
     ];
 
     public function run(): void
