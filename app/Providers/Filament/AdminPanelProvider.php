@@ -8,7 +8,9 @@ use App\Filament\Navegacion\GrupoDelMenu;
 use App\Filament\Navegacion\MenuLateral;
 use App\Filament\Pages\CuentasAbiertas;
 use App\Filament\Resources\Presupuestos\Pages\EditPresupuesto;
+use App\Filament\Resources\TurnosDeCaja\Pages\ListTurnosDeCaja;
 use App\Models\BrandingSetting;
+use App\Models\TurnoDeCaja;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -25,6 +27,7 @@ use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use Throwable;
@@ -68,6 +71,23 @@ class AdminPanelProvider extends PanelProvider
                 fn (): View => view('filament.forms.partials.estilos-buscador-de-la-cuenta'),
                 scopes: [CuentasAbiertas::class, EditPresupuesto::class],
             )
+            /*
+             * Los botones «Bien» y «Mal» de cada corte y sus ventanas
+             * (2-ene-2027): solo en «Turnos de caja».
+             */
+            ->renderHook(
+                PanelsRenderHook::HEAD_END,
+                fn (): View => view('filament.turnos.estilos'),
+                scopes: [ListTurnosDeCaja::class],
+            )
+            /*
+             * «Revisá tu cierre»: la franja roja arriba de cualquier
+             * pantalla, para quien tiene un corte marcado mal. La campana
+             * sola se pasa por alto.
+             */
+            ->renderHook(PanelsRenderHook::CONTENT_START, fn (): View => view('filament.turnos.por-corregir', [
+                'turnos' => TurnoDeCaja::porCorregirDe(Auth::id()),
+            ]))
             /*
              * ─────────────────────────────────────────────────────────
              * EL MENÚ VA EN ORDEN DE USO, NO ALFABÉTICO

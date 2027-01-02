@@ -8,6 +8,7 @@ use App\Domain\Enums\EstadoAbono;
 use App\Domain\Enums\EstadoFactura;
 use App\Domain\Enums\EstadoTurnoDeCaja;
 use App\Domain\Enums\FormaDePago;
+use App\Domain\Enums\RevisionDelCierre;
 use App\Domain\Enums\TipoDocumentoDeVenta;
 use App\Domain\ValueObjects\Decimal;
 use App\Models\Concerns\BelongsToSede;
@@ -16,6 +17,7 @@ use App\Traits\HasAuditFields;
 use Carbon\CarbonInterface;
 use Database\Factories\TurnoDeCajaFactory;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -55,6 +57,12 @@ use Illuminate\Support\Facades\DB;
  * @property numeric-string|null $tarjeta_esperada
  * @property numeric-string|null $tarjeta_pos
  * @property numeric-string|null $tarjeta_diferencia
+ * @property RevisionDelCierre|null $revision
+ * @property string|null $revision_nota
+ * @property int|null $revisado_por
+ * @property CarbonInterface|null $revisado_en
+ * @property int|null $corregido_por
+ * @property CarbonInterface|null $corregido_en
  * @property int|null $created_by
  * @property int|null $updated_by
  */
@@ -88,6 +96,12 @@ class TurnoDeCaja extends Model
         'tarjeta_esperada',
         'tarjeta_pos',
         'tarjeta_diferencia',
+        'revision',
+        'revision_nota',
+        'revisado_por',
+        'revisado_en',
+        'corregido_por',
+        'corregido_en',
     ];
 
     /**
@@ -101,6 +115,11 @@ class TurnoDeCaja extends Model
             'fecha_operacion' => 'date',
             'cerrado_en'      => 'datetime',
             'cerrado_por'     => 'integer',
+            'revision'        => RevisionDelCierre::class,
+            'revisado_por'    => 'integer',
+            'revisado_en'     => 'datetime',
+            'corregido_por'   => 'integer',
+            'corregido_en'    => 'datetime',
         ];
     }
 
@@ -135,11 +154,49 @@ class TurnoDeCaja extends Model
     }
 
     /**
+     * Quién de la administración dijo si el corte está bien o mal.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function revisadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'revisado_por');
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function corregidoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'corregido_por');
+    }
+
+    /**
      * @return HasMany<Abono, $this>
      */
     public function abonos(): HasMany
     {
         return $this->hasMany(Abono::class, 'turno_id');
+    }
+
+    /**
+     * Los cortes que la administración marcó mal y le toca corregir a
+     * esta persona. Lo pregunta cada página que abre, por eso va con su
+     * índice (`turnos_de_caja_por_corregir`) y sin nada más.
+     *
+     * @return Collection<int, self>
+     */
+    public static function porCorregirDe(int|string|null $usuario): Collection
+    {
+        if (! is_numeric($usuario)) {
+            return new Collection;
+        }
+
+        return self::query()
+            ->where('revision', RevisionDelCierre::Mal->value)
+            ->where('cerrado_por', (int) $usuario)
+            ->orderBy('id')
+            ->get();
     }
 
     // ── Lo que el arqueo necesita saber ───────────────────────────────

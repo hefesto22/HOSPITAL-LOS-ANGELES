@@ -218,6 +218,10 @@
             </div>
         </section>
 
+        @if ($arqueo['turno']->corregido_en !== null)
+            <p class="notas"><b>Cierre corregido</b> por {{ mb_strtoupper($arqueo['turno']->corregidoPor->name ?? '—') }} el {{ $arqueo['turno']->corregido_en->format('d/m/Y H:i') }}. Reemplaza la copia anterior.</p>
+        @endif
+
         @if (filled($arqueo['notas']))
             <p class="notas"><b>{{ $arqueo['pos'] !== null ? 'Qué pasó con el efectivo o el POS:' : 'Qué pasó con el efectivo:' }}</b> {{ $arqueo['notas'] }}</p>
         @endif

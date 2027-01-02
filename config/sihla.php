@@ -876,6 +876,24 @@ return [
 
         /*
          * ─────────────────────────────────────────────────────────────
+         * QUIÉN REVISA LOS CORTES (Mauricio, 2-ene-2027)
+         * ─────────────────────────────────────────────────────────────
+         *
+         * Estos roles —y el super administrador, sin estar acá— dicen en
+         * «Turnos de caja» si cada corte está bien o mal, y descargan los
+         * cierres en Excel. El que está mal lo corrige quien lo cerró.
+         */
+        'revisan_cierres' => ['direccion'],
+
+        /*
+         * Cuántos cierres caben en un Excel: son tres por día, así que
+         * 100 es un mes entero. Más que eso se baja en dos archivos, para
+         * que nadie espere la descarga un minuto.
+         */
+        'cierres_por_excel' => 100,
+
+        /*
+         * ─────────────────────────────────────────────────────────────
          * LOS DÍAS DE FIN DE SEMANA (Mauricio, 5-dic-2026)
          * ─────────────────────────────────────────────────────────────
          *

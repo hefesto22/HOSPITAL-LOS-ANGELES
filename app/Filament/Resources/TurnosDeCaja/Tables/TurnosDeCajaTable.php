@@ -4,67 +4,66 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\TurnosDeCaja\Tables;
 
-use App\Domain\Enums\EstadoTurnoDeCaja;
 use App\Domain\ValueObjects\Decimal;
 use App\Filament\Resources\TurnosDeCaja\Actions\CorregirFondoAction;
+use App\Filament\Resources\TurnosDeCaja\Pages\ListTurnosDeCaja;
 use App\Models\TurnoDeCaja;
-use Filament\Actions\Action;
-use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Table;
-use Illuminate\Contracts\View\View;
-use Illuminate\Support\Facades\Gate;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 
 class TurnosDeCajaTable
 {
     public static function configure(Table $table): Table
     {
+        $pagina = $table->getLivewire();
+
         return $table
             ->defaultSort('id', 'desc')
+            ->stackedOnMobile()
             /*
              * ─────────────────────────────────────────────────────────
-             * UN TURNO SE LEE COMO UN ARQUEO (12-oct-2026)
+             * UN TURNO SE LEE COMO UN ARQUEO (12-oct-2026, 2-ene-2027)
              * ─────────────────────────────────────────────────────────
              *
-             * Quién, cuándo, y si cuadró. La diferencia ya no es un
-             * «-20,00 HNL» que hay que interpretar: dice «Cuadró»,
-             * «Faltan L 20.00» o «Sobran L 5.00». Las horas dicen
-             * «Cerró 18:05» o «Sigue abierto», no «13:17 →».
+             * Cuándo, quién lo contó, si cuadró la gaveta y si cuadró el
+             * POS, y al final cómo está el corte: la administración lo
+             * dice ahí mismo con «Bien» o «Mal» (`RevisorDeCierres`).
              *
-             * Abiertos / No cuadraron son pestañas en «ListTurnosDeCaja».
+             * La diferencia no es un «-20,00 HNL» que hay que interpretar:
+             * dice «Cuadró», «Faltan L 20.00» o «Sobran L 5.00», y debajo
+             * va lo que explicó quien cerró.
+             *
+             * Las pestañas y las ventanas están en `ListTurnosDeCaja`.
              */
             ->columns([
-                TextColumn::make('nombre')
+                ViewColumn::make('nombre')
                     ->label('Turno')
-                    ->state(fn (TurnoDeCaja $record): string => filled($record->nombre) ? (string) $record->nombre : $record->numero)
-                    ->description(fn (TurnoDeCaja $record): ?string => filled($record->nombre) ? $record->numero : null)
-                    ->weight('medium')
+                    ->view('filament.turnos.turno')
                     ->searchable(['numero', 'nombre']),
 
                 /*
                  * Quién abrió y quién contó pueden ser personas distintas
-                 * (13-oct-2026): la administración abre y la cajera del
-                 * turno cierra. El que contó es el que responde por el
-                 * arqueo, así que va debajo cuando no es el mismo.
+                 * (13-oct-2026). El que contó responde por el arqueo y es
+                 * quien lo corrige, así que va primero.
                  */
-                TextColumn::make('usuario.name')
-                    ->label('Abrió')
-                    ->description(fn (TurnoDeCaja $record): ?string => self::quienCerro($record))
-                    ->searchable(),
-
-                TextColumn::make('abierto_en')
-                    ->label('Cuándo')
-                    ->dateTime('d/m/Y H:i')
-                    ->sortable()
-                    ->description(fn (TurnoDeCaja $record): string => self::cierre($record)),
+                TextColumn::make('cerradoPor.name')
+                    ->label('Lo cerró')
+                    ->wrap()
+                    ->placeholder('—')
+                    ->description(fn (TurnoDeCaja $record): ?string => self::quienAbrio($record))
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query
+                        ->whereHas('cerradoPor', fn (Builder $quien): Builder => $quien->where('name', 'ilike', "%{$search}%"))
+                        ->orWhereHas('usuario', fn (Builder $quien): Builder => $quien->where('name', 'ilike', "%{$search}%"))),
 
                 TextColumn::make('fondo_inicial')
                     ->label('Fondo')
                     ->formatStateUsing(fn (mixed $state): string => self::lempiras($state))
                     ->alignEnd()
-                    ->toggleable(),
+                    ->toggleable(isToggledHiddenByDefault: true),
 
                 /*
                  * Esperado y contado se escriben al cerrar. Con el turno
@@ -73,6 +72,7 @@ class TurnosDeCajaTable
                  */
                 TextColumn::make('efectivo_esperado')
                     ->label('Tenía que haber')
+                    ->wrapHeader()
                     ->formatStateUsing(fn (mixed $state): string => self::lempiras($state))
                     ->alignEnd()
                     ->placeholder('—'),
@@ -80,103 +80,96 @@ class TurnosDeCajaTable
                 TextColumn::make('efectivo_contado')
                     ->label('Se contó')
                     ->formatStateUsing(fn (mixed $state): string => self::lempiras($state))
+                    ->weight('semibold')
                     ->alignEnd()
                     ->placeholder('—'),
 
                 /*
-                 * 🔴 LA COLUMNA QUE JUSTIFICA LA PANTALLA.
+                 * 🔴 LAS COLUMNAS QUE JUSTIFICAN LA PANTALLA.
                  *
                  * Verde si cuadró, roja si falta, amarilla si sobra: un
                  * sobrante también es un error —casi siempre un vuelto
                  * mal dado— y esconderlo enseña a no reportarlo.
                  */
                 TextColumn::make('diferencia')
-                    ->label('Resultado')
-                    ->badge()
-                    ->formatStateUsing(fn (TurnoDeCaja $record): string => self::resultado($record))
-                    ->color(fn (TurnoDeCaja $record): string => self::colorDelResultado($record))
+                    ->label('Gaveta')
+                    ->wrap()
+                    ->extraCellAttributes(['class' => 'ct-celda'])
+                    ->weight('semibold')
+                    ->formatStateUsing(fn (TurnoDeCaja $record): string => self::resultado($record->diferencia))
+                    ->color(fn (TurnoDeCaja $record): string => self::colorDelResultado($record->diferencia))
                     ->placeholder('—')
-                    ->description(fn (TurnoDeCaja $record): ?string => $record->notas_cierre === null
-                        ? null
-                        : Str::limit($record->notas_cierre, 40))
-                    ->tooltip(fn (TurnoDeCaja $record): ?string => $record->notas_cierre),
+                    ->description(fn (TurnoDeCaja $record): ?string => self::noCuadra($record->diferencia) ? self::queExplico($record) : null)
+                    ->tooltip(fn (TurnoDeCaja $record): ?string => self::noCuadra($record->diferencia) ? $record->notas_cierre : null),
 
                 /*
-                 * El cierre del POS (8-dic-2026): el total del papel y,
-                 * debajo, si cuadró con lo cobrado con tarjeta. Los turnos
-                 * de antes no lo tienen.
+                 * El cierre del POS (8-dic-2026): si el total de su papel
+                 * cuadró con lo cobrado con tarjeta. Los turnos de antes
+                 * no lo tienen.
                  */
-                TextColumn::make('tarjeta_pos')
+                TextColumn::make('tarjeta_diferencia')
                     ->label('POS')
-                    ->formatStateUsing(fn (mixed $state): string => self::lempiras($state))
-                    ->description(fn (TurnoDeCaja $record): ?string => self::resultadoDelPos($record))
-                    ->alignEnd()
-                    ->placeholder('—'),
+                    ->wrap()
+                    ->extraCellAttributes(['class' => 'ct-celda'])
+                    ->weight('semibold')
+                    ->formatStateUsing(fn (TurnoDeCaja $record): string => self::resultado($record->tarjeta_diferencia))
+                    ->color(fn (TurnoDeCaja $record): string => self::colorDelResultado($record->tarjeta_diferencia))
+                    ->placeholder('—')
+                    ->description(fn (TurnoDeCaja $record): ?string => self::noCuadra($record->tarjeta_diferencia) && ! self::noCuadra($record->diferencia)
+                        ? self::queExplico($record)
+                        : null)
+                    ->tooltip(fn (TurnoDeCaja $record): ?string => $record->tarjeta_pos === null
+                        ? null
+                        : 'Su papel dice '.self::lempiras($record->tarjeta_pos).' y se cobró '.self::lempiras($record->tarjeta_esperada).' con tarjeta'),
 
-                TextColumn::make('estado')
-                    ->label('Estado')
-                    ->badge()
-                    ->formatStateUsing(fn (EstadoTurnoDeCaja $state): string => $state->etiqueta())
-                    ->color(fn (EstadoTurnoDeCaja $state): string => $state->color()),
+                ViewColumn::make('revision')
+                    ->label('¿Cómo está el corte?')
+                    ->view('filament.turnos.revision'),
             ])
+            ->emptyStateIcon(Heroicon::OutlinedCheckCircle)
+            ->emptyStateHeading(fn (ListTurnosDeCaja $livewire): string => match ($livewire->activeTab) {
+                'por_revisar'  => 'Todos los cortes están revisados',
+                'por_corregir' => 'No hay cortes por corregir',
+                'descuadrados' => 'Todos los turnos cuadraron',
+                default        => 'Todavía no hay turnos de caja',
+            })
+            ->toolbarActions($pagina instanceof ListTurnosDeCaja ? [$pagina->marcarBienLosQueCuadranAction()] : [])
             /*
-             * Mauricio, 4-dic-2026: «debe poder imprimirse el cierre de
-             * acá también», y el super administrador corrige el fondo
-             * que se olvidó escribir al abrir.
+             * El super administrador corrige el fondo que se olvidó
+             * escribir al abrir (4-dic-2026). Imprimir el cierre va en el
+             * turno, a la izquierda.
              */
             ->recordActions([
-                Action::make('imprimirCierre')
-                    ->label('Imprimir cierre')
-                    ->icon(Heroicon::OutlinedPrinter)
-                    ->color('gray')
-                    ->visible(fn (TurnoDeCaja $record): bool => $record->estado === EstadoTurnoDeCaja::Cerrado
-                        && Gate::allows('view', $record))
-                    ->modalHeading(fn (TurnoDeCaja $record): string => 'Cierre del '.$record->etiquetaCorta())
-                    ->modalIcon(Heroicon::OutlinedPrinter)
-                    ->modalIconColor('warning')
-                    ->modalWidth(Width::SevenExtraLarge)
-                    ->modalContent(fn (TurnoDeCaja $record): View => view('turnos.modal', ['turno' => $record]))
-                    ->modalSubmitAction(false)
-                    ->modalCancelActionLabel('Listo'),
-
-                CorregirFondoAction::make(),
+                CorregirFondoAction::make()->iconButton()->tooltip('Corregir el fondo'),
             ]);
     }
 
     /**
-     * «Cerró Rosa» cuando la que contó no es quien abrió; nada si es la
-     * misma persona o si sigue abierto.
+     * «Lo abrió Rosa», cuando la que abrió no es quien contó o cuando
+     * sigue abierto.
      */
-    private static function quienCerro(TurnoDeCaja $turno): ?string
+    private static function quienAbrio(TurnoDeCaja $turno): ?string
     {
-        if ($turno->cerrado_por === null || $turno->cerrado_por === $turno->usuario_id) {
-            return null;
-        }
-
-        return 'Cerró '.($turno->cerradoPor->name ?? 'otra persona');
+        return $turno->cerrado_por === $turno->usuario_id ? null : 'Lo abrió '.($turno->usuario->name ?? 'otra persona');
     }
 
-    /**
-     * «Cerró 18:05», «Cerró el 10/09 a las 07:12» o «Sigue abierto».
-     */
-    private static function cierre(TurnoDeCaja $turno): string
+    private static function queExplico(TurnoDeCaja $turno): ?string
     {
-        if ($turno->cerrado_en === null) {
-            return 'Sigue abierto';
-        }
-
-        return $turno->cerrado_en->isSameDay($turno->abierto_en)
-            ? 'Cerró '.$turno->cerrado_en->format('H:i')
-            : 'Cerró el '.$turno->cerrado_en->format('d/m').' a las '.$turno->cerrado_en->format('H:i');
+        return $turno->notas_cierre === null ? null : Str::limit($turno->notas_cierre, 45);
     }
 
-    private static function resultado(TurnoDeCaja $turno): string
+    private static function noCuadra(?string $diferencia): bool
     {
-        if ($turno->diferencia === null) {
+        return $diferencia !== null && ! Decimal::de($diferencia)->esCero();
+    }
+
+    private static function resultado(?string $diferencia): string
+    {
+        if ($diferencia === null) {
             return '—';
         }
 
-        $diferencia = Decimal::de($turno->diferencia);
+        $diferencia = Decimal::de($diferencia);
 
         if ($diferencia->esCero()) {
             return 'Cuadró';
@@ -184,33 +177,17 @@ class TurnosDeCajaTable
 
         $monto = $diferencia->esNegativo() ? Decimal::cero()->restar($diferencia) : $diferencia;
 
-        return ($diferencia->esNegativo() ? 'Faltan ' : 'Sobran ').self::lempiras($monto->redondeado(2));
+        /* Con espacios que no cortan: «Faltan L» en un renglón y «500.00» en otro se lee mal. */
+        return str_replace(' ', "\u{00A0}", ($diferencia->esNegativo() ? 'Faltan ' : 'Sobran ').self::lempiras($monto->redondeado(2)));
     }
 
-    private static function resultadoDelPos(TurnoDeCaja $turno): ?string
+    private static function colorDelResultado(?string $diferencia): string
     {
-        if ($turno->tarjeta_diferencia === null) {
-            return null;
-        }
-
-        $diferencia = Decimal::de($turno->tarjeta_diferencia);
-
-        if ($diferencia->esCero()) {
-            return 'Cuadró';
-        }
-
-        $monto = $diferencia->esNegativo() ? Decimal::cero()->restar($diferencia) : $diferencia;
-
-        return ($diferencia->esNegativo() ? 'Faltan ' : 'Sobran ').self::lempiras($monto->redondeado(2));
-    }
-
-    private static function colorDelResultado(TurnoDeCaja $turno): string
-    {
-        if ($turno->diferencia === null) {
+        if ($diferencia === null) {
             return 'gray';
         }
 
-        $diferencia = Decimal::de($turno->diferencia);
+        $diferencia = Decimal::de($diferencia);
 
         return match (true) {
             $diferencia->esCero()     => 'success',

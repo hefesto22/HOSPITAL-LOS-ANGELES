@@ -18,10 +18,10 @@ use Illuminate\Database\Eloquent\Builder;
 /**
  * Los turnos cerrados y sus arqueos.
  *
- * Es la pantalla de dirección, no la de la cajera: acá se ve quién cerró,
- * con cuánto, y —lo único que de verdad importa— **cuánto sobró o
- * faltó**. Un turno con diferencia distinta de cero lleva su explicación
- * escrita al lado, porque la base no lo deja cerrar sin ella.
+ * Es la pantalla de dirección: acá se ve quién cerró, con cuánto, y —lo
+ * único que de verdad importa— **cuánto sobró o faltó**, y se dice si el
+ * corte está bien o mal (2-ene-2027). La cajera entra a ver los turnos y
+ * a corregir el suyo cuando se lo marcan mal.
  *
  * Abrir y cerrar se hace en la pantalla de Caja, que es donde está la
  * persona con los billetes en la mano.
@@ -85,7 +85,7 @@ class TurnoDeCajaResource extends Resource
         /** @var Builder<TurnoDeCaja> $consulta */
         $consulta = parent::getEloquentQuery();
 
-        return $consulta->with(['usuario:id,name', 'cerradoPor:id,name']);
+        return $consulta->with(['usuario:id,name', 'cerradoPor:id,name', 'corregidoPor:id,name']);
     }
 
     public static function table(Table $table): Table

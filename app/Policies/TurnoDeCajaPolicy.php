@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
+use App\Domain\Enums\EstadoTurnoDeCaja;
+use App\Domain\Enums\RevisionDelCierre;
 use App\Models\TurnoDeCaja;
 use App\Models\User;
 use BezhanSalleh\FilamentShield\Support\Utils as ShieldUtils;
@@ -56,6 +58,36 @@ class TurnoDeCajaPolicy
     {
         /** @var User $authUser */
         return $authUser->hasRole(ShieldUtils::getSuperAdminName());
+    }
+
+    /**
+     * Revisar los cortes y descargarlos en Excel (2-ene-2027): los roles
+     * de `sihla.caja.revisan_cierres` y el super administrador.
+     */
+    public function revisar(AuthUser $authUser): bool
+    {
+        $roles = config('sihla.caja.revisan_cierres', []);
+        $roles = is_array($roles) ? array_values(array_filter($roles, 'is_string')) : [];
+
+        /** @var User $authUser */
+        return $authUser->can('ViewAny:TurnoDeCaja')
+            && $authUser->hasAnyRole([...$roles, ShieldUtils::getSuperAdminName()]);
+    }
+
+    /**
+     * Corregir un corte que la administración marcó mal: quien lo cerró,
+     * que es quien contó la plata. El super administrador también, para
+     * cuando esa persona ya no está.
+     */
+    public function corregirCierre(AuthUser $authUser, TurnoDeCaja $turnoDeCaja): bool
+    {
+        if ($turnoDeCaja->estado !== EstadoTurnoDeCaja::Cerrado || $turnoDeCaja->revision !== RevisionDelCierre::Mal) {
+            return false;
+        }
+
+        /** @var User $authUser */
+        return $turnoDeCaja->cerrado_por === $authUser->id
+            || $authUser->hasRole(ShieldUtils::getSuperAdminName());
     }
 
     /**

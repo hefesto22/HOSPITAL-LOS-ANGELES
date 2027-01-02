@@ -33,6 +33,38 @@ use App\Models\TurnoDeCaja;
  * El POS (8-dic-2026): el total de su cierre contra lo cobrado con
  * tarjeta, los dos congelados al cerrar. Los turnos cerrados antes de
  * esa fecha no lo tienen y el papel no lo muestra.
+ *
+ * @phpstan-type Arqueo array{
+ *     turno: TurnoDeCaja,
+ *     cerrado: bool,
+ *     abrio: string,
+ *     abiertoEn: string,
+ *     cerro: string|null,
+ *     cerradoEn: string|null,
+ *     fondo: string,
+ *     formas: list<array{etiqueta: string, monto: string}>,
+ *     cobrado: string,
+ *     esperado: string,
+ *     contado: string|null,
+ *     resultado: string|null,
+ *     cuadra: bool|null,
+ *     notas: string|null,
+ *     pos: string|null,
+ *     tarjeta: string,
+ *     cobrosConTarjeta: int,
+ *     posResultado: string|null,
+ *     posCuadra: bool|null,
+ *     facturas: int,
+ *     facturado: string,
+ *     seguros: string,
+ *     transferencias: list<array{banco: string, referencia: string|null, hora: string, paciente: string, recibo: string, monto: string}>,
+ *     transferido: string,
+ *     porBanco: array<string, string>,
+ *     mostrador: list<array{forma: string, hora: string, paciente: string, recibo: string, monto: string}>,
+ *     enMostrador: string,
+ *     anulados: list<array{recibo: string, paciente: string, monto: string, motivo: string|null}>,
+ *     recortado: bool,
+ * }
  */
 final class ArqueoDelTurno
 {
@@ -43,37 +75,7 @@ final class ArqueoDelTurno
     private const RECIBOS_EN_EL_PAPEL = 500;
 
     /**
-     * @return array{
-     *     turno: TurnoDeCaja,
-     *     cerrado: bool,
-     *     abrio: string,
-     *     abiertoEn: string,
-     *     cerro: string|null,
-     *     cerradoEn: string|null,
-     *     fondo: string,
-     *     formas: list<array{etiqueta: string, monto: string}>,
-     *     cobrado: string,
-     *     esperado: string,
-     *     contado: string|null,
-     *     resultado: string|null,
-     *     cuadra: bool|null,
-     *     notas: string|null,
-     *     pos: string|null,
-     *     tarjeta: string,
-     *     cobrosConTarjeta: int,
-     *     posResultado: string|null,
-     *     posCuadra: bool|null,
-     *     facturas: int,
-     *     facturado: string,
-     *     seguros: string,
-     *     transferencias: list<array{banco: string, referencia: string|null, hora: string, paciente: string, recibo: string, monto: string}>,
-     *     transferido: string,
-     *     porBanco: array<string, string>,
-     *     mostrador: list<array{forma: string, hora: string, paciente: string, recibo: string, monto: string}>,
-     *     enMostrador: string,
-     *     anulados: list<array{recibo: string, paciente: string, monto: string, motivo: string|null}>,
-     *     recortado: bool,
-     * }
+     * @return Arqueo
      */
     public static function de(TurnoDeCaja $turno): array
     {

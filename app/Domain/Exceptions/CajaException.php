@@ -245,4 +245,37 @@ final class CajaException extends SihlaException
             .'(un cobro que se registró en otra forma de pago, una tarjeta que no pasó…).'
         );
     }
+
+    /**
+     * Se revisa el corte, y un turno abierto todavía no lo tiene.
+     */
+    public static function elTurnoSigueAbierto(string $turno): self
+    {
+        return new self("El {$turno} sigue abierto: se revisa cuando lo cierren.");
+    }
+
+    public static function faltaDecirQueEstaMal(): self
+    {
+        return new self('Escribí qué está mal (al menos 10 letras): es lo que va a leer quien cerró el turno.');
+    }
+
+    public static function elCierreNoEstaPorCorregir(string $turno): self
+    {
+        return new self("El cierre del {$turno} no está marcado para corregir. Actualizá la pantalla.");
+    }
+
+    public static function noCorrigioNada(): self
+    {
+        return new self('No cambiaste nada. Corregí lo que se contó, el total del POS o la explicación.');
+    }
+
+    public static function laCorreccionExigeExplicacion(string $diferencia): self
+    {
+        return new self("Todavía hay una diferencia de L {$diferencia}. Escribí qué pasó (al menos 10 letras).");
+    }
+
+    public static function demasiadosCierresEnUnArchivo(int $hay, int $tope): self
+    {
+        return new self("En esas fechas hay {$hay} cierres y en un archivo caben {$tope}. Elegí menos días.");
+    }
 }
