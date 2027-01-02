@@ -220,7 +220,7 @@ it('🔴 el porcentaje general sin tocar no se anota y respeta el tope del event
         ->and($otro['fraccion']?->redondeado(4))->toBe('0.7000');
 })->note('Antes el 80 % que venía escrito se anotaba igual como autorización, y aplicado parejo sobre el total se llevaba puesto el tope: el seguro terminaba poniendo L 110.80 de un tope de L 50.');
 
-it('🔴 lo que el seguro no cubre lo paga el paciente, aunque se escriba 100 %', function (): void {
+it('🔴 escrito el 100 %, el seguro pone todo y al paciente no se le cobra nada', function (): void {
     $seguro = unSeguroQueCubre('1.0000');
     $seguro->update(['cubre_por_defecto' => false]);
 
@@ -230,16 +230,25 @@ it('🔴 lo que el seguro no cubre lo paga el paciente, aunque se escriba 100 %'
     /* Sin fila en la base del seguro y con «solo cubre lo declarado»: el renglón va al paciente. */
     expect($cuenta->refresh()->total_aseguradora)->toBe('0.00');
 
-    $autorizacion = autorizacionQueLeeLaCaja($cuenta, ['forma_autorizacion' => 'porcentaje', 'cobertura_autorizada' => '100']);
-    $reparto = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'porcentaje', 'cobertura_autorizada' => '100']);
+    foreach ([
+        ['forma_autorizacion' => 'porcentaje', 'cobertura_autorizada' => '100'],
+        ['forma_autorizacion' => 'monto', 'monto_autorizado' => '138.50'],
+    ] as $estado) {
+        $reparto = repartoQueVeLaCaja($cuenta, $estado);
+
+        expect(autorizacionQueLeeLaCaja($cuenta, $estado)['todo'] ?? null)->toBeTrue()
+            ->and($reparto['seguro']->valor())->toBe('138.50')
+            ->and($reparto['falta']->redondeado(2))->toBe('0.00');
+    }
+
+    /* Y sin tocar nada, lo que no cubre sigue siendo del paciente. */
+    $comoAbre = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'monto', 'monto_autorizado' => '0.00']);
     $conMonto = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'monto', 'monto_autorizado' => '500']);
 
-    expect($autorizacion['anotar'])->toBeFalse()
-        ->and($reparto['seguro']->valor())->toBe('0.00')
-        ->and($reparto['paciente']->valor())->toBe('138.50')
-        ->and($reparto['no_cubierto']->valor())->toBe('138.50')
+    expect($comoAbre['paciente']->valor())->toBe('138.50')
+        ->and($comoAbre['no_cubierto']->valor())->toBe('138.50')
         ->and($conMonto['seguro']->valor())->toBe('0.00');
-})->note('Mauricio, 6-dic-2026: lo que el seguro no cubre lo paga el cliente. Reemplaza la del 6-nov, cuando el 100 % escrito cubría la cuenta entera.');
+})->note('Mauricio, 1-ene-2027: «si dice que el Militar cubre el 100 %, no debería pedir nada». Lo que no cubre sigue yendo al paciente por defecto (23-dic-2026): esa cuenta ya no abre diciendo 100 %.');
 
 it('🔴 lo autorizado se aplica solo a lo que el seguro cubre; lo demás va entero al paciente', function (): void {
     $militar = seguroQueDecideAlFacturar();
@@ -264,9 +273,9 @@ it('🔴 lo autorizado se aplica solo a lo que el seguro cubre; lo demás va ent
     $unMonto = repartoQueVeLaCaja($cuenta, ['forma_autorizacion' => 'monto', 'monto_autorizado' => '500']);
 
     expect($todo['total']->valor())->toBe('138.50')
-        ->and($todo['no_cubierto']->valor())->toBe('38.50')
-        ->and($todo['seguro']->valor())->toBe('100.00')
-        ->and($todo['paciente']->valor())->toBe('38.50')
+        ->and($todo['seguro']->valor())->toBe('138.50')
+        ->and($todo['paciente']->valor())->toBe('0.00')
+        ->and($mitad['no_cubierto']->valor())->toBe('38.50')
         ->and($mitad['seguro']->valor())->toBe('50.00')
         ->and($mitad['paciente']->valor())->toBe('88.50')
         ->and($unMonto['seguro']->valor())->toBe('100.00')

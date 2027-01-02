@@ -294,3 +294,41 @@ it('🔴 corregir un recibo trae su referencia y no lo cuenta como repetido', fu
 
     expect($nuevo->medios->sole()->referencia)->toBe('550938115');
 });
+
+it('🔴 con algo que el seguro no cubre no abre diciendo 100 %, y con 100 % emite sin pedir pago', function (): void {
+    $militar = unSeguroQueCubre('1.0000');
+    $militar->update(['cubre_por_defecto' => false]);
+    ['cuenta' => $cuenta] = unaCuentaPorCobrar($militar);
+
+    $modal = elModalDeFacturar($cuenta)
+        ->assertSet('mountedActions.0.data.forma_autorizacion', 'monto')
+        ->assertSet('mountedActions.0.data.monto_autorizado', '0.00')
+        ->assertMountedActionModalSee(['Nada de esta cuenta lo cubre el seguro.', 'No lo cubre el seguro', 'Lo paga todo el seguro', 'Cobrar L 1,000.00 y emitir']);
+
+    $modal->set('mountedActions.0.data.cobertura_autorizada', '100')
+        ->set('mountedActions.0.data.forma_autorizacion', 'porcentaje')
+        ->assertMountedActionModalSee(['L 1,000.00 queda a crédito', 'No le toca pagar nada.', 'COPAGO: L 0.00 · REEMBOLSO: L 1,000.00', 'Emitir la factura'])
+        ->assertMountedActionModalDontSee(['Lo paga todo el seguro', 'No lo cubre el seguro'])
+        ->call('callMountedAction')
+        ->assertHasNoErrors()
+        ->assertSet('mountedActions.0.name', 'verFactura');
+
+    $factura = Factura::query()->where('cuenta_id', $cuenta->id)->sole();
+
+    expect($factura->a_cargo_del_seguro)->toBe('1000.00')
+        ->and($factura->comentarios)->toContain('COPAGO: L 0.00 · REEMBOLSO: L 1,000.00')
+        ->and(Abono::query()->where('cuenta_id', $cuenta->id)->exists())->toBeFalse();
+});
+
+it('con todo cubierto al 100 % abre en 100 % y no pide pago', function (): void {
+    ['cuenta' => $cuenta] = unaCuentaPorCobrar(unSeguroQueCubre('1.0000'));
+
+    elModalDeFacturar($cuenta)
+        ->assertSet('mountedActions.0.data.forma_autorizacion', 'porcentaje')
+        ->assertSet('mountedActions.0.data.cobertura_autorizada', '100')
+        ->assertMountedActionModalSee(['No le toca pagar nada.', 'Emitir la factura'])
+        ->call('callMountedAction')
+        ->assertSet('mountedActions.0.name', 'verFactura');
+
+    expect(Abono::query()->where('cuenta_id', $cuenta->id)->exists())->toBeFalse();
+});

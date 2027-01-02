@@ -289,6 +289,9 @@
                             <span class="fct-ambar">El paciente paga hoy</span>
                             <strong class="fct-grande fct-num">{{ $faltaTexto }}</strong>
                             <small>{{ $notaDelPaciente }}</small>
+                            @if ($puedePagarTodo)
+                                <button type="button" class="fct-enlace fct-izquierda" x-on:click="poner('cobertura_autorizada', '100'); poner('forma_autorizacion', 'porcentaje', true)">Lo paga todo el seguro</button>
+                            @endif
                         </div>
                     </div>
                     @unless ($porDecidir)

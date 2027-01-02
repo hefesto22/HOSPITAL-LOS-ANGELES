@@ -4799,7 +4799,7 @@ class CuentasAbiertas extends Page
             'llevaPoliza'         => $this->llevaPolizaAlFacturar(),
             'numerosDelSeguro'    => NumeroDelSeguro::opciones(),
 
-            'renglones'    => $this->renglonesAlFacturar($cuenta, $detallada),
+            'renglones'    => $this->renglonesAlFacturar($cuenta, $detallada, ! $reparto['paciente']->esCero() || $reparto['por_decidir']),
             'tienePaquete' => $tienePaquete,
             'detallada'    => $detallada,
             'totales'      => self::totalesAlFacturar($cuenta),
@@ -4808,6 +4808,7 @@ class CuentasAbiertas extends Page
 
             'seguro'              => $conSeguro ? $convenio->nombre : null,
             'porDecidir'          => $reparto['por_decidir'],
+            'puedePagarTodo'      => $conSeguro && ! $reparto['por_decidir'] && ! $reparto['paciente']->esCero() && ! $reparto['no_cubierto']->esCero(),
             'porMonto'            => $porMonto,
             'delSeguroSinFormato' => $reparto['por_decidir'] ? '' : $reparto['seguro']->cantidad()->redondeado(2),
             'notaDelSeguro'       => $this->notaDelSeguro($cuenta, $reparto, $estado),
@@ -4831,13 +4832,13 @@ class CuentasAbiertas extends Page
      * emisor; el total no cambia.
      *
      * Con seguro, el que el seguro no cubre lo dice (6-dic-2026): lo paga
-     * el paciente entero.
+     * el paciente entero. Si el seguro puso el 100 %, no se dice: ya no es así.
      *
      * @return list<array{cantidad: string, texto: string, importe: string, noCubre: bool, titulo: bool}>
      */
-    private function renglonesAlFacturar(Cuenta $cuenta, bool $detallada): array
+    private function renglonesAlFacturar(Cuenta $cuenta, bool $detallada, bool $elPacientePone = true): array
     {
-        $conSeguro = $cuenta->convenio->tipo->pagaUnTercero();
+        $conSeguro = $elPacientePone && $cuenta->convenio->tipo->pagaUnTercero();
         $cantidad = static fn (Decimal $cuantos): string => rtrim(rtrim($cuantos->redondeado(4), '0'), '.');
         $renglones = [];
 
@@ -4922,7 +4923,9 @@ class CuentasAbiertas extends Page
         }
 
         if ($reparto['seguro']->esCero()) {
-            return 'No pone nada en esta cuenta.';
+            return ! $reparto['no_cubierto']->esCero() && ! $reparto['total']->mayorQue($reparto['no_cubierto'])
+                ? 'Nada de esta cuenta lo cubre el seguro.'
+                : 'No pone nada en esta cuenta.';
         }
 
         $aprobado = $this->autorizacionDelFormulario($cuenta, $estado)['monto'];
@@ -5364,6 +5367,26 @@ class CuentasAbiertas extends Page
     }
 
     /**
+     * ¿El modal abre diciendo lempiras y no el porcentaje?
+     *
+     * Cuando el convenio cubre el 100 % pero en ESTA cuenta el paciente
+     * debe algo —renglones que el seguro no cubre, o el tope del evento—,
+     * decir «100 %» y cobrarle al paciente se contradice. Ahí abre con lo
+     * que el seguro pone de verdad. También cuando ya se anotó un monto.
+     */
+    private function abreEnLempiras(): bool
+    {
+        $cuenta = $this->cuentaFacturando();
+
+        if (! $cuenta instanceof Cuenta) {
+            return false;
+        }
+
+        return $cuenta->monto_autorizado !== null
+            || ($this->coberturaPropuesta() === '100' && ! $cuenta->saldoDelPaciente()->esCero());
+    }
+
+    /**
      * ¿La cuenta que se factura la paga en parte un tercero? Es lo que
      * decide si aparece lo que autorizó el seguro.
      */
@@ -5389,20 +5412,31 @@ class CuentasAbiertas extends Page
      *     Aunque haya renglones que el seguro no cubre (6-dic-2026): lo
      *     escrito se aplica solo a lo que cubre, y lo que no cubre lo paga
      *     el paciente —ver `Cuenta::repartir()`—. Los cargos ya dicen eso
-     *     mismo. (Del 6-nov al 6-dic se anotaba, para que «cubre 100 %»
-     *     cubriera la cuenta entera; Mauricio lo cambió.)
+     *     mismo.
      *   · Lo mismo que la cuenta ya tiene anotado: volver a anotarlo solo
      *     cambiaría quién figura como el que lo autorizó.
      *   · El campo vacío. Si el convenio decide la cobertura al facturar,
      *     el campo es obligatorio y no se llega a emitir así.
+     *   · El monto que el seguro ya pone según los cargos: es el que trae
+     *     puesto el modal cuando hay algo que no cubre.
+     *
+     * 🔴 100 % ES TODO (Mauricio, 1-ene-2027: «si dice que el Militar cubre
+     * el 100 %, no debería pedir nada»). Escrito el 100 %, o el total de la
+     * cuenta en lempiras, el seguro pone también lo que no cubre y el
+     * paciente no paga. `todo` lo anota hasta el total. Para que lo que no
+     * cubre siga siendo del paciente por defecto (23-dic-2026), esa cuenta
+     * no abre diciendo 100 %: ver `abreEnLempiras()`.
      *
      * @param array<string, mixed> $estado
      *
-     * @return array{anotar: bool, fraccion: Decimal|null, monto: Monto|null}
+     * @return array{anotar: bool, fraccion: Decimal|null, monto: Monto|null, todo: bool}
      */
     private function autorizacionDelFormulario(Cuenta $cuenta, array $estado): array
     {
-        $nada = ['anotar' => false, 'fraccion' => null, 'monto' => null];
+        $nada = ['anotar' => false, 'fraccion' => null, 'monto' => null, 'todo' => false];
+        $total = Monto::de($cuenta->total);
+        $todo = ['anotar' => true, 'fraccion' => null, 'monto' => $total, 'todo' => true];
+        $hayQueNoCubre = ! $this->noCubiertoDe($cuenta)->sumar($this->noCubiertoAdentroDe($cuenta))->esCero();
 
         if (! $cuenta->convenio->tipo->pagaUnTercero()) {
             return $nada;
@@ -5421,7 +5455,17 @@ class CuentasAbiertas extends Page
                 return $nada;
             }
 
-            return ['anotar' => true, 'fraccion' => null, 'monto' => $monto];
+            if ($cuenta->monto_autorizado === null
+                && ($cuenta->cobertura_autorizada !== null || ! $cuenta->convenio->decideLaCoberturaAlFacturar())
+                && $cuenta->saldoDeLaAseguradora()->igualA($monto)) {
+                return $nada;
+            }
+
+            if ($hayQueNoCubre && $monto->igualA($total)) {
+                return $todo;
+            }
+
+            return ['anotar' => true, 'fraccion' => null, 'monto' => $monto, 'todo' => false];
         }
 
         $porcentaje = NumeroDeFormulario::aDecimal($estado['cobertura_autorizada'] ?? null);
@@ -5437,6 +5481,11 @@ class CuentasAbiertas extends Page
          * «0.50» y el seguro termine cubriendo cincuenta veces la cuenta.
          */
         $fraccion = Decimal::de($porcentaje->entre('100')->redondeado(4));
+        $esTodo = $fraccion->igualA('1');
+
+        if ($esTodo && $hayQueNoCubre) {
+            return $cuenta->saldoDelPaciente()->esCero() ? $nada : $todo;
+        }
 
         if ($cuenta->monto_autorizado === null && $cuenta->cobertura_autorizada !== null
             && Decimal::de($cuenta->cobertura_autorizada)->igualA($fraccion)) {
@@ -5445,11 +5494,13 @@ class CuentasAbiertas extends Page
 
         $general = $cuenta->convenio->coberturaGeneral();
 
-        if (! $cuenta->tieneAutorizacionPropia() && $general instanceof Decimal && $general->igualA($fraccion)) {
+        /* Con el 100 % general y un tope del evento que dejó algo al paciente, el 100 % escrito se anota. */
+        if (! $cuenta->tieneAutorizacionPropia() && $general instanceof Decimal && $general->igualA($fraccion)
+            && (! $esTodo || $cuenta->saldoDelPaciente()->esCero())) {
             return $nada;
         }
 
-        return ['anotar' => true, 'fraccion' => $fraccion, 'monto' => null];
+        return ['anotar' => true, 'fraccion' => $fraccion, 'monto' => null, 'todo' => false];
     }
 
     /**
@@ -5508,9 +5559,11 @@ class CuentasAbiertas extends Page
 
         $adentro = $this->noCubiertoAdentroDe($cuenta);
 
-        $reparto = $autorizacion['anotar']
-            ? $cuenta->repartoConLaAutorizacion($autorizacion['fraccion'], $autorizacion['monto'], $adentro)
-            : ['aseguradora' => $cuenta->saldoDeLaAseguradora(), 'paciente' => $cuenta->saldoDelPaciente()];
+        $reparto = match (true) {
+            $autorizacion['todo']   => ['aseguradora' => Monto::de($cuenta->total), 'paciente' => Monto::cero()],
+            $autorizacion['anotar'] => $cuenta->repartoConLaAutorizacion($autorizacion['fraccion'], $autorizacion['monto'], $adentro),
+            default                 => ['aseguradora' => $cuenta->saldoDeLaAseguradora(), 'paciente' => $cuenta->saldoDelPaciente()],
+        };
 
         $abonado = $this->abonadoAlFacturar[$cuenta->id] ??= $cuenta->abonado();
 
@@ -5617,6 +5670,7 @@ class CuentasAbiertas extends Page
                 fraccion: $autorizacion['fraccion'],
                 monto: $autorizacion['monto'],
                 quien: Auth::user() instanceof User ? Auth::user() : null,
+                hastaElTotal: $autorizacion['todo'],
             );
 
             return true;
@@ -5752,9 +5806,7 @@ class CuentasAbiertas extends Page
                  * «lo negó».
                  */
                 Hidden::make('forma_autorizacion')
-                    ->default(fn (): string => $this->cuentaFacturando()?->monto_autorizado !== null
-                        ? self::AUTORIZA_UN_MONTO
-                        : self::AUTORIZA_UN_PORCENTAJE)
+                    ->default(fn (): string => $this->abreEnLempiras() ? self::AUTORIZA_UN_MONTO : self::AUTORIZA_UN_PORCENTAJE)
                     ->visible(fn (): bool => $this->pagaUnTerceroAlFacturar()),
 
                 Hidden::make('cobertura_autorizada')
@@ -5771,7 +5823,8 @@ class CuentasAbiertas extends Page
                         && $get('forma_autorizacion') !== self::AUTORIZA_UN_MONTO),
 
                 Hidden::make('monto_autorizado')
-                    ->default(fn (): ?string => $this->cuentaFacturando()?->monto_autorizado)
+                    ->default(fn (): ?string => $this->cuentaFacturando()->monto_autorizado
+                        ?? ($this->abreEnLempiras() ? $this->cuentaFacturando()?->saldoDeLaAseguradora()->valor() : null))
                     ->required()
                     ->rules([fn (): Closure => function (string $atributo, mixed $valor, Closure $falla): void {
                         $monto = NumeroDeFormulario::aDecimal($valor);
