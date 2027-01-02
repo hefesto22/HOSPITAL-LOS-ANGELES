@@ -1,9 +1,13 @@
 {{--
     El modal de facturar (Mauricio, 1-ene-2027).
 
-    A la izquierda el papel, como va a salir: ahí mismo se cambia el
-    cliente, la póliza, la nota y si la cirugía va detallada. A la derecha
-    solo lo que hay que tocar para cobrar.
+    🔴 LO BLANCO SE MIRA, LO OSCURO SE TOCA (Mauricio, 1-ene-2027: «más
+    visible y entendible… ya que la usan en modo oscuro, que sepan que
+    tienen que presionar ahí»). El papel es solo la vista de cómo va a
+    salir: ningún botón ni campo va adentro. Lo que se decide —a nombre de
+    quién, el número del carné, detallar la cirugía, la nota— va alrededor,
+    con los mismos botones que «¿Cómo paga?»: lo elegido queda en ámbar.
+    A la derecha, solo lo que hay que tocar para cobrar.
 
       · Efectivo, tarjeta, transferencia o mixto, a un toque. En el mixto se
         escribe una parte y la otra se calcula sola.
@@ -33,7 +37,15 @@
         fijos: {{ \Illuminate\Support\Js::from($bancosFijos) }},
         conSeguro: {{ \Illuminate\Support\Js::from($seguro !== null) }},
         exigeDocumento: {{ \Illuminate\Support\Js::from($exigeDocumento) }},
-        propuestoConDocumento: {{ \Illuminate\Support\Js::from($cliente['documento'] !== null) }},
+        eligeCliente: {{ \Illuminate\Support\Js::from($puedeCambiarCliente) }},
+        paciente: {{ \Illuminate\Support\Js::from($pacienteAFacturar) }},
+        documentos: {{ \Illuminate\Support\Js::from($tiposDeDocumento) }},
+        numeros: {{ \Illuminate\Support\Js::from($numerosDelSeguro) }},
+        quien: {{ \Illuminate\Support\Js::from($soloIdentificado ? 'paciente' : 'final') }},
+        nombre: '',
+        documento: '',
+        direccion: '',
+        esPasaporte: false,
         falta: 0,
         paso: 'cobro',
         modo: 'efectivo',
@@ -93,14 +105,40 @@
         vuelto() { return this.centavos(this.recibe) - this.parte('efectivo') },
         otroMonto() { const r = this.centavos(this.recibe); return r && r !== this.parte('efectivo') && ! this.billetes().includes(r) ? this.recibe : '' },
 
+        ponerQuien(quien) {
+            this.quien = quien;
+            this.mandarCliente();
+            if (this.pideDocumento()) this.ir(quien === 'otro' ? 'cliente' : 'documento');
+        },
+        pideDocumento() { return this.quien === 'otro' || (this.quien === 'paciente' && ! this.paciente.numero) },
+        numeroDelCliente() { return this.pideDocumento() ? this.documento.replace(/[\s.-]/g, '').toUpperCase() : this.paciente.numero },
+        tipoDelCliente() {
+            if (! this.pideDocumento()) return this.paciente.tipo;
+            const numero = this.numeroDelCliente();
+            return this.esPasaporte || /[A-Z]/.test(numero) ? 'pasaporte' : (numero.length === 13 ? 'dni' : 'rtn');
+        },
+        documentoCorto() { const n = this.numeroDelCliente(); return this.pideDocumento() && n !== '' && this.tipoDelCliente() !== 'pasaporte' && n.length < 13 },
+        nombreDelCliente() { return this.quien === 'final' ? 'CONSUMIDOR FINAL' : ((this.quien === 'paciente' ? this.paciente.nombre : this.nombre).trim().toUpperCase() || '—') },
+        documentoDelCliente() { return this.quien !== 'final' && this.numeroDelCliente() ? (this.documentos[this.tipoDelCliente()] ?? 'Documento') + ' ' + this.numeroDelCliente() : '' },
+        mandarCliente() {
+            if (! this.eligeCliente) return;
+            const numero = this.quien === 'final' ? null : this.numeroDelCliente();
+            this.poner('otro_cliente', this.quien !== 'final');
+            this.poner('cliente_nombre', this.quien === 'paciente' ? this.paciente.nombre : this.nombre);
+            this.poner('cliente_documento', numero || null);
+            this.poner('cliente_documento_tipo', numero ? this.tipoDelCliente() : null);
+            this.poner('cliente_direccion', this.quien === 'otro' ? this.direccion : null);
+        },
+
         queFalta() {
             const vacio = (valor) => String(valor ?? '').trim() === '';
             if (this.conSeguro && vacio(this.dato(this.dato('forma_autorizacion') === 'monto' ? 'monto_autorizado' : 'cobertura_autorizada'))) {
                 return ['Escribí cuánto cubre el seguro', 'cubre'];
             }
-            if (this.dato('otro_cliente') && vacio(this.dato('cliente_nombre'))) return ['Falta el nombre del cliente', 'cliente'];
-            if (this.exigeDocumento && (this.dato('otro_cliente') ? vacio(this.dato('cliente_documento')) : ! this.propuestoConDocumento)) {
-                return ['Falta el RTN o la identidad del cliente', 'documento'];
+            if (this.eligeCliente && this.quien !== 'final') {
+                if (this.nombreDelCliente() === '—') return ['Falta el nombre del cliente', 'cliente'];
+                if (this.exigeDocumento && ! this.numeroDelCliente()) return ['Falta el RTN o la identidad del cliente', 'documento'];
+                if (this.documentoCorto()) return ['El RTN lleva 14 números y la identidad 13', 'documento'];
             }
             if (this.falta <= 0) return null;
             const formas = this.formas();
@@ -115,7 +153,6 @@
             return null;
         },
         ir(campo) {
-            if (campo === 'documento' && ! this.dato('otro_cliente')) this.poner('otro_cliente', true);
             const poner = () => this.$root.querySelector('[data-campo=' + campo + ']')?.focus();
             poner();
             this.$nextTick(poner);
@@ -152,6 +189,7 @@
             if (this.enviando) return;
             this.enviando = true;
             try {
+                this.mandarCliente();
                 this.poner('medios', this.medios());
                 await this.$wire.callMountedAction();
             } finally {
@@ -170,102 +208,115 @@
     @endif
 
     <div class="fct-cuerpo">
-        {{-- ── El papel ──────────────────────────────────────────────── --}}
-        <section class="fct-papel" aria-label="Así sale la factura">
-            <header class="fct-membrete">
-                @if ($logo)
-                    <img src="{{ $logo }}" alt="{{ $hospital }}">
-                @else
-                    <strong>{{ $hospital }}</strong>
-                @endif
-                <span>Factura</span>
-            </header>
-
-            <div class="fct-cliente" x-show="! dato('otro_cliente')">
-                <div>
-                    <small>Cliente</small>
-                    <strong>{{ $cliente['nombre'] }}</strong>
-                    @if ($cliente['documento'])
-                        <span class="fct-num">{{ $cliente['documento'] }}</span>
+        <div class="fct-izquierdo">
+            @if ($puedeCambiarCliente)
+                <div class="fct-pregunta">
+                    <h3>¿A nombre de quién sale la factura?</h3>
+                    <div class="fct-quien" role="group" aria-label="A nombre de quién sale la factura">
+                        <button type="button" class="fct-modo" @disabled($soloIdentificado) x-bind:aria-pressed="quien === 'final'" x-on:click="ponerQuien('final')">Consumidor final</button>
+                        <button type="button" class="fct-modo" x-bind:aria-pressed="quien === 'paciente'" x-on:click="ponerQuien('paciente')">El paciente</button>
+                        <button type="button" class="fct-modo" x-bind:aria-pressed="quien === 'otro'" x-on:click="ponerQuien('otro')">Otra persona</button>
+                    </div>
+                    @if ($soloIdentificado)
+                        <small>Desde L 10,000 la factura lleva los datos del cliente.</small>
                     @endif
-                    @if ($cliente['falta'])
+                    <div class="fct-datos" x-show="pideDocumento()" x-cloak>
+                        <input type="text" data-campo="cliente" class="fct-campo fct-may" maxlength="200" placeholder="Persona o empresa" aria-label="Nombre de la persona o empresa" autocomplete="off" x-show="quien === 'otro'" x-bind:class="! nombre.trim() && 'fct-vacio'" x-model="nombre" x-on:change="mandarCliente()">
+                        <input type="text" data-campo="documento" class="fct-campo fct-may fct-num" maxlength="24" placeholder="RTN o identidad" aria-label="RTN o identidad" autocomplete="off" x-model="documento" x-on:change="mandarCliente()">
+                    </div>
+                    <small class="fct-ambar" x-show="documentoCorto()" x-cloak>
+                        El RTN lleva 14 números y la identidad 13.
+                        <button type="button" class="fct-enlace" x-on:click="esPasaporte = true; mandarCliente()">Es pasaporte</button>
+                    </small>
+                    <input type="text" class="fct-campo fct-may" maxlength="250" placeholder="Dirección (opcional)" aria-label="Dirección" autocomplete="off" x-show="quien === 'otro'" x-cloak x-model="direccion" x-on:change="mandarCliente()">
+                </div>
+            @endif
+
+            @if ($llevaPoliza)
+                <div class="fct-pregunta">
+                    <h3>¿Qué número trae el carné?</h3>
+                    <div class="fct-carne" role="group" aria-label="Qué número trae el carné">
+                        @foreach ($numerosDelSeguro as $valor => $nombre)
+                            <button type="button" class="fct-modo" x-bind:aria-pressed="dato('poliza_tipo') === '{{ $valor }}'" x-on:click="poner('poliza_tipo', '{{ $valor }}'); ir('poliza')">{{ $nombre }}</button>
+                        @endforeach
+                    </div>
+                    <input type="text" data-campo="poliza" class="fct-campo fct-may fct-num" maxlength="40" wire:model="{{ $ruta }}.poliza" placeholder="Escribí el número" aria-label="Número de póliza o de serie" autocomplete="off" x-bind:class="! String(dato('poliza') ?? '').trim() && 'fct-vacio'">
+                </div>
+            @endif
+
+            {{-- ── El papel: se mira, no se toca ────────────────────── --}}
+            <section class="fct-papel" aria-label="Así sale la factura">
+                <header class="fct-membrete">
+                    @if ($logo)
+                        <img src="{{ $logo }}" alt="{{ $hospital }}">
+                    @else
+                        <strong>{{ $hospital }}</strong>
+                    @endif
+                    <span>Factura</span>
+                </header>
+
+                <div class="fct-parte-del-papel">
+                    <div>
+                        <small>Cliente</small>
+                        <strong @if ($puedeCambiarCliente) x-text="nombreDelCliente()" @endif>{{ $cliente['nombre'] }}</strong>
+                    </div>
+                    <span class="fct-num" @if ($puedeCambiarCliente) x-text="documentoDelCliente()" @endif>{{ $cliente['documento'] }}</span>
+                    @if ($cliente['falta'] && ! $puedeCambiarCliente)
                         <span class="fct-rojo">{{ $cliente['falta'] }}</span>
                     @endif
                 </div>
-                @if ($puedeCambiarCliente)
-                    <button type="button" class="fct-pildora" x-on:click="poner('otro_cliente', true); ir('cliente')">A nombre de alguien</button>
-                @endif
-            </div>
 
-            @if ($puedeCambiarCliente)
-                <div class="fct-otro" x-show="dato('otro_cliente')" x-cloak>
-                    <div class="fct-entre">
-                        <small>Cliente</small>
-                        <button type="button" class="fct-enlace" x-on:click="poner('otro_cliente', false)">Dejarlo como estaba</button>
+                <div class="fct-parte-del-papel">
+                    <div>
+                        <small>Paciente</small>
+                        <span>{{ $paciente }}</span>
                     </div>
-                    <input type="text" data-campo="cliente" class="fct-hoja fct-may" maxlength="200" wire:model="{{ $ruta }}.cliente_nombre" placeholder="NOMBRE O EMPRESA" aria-label="Nombre del cliente">
-                    <div class="fct-dos">
-                        <select class="fct-hoja" wire:model="{{ $ruta }}.cliente_documento_tipo" aria-label="Documento">
-                            <option value="">Documento</option>
-                            @foreach ($tiposDeDocumento as $valor => $nombre)
-                                <option value="{{ $valor }}">{{ $nombre }}</option>
-                            @endforeach
-                        </select>
-                        <input type="text" data-campo="documento" class="fct-hoja fct-num" maxlength="20" wire:model="{{ $ruta }}.cliente_documento" placeholder="Número" aria-label="Número del documento">
-                    </div>
-                    <input type="text" class="fct-hoja fct-may" maxlength="250" wire:model="{{ $ruta }}.cliente_direccion" placeholder="DIRECCIÓN (OPCIONAL)" aria-label="Dirección">
+                    @if ($llevaPoliza)
+                        <b class="fct-num" x-bind:class="! String(dato('poliza') ?? '').trim() && 'fct-sin-anotar'" x-text="(numeros[dato('poliza_tipo')] ?? '') + ' ' + (String(dato('poliza') ?? '').trim().toUpperCase() || 'sin anotar')"></b>
+                    @endif
                 </div>
-            @endif
 
-            <div>
-                <small>Paciente</small>
-                <span>{{ $paciente }}</span>
-                @if ($llevaPoliza)
-                    <div class="fct-dos">
-                        <select class="fct-hoja" wire:model="{{ $ruta }}.poliza_tipo" aria-label="Póliza o número de serie">
-                            @foreach ($numerosDelSeguro as $valor => $nombre)
-                                <option value="{{ $valor }}">{{ $nombre }}</option>
-                            @endforeach
-                        </select>
-                        <input type="text" class="fct-hoja fct-may" maxlength="40" wire:model="{{ $ruta }}.poliza" placeholder="La cuenta no lo trae" aria-label="Número de póliza o de serie">
-                    </div>
+                <div class="fct-renglones">
+                    @forelse ($renglones as $renglon)
+                        <div @class(['fct-renglon', 'fct-titulo' => $renglon['titulo']])>
+                            <span class="fct-cant">{{ $renglon['titulo'] ? '' : $renglon['cantidad'] }}</span>
+                            <span>
+                                {{ $renglon['texto'] }}
+                                @if ($renglon['noCubre'])
+                                    <em>No lo cubre el seguro</em>
+                                @endif
+                            </span>
+                            <span class="fct-num">{{ $renglon['titulo'] ? '' : $renglon['importe'] }}</span>
+                        </div>
+                    @empty
+                        <p>La cuenta no tiene renglones que facturar.</p>
+                    @endforelse
+                </div>
+
+                <footer class="fct-suma">
+                    @foreach ($totales as $linea)
+                        <div class="fct-entre"><span>{{ $linea['etiqueta'] }}</span><span class="fct-num">{{ $linea['valor'] }}</span></div>
+                    @endforeach
+                    <div class="fct-entre fct-total"><span>Total</span><strong class="fct-num">{{ $total }}</strong></div>
+                    @if ($comentario)
+                        <p class="fct-num">{{ $comentario }}</p>
+                    @endif
+                    <p class="fct-may" x-show="String(dato('nota') ?? '').trim()" x-cloak x-text="dato('nota')"></p>
+                </footer>
+            </section>
+
+            <div class="fct-fila fct-del-papel">
+                @if ($tienePaquete)
+                    <button type="button" class="fct-ficha" aria-pressed="{{ $detallada ? 'true' : 'false' }}" wire:click="$set('{{ $ruta }}.desglosar_paquetes', {{ $detallada ? 'false' : 'true' }})">
+                        @if ($detallada)
+                            <x-filament::icon icon="heroicon-m-check" />
+                        @endif
+                        Detallar la cirugía
+                    </button>
                 @endif
+                <input type="text" class="fct-ficha fct-may" maxlength="300" wire:model="{{ $ruta }}.nota" placeholder="Nota para la factura" aria-label="Nota en la factura" autocomplete="off">
             </div>
-
-            <div class="fct-renglones">
-                @forelse ($renglones as $renglon)
-                    <div @class(['fct-renglon', 'fct-titulo' => $renglon['titulo']])>
-                        <span class="fct-cant">{{ $renglon['titulo'] ? '' : $renglon['cantidad'] }}</span>
-                        <span>
-                            {{ $renglon['texto'] }}
-                            @if ($renglon['noCubre'])
-                                <em>No lo cubre el seguro</em>
-                            @endif
-                        </span>
-                        <span class="fct-num">{{ $renglon['titulo'] ? '' : $renglon['importe'] }}</span>
-                    </div>
-                @empty
-                    <p>La cuenta no tiene renglones que facturar.</p>
-                @endforelse
-            </div>
-
-            @if ($tienePaquete)
-                <button type="button" class="fct-enlace fct-izquierda" wire:click="$set('{{ $ruta }}.desglosar_paquetes', {{ $detallada ? 'false' : 'true' }})">
-                    {{ $detallada ? 'Dejar la cirugía en un renglón' : 'Detallar la cirugía' }}
-                </button>
-            @endif
-
-            <footer class="fct-suma">
-                @foreach ($totales as $linea)
-                    <div class="fct-entre"><span>{{ $linea['etiqueta'] }}</span><span class="fct-num">{{ $linea['valor'] }}</span></div>
-                @endforeach
-                <div class="fct-entre fct-total"><span>Total</span><strong class="fct-num">{{ $total }}</strong></div>
-                @if ($comentario)
-                    <p class="fct-num">{{ $comentario }}</p>
-                @endif
-                <input type="text" class="fct-hoja fct-may fct-nota" maxlength="300" wire:model="{{ $ruta }}.nota" placeholder="AGREGAR UNA NOTA A LA FACTURA" aria-label="Nota en la factura">
-            </footer>
-        </section>
+        </div>
 
         {{-- ── El cobro ──────────────────────────────────────────────── --}}
         <section class="fct-cobro" x-show="paso === 'cobro'" aria-label="Cobro">
@@ -460,39 +511,45 @@
             height: min(39.75rem, calc(100dvh - 9rem));
         }
 
-        /* ── El papel: blanco siempre, como sale de la impresora ── */
+        /* ── Lo que se decide de la factura, y el papel: blanco siempre, como sale de la impresora ── */
+        .fct-izquierdo { display: flex; flex-direction: column; gap: .8rem; min-height: 0; margin: -3px; padding: 3px; overflow-y: auto; }
+        .fct-pregunta { display: flex; flex-direction: column; gap: .5rem; flex-shrink: 0; }
+        .fct-quien { display: grid; grid-template-columns: 1.35fr 1fr 1.1fr; gap: .5rem; }
+        .fct-quien .fct-modo { padding: 0 .25rem; font-size: .875rem; white-space: nowrap; }
+        .fct-modo:disabled, .fct-modo:disabled:hover { border-color: var(--ln); opacity: .45; cursor: not-allowed; }
+        .fct-carne, .fct-datos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+        .fct-datos > input[style*="none"] + input { grid-column: 1 / -1; }
+        .fct-datos .fct-campo { font-size: .95rem; }
+        .fct-campo.fct-vacio { border-color: var(--si-ln); }
+        .fct-izquierdo .fct-del-papel { flex: none; }
+        .fct-del-papel button { display: flex; align-items: center; justify-content: center; gap: .4rem; flex: none; padding: 0 .85rem; font-weight: 600; }
+        .fct-del-papel svg { width: 1.1rem; height: 1.1rem; }
+        .fct-del-papel input.fct-ficha { flex: 1 1 8rem; padding: 0 .75rem; font-weight: 500; }
         .fct-papel {
-            display: flex; flex-direction: column; gap: .65rem; min-height: 0; padding: 1.1rem 1.25rem; overflow-y: auto;
+            display: flex; flex-direction: column; gap: .6rem; flex: 1 0 15rem; min-height: 15rem; padding: 1rem 1.15rem;
             border: 1px solid #d4d4d8; border-radius: .4rem; background: #ffffff; color: #1e293b; font-size: .8125rem;
         }
         .fct-papel small { font-size: .8125rem; color: #64748b; }
         .fct-papel strong { display: block; color: #0f172a; }
-        .fct-papel .fct-rojo { display: block; color: #b91c1c !important; font-weight: 600; }
-        .fct-membrete { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-bottom: .6rem; border-bottom: 2px solid #0c4a6e; }
+        .fct-papel .fct-rojo { flex-basis: 100%; color: #b91c1c !important; font-weight: 600; }
+        .fct-membrete { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-shrink: 0; padding-bottom: .5rem; border-bottom: 2px solid #0c4a6e; }
         .fct-membrete img { max-width: 8rem; max-height: 2rem; object-fit: contain; }
         .fct-membrete span { color: #0c4a6e; font-size: .95rem; font-weight: 700; }
-        .fct-cliente { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; }
-        .fct-cliente strong { font-size: .875rem; }
-        .fct-pildora { flex: none; min-height: 2rem; padding: 0 .75rem; border: 1px solid #94a3b8; border-radius: 999px; background: #ffffff; color: #0c4a6e; font-weight: 600; white-space: nowrap; }
-        .fct-pildora:hover { background: #f1f5f9; }
-        .fct-otro { display: flex; flex-direction: column; gap: .4rem; }
-        .fct-dos { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: .4rem; }
-        span + .fct-dos { margin-top: .35rem; }
-        .fct-hoja { width: 100%; min-width: 0; height: 2.25rem; padding: 0 .6rem; border: 1px solid #94a3b8; border-radius: .4rem; background-color: #f8fafc; color: #0f172a; font-size: .8125rem; }
-        .fct-hoja::placeholder { color: #64748b; }
-        .fct-renglones { flex: 1 0 5rem; min-height: 5rem; overflow-y: auto; overscroll-behavior: contain; }
+        .fct-parte-del-papel { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; column-gap: .75rem; flex-shrink: 0; overflow-wrap: anywhere; }
+        .fct-parte-del-papel strong { font-size: .875rem; }
+        .fct-parte-del-papel b { color: #0f172a; }
+        .fct-parte-del-papel .fct-sin-anotar { color: #b45309; }
+        .fct-renglones { flex: 1 1 3rem; min-height: 3rem; overflow-y: auto; overscroll-behavior: contain; }
         .fct-renglon { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: .5rem; align-items: baseline; padding: .35rem 0; border-bottom: 1px solid #e2e8f0; overflow-wrap: anywhere; }
         .fct-renglon em { display: block; color: #b45309; font-size: .75rem; font-style: normal; font-weight: 600; }
         .fct-cant { color: #64748b; font-variant-numeric: tabular-nums; }
         .fct-titulo { font-weight: 700; color: #0c4a6e; }
         .fct-enlace { padding: .2rem 0; background: none; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; color: var(--sv); font-size: .8125rem; }
-        .fct-papel .fct-enlace { color: #0c4a6e; }
         .fct-izquierda { align-self: flex-start; }
-        .fct-suma { display: flex; flex-direction: column; gap: .3rem; padding-top: .55rem; border-top: 2px solid #0c4a6e; }
+        .fct-suma { display: flex; flex-direction: column; gap: .25rem; flex-shrink: 0; padding-top: .55rem; border-top: 2px solid #0c4a6e; }
         .fct-suma p { font-size: .75rem; color: #334155; }
         .fct-total { color: #0c4a6e; font-weight: 700; }
         .fct-total strong { color: #0c4a6e; font-size: 1.125rem; }
-        .fct-nota { margin-top: .25rem; border-style: dashed; background-color: #ffffff; }
 
         /* ── El cobro ── */
         .fct-cobro { display: flex; flex-direction: column; gap: .8rem; min-height: 0; }
@@ -552,11 +609,15 @@
 
         @media (max-width: 64rem) {
             .fct-cuerpo { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; }
-            .fct-renglones { max-height: 14rem; }
-            .fct-corre { overflow: visible; }
+            .fct-renglones { flex: none; max-height: 14rem; }
+            .fct-corre, .fct-izquierdo { overflow: visible; }
+            .fct-papel { flex: none; min-height: 0; }
         }
         @media (max-width: 36rem) {
             .fct-modos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .fct-quien { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            .fct-quien .fct-modo { line-height: 1.2; white-space: normal; }
+            .fct-datos { grid-template-columns: minmax(0, 1fr); }
             .fct-reparto { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
             .fct-fila { flex-wrap: wrap; }
             .fct-efectivo .fct-entre { flex-direction: column; align-items: stretch; }

@@ -4796,8 +4796,14 @@ class CuentasAbiertas extends Page
             'exigeDocumento'      => $this->elSarExigeDocumento($cuenta) && $this->sePuedeCambiarElCliente(),
             'tiposDeDocumento'    => self::tiposDeDocumento(),
             'paciente'            => $this->nombreDelPacienteAFacturar() ?? '—',
-            'llevaPoliza'         => $this->llevaPolizaAlFacturar(),
-            'numerosDelSeguro'    => NumeroDelSeguro::opciones(),
+            'soloIdentificado'    => $this->superaElUmbralDelSar($cuenta),
+            'pacienteAFacturar'   => [
+                'nombre' => $this->nombreDelPacienteAFacturar() ?? '',
+                'tipo'   => $this->documentoDelPaciente()['tipo'] ?? '',
+                'numero' => $this->documentoDelPaciente()['numero'] ?? '',
+            ],
+            'llevaPoliza'      => $this->llevaPolizaAlFacturar(),
+            'numerosDelSeguro' => NumeroDelSeguro::opciones(),
 
             'renglones'    => $this->renglonesAlFacturar($cuenta, $detallada, ! $reparto['paciente']->esCero() || $reparto['por_decidir']),
             'tienePaquete' => $tienePaquete,
@@ -5237,7 +5243,7 @@ class CuentasAbiertas extends Page
 
     /**
      * El cliente con el que se emite: el de la regla, salvo que quien
-     * cobra haya abierto «A nombre de alguien».
+     * cobra haya elegido a nombre de quién sale.
      *
      * Se arma ACÁ y no se confía en lo que viajó del formulario: con el
      * interruptor apagado los campos ni se muestran, y la regla se vuelve
@@ -5743,8 +5749,9 @@ class CuentasAbiertas extends Page
                  * 🔴 EL CLIENTE NO SE ESCRIBE: LO DECIDE LA REGLA
                  * (`clientePropuesto()`). La excepción —el paciente que
                  * pide factura con su RTN por menos de 10,000, la empresa
-                 * que lo mandó— se abre con «A nombre de alguien». Con
-                 * seguro no hay excepción: la factura es de quien paga.
+                 * que lo mandó— se elige en «¿A nombre de quién sale la
+                 * factura?»: consumidor final, el paciente u otra persona.
+                 * Con seguro no hay excepción: la factura es de quien paga.
                  */
                 Hidden::make('otro_cliente')
                     ->default(false)
@@ -5889,7 +5896,7 @@ class CuentasAbiertas extends Page
                         ->danger()
                         ->title('Falta identificar al cliente')
                         ->body('Pasa de L 10,000 y el SAR pide el documento del cliente. El paciente no tiene uno en su '
-                            .'expediente: abrí «A nombre de alguien» y escribí su RTN o su identidad.')
+                            .'expediente: elegí «El paciente» u «Otra persona» y escribí su RTN o su identidad.')
                         ->persistent()
                         ->send();
 

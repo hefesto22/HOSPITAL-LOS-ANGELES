@@ -252,7 +252,8 @@ it('a nombre de alguien: la factura sale con lo que se escribió', function (): 
     ['cuenta' => $cuenta] = unaCuentaPorCobrar();
 
     elModalDeFacturar($cuenta)
-        ->assertMountedActionModalSee('CONSUMIDOR FINAL')
+        ->assertMountedActionModalSee(['¿A nombre de quién sale la factura?', 'Consumidor final', 'El paciente', 'Otra persona', 'CONSUMIDOR FINAL'])
+        ->assertMountedActionModalDontSee('¿Qué número trae el carné?')
         ->set('mountedActions.0.data.otro_cliente', true)
         ->set('mountedActions.0.data.cliente_nombre', 'ferretería el clavo')
         ->set('mountedActions.0.data.cliente_documento_tipo', 'rtn')
@@ -331,4 +332,32 @@ it('con todo cubierto al 100 % abre en 100 % y no pide pago', function (): void 
         ->assertSet('mountedActions.0.name', 'verFactura');
 
     expect(Abono::query()->where('cuenta_id', $cuenta->id)->exists())->toBeFalse();
+});
+
+it('con seguro pregunta qué número trae el carné, y sale en la factura', function (): void {
+    ['cuenta' => $cuenta] = unaCuentaPorCobrar(unSeguroQueCubre('1.0000'));
+
+    elModalDeFacturar($cuenta)
+        ->assertMountedActionModalSee(['¿Qué número trae el carné?', 'Póliza', 'No. de serie'])
+        ->assertMountedActionModalDontSee('¿A nombre de quién sale la factura?')
+        ->set('mountedActions.0.data.poliza_tipo', 'serie')
+        ->set('mountedActions.0.data.poliza', '45-abc')
+        ->call('callMountedAction')
+        ->assertSet('mountedActions.0.name', 'verFactura');
+
+    $factura = Factura::query()->where('cuenta_id', $cuenta->id)->sole();
+
+    expect($factura->paciente_poliza)->toBe('45-ABC')
+        ->and($factura->paciente_poliza_tipo?->value)->toBe('serie');
+});
+
+it('desde L 10,000 no ofrece consumidor final: la factura lleva los datos del cliente', function (): void {
+    ['cuenta' => $cuenta] = unaCuentaPorCobrar();
+    conUnServicioDe($cuenta, '9000.0000');
+
+    elModalDeFacturar($cuenta->refresh())
+        ->assertMountedActionModalSee([
+            'Desde L 10,000 la factura lleva los datos del cliente.',
+            $cuenta->encuentro->persona->nombreCompleto(),
+        ]);
 });
