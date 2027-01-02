@@ -16,6 +16,7 @@ use App\Models\Factura;
 use App\Models\User;
 use App\Services\AplicadorDeDescuentoDeFarmacia;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
+use App\Services\BuscadorDeReferencia;
 use App\Services\CalculadoraDeCobertura;
 use App\Services\EditorDeFactura;
 use App\Support\FormularioDeCorreccion;
@@ -93,7 +94,7 @@ class ModalDeFactura extends Component implements HasSchemas
      *
      * @var array<string, mixed>
      */
-    public array $cierre = ['cobrar_con' => FormaDePago::Efectivo->value, 'banco' => null];
+    public array $cierre = ['cobrar_con' => FormaDePago::Efectivo->value, 'banco' => null, 'referencia' => null];
 
     public function mount(int $factura): void
     {
@@ -261,6 +262,7 @@ class ModalDeFactura extends Component implements HasSchemas
                 quien: $this->quien(),
                 cobrarCon: FormaDePago::tryFrom(self::texto($this->cierre['cobrar_con'] ?? null)),
                 banco: self::texto($this->cierre['banco'] ?? null) ?: null,
+                referencia: self::texto($this->cierre['referencia'] ?? null) ?: null,
                 loQueSeDijo: is_string($saldo) && is_numeric($saldo) ? Decimal::de($saldo) : null,
             );
         } catch (SihlaException $e) {
@@ -302,7 +304,11 @@ class ModalDeFactura extends Component implements HasSchemas
             'documentos'    => self::documentos(),
             'formasDePago'  => FormaDePago::cases(),
             'bancos'        => FormularioDeCorreccion::bancos(),
-            'cifra'         => self::cifra(...),
+            'yaUsada'       => app(BuscadorDeReferencia::class)->aviso(
+                self::texto($this->cierre['banco'] ?? null),
+                self::texto($this->cierre['referencia'] ?? null),
+            ),
+            'cifra' => self::cifra(...),
         ]);
     }
 

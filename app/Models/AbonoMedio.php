@@ -18,13 +18,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * mixto». El arqueo del turno suma SOLO las de efectivo.
  *
  * ⚠️ De la tarjeta no se guarda NADA más que el monto: el voucher se
- * queda en el papel del POS. Del depósito, solo el banco.
+ * queda en el papel del POS. Del depósito, el banco y el número de
+ * referencia; los de antes del 1-ene-2027 no lo tienen.
  *
  * @property int $id
  * @property int $abono_id
  * @property FormaDePago $forma
  * @property numeric-string $monto
  * @property string|null $banco
+ * @property string|null $referencia
  */
 class AbonoMedio extends Model
 {
@@ -39,6 +41,7 @@ class AbonoMedio extends Model
         'forma',
         'monto',
         'banco',
+        'referencia',
     ];
 
     /**
@@ -65,7 +68,7 @@ class AbonoMedio extends Model
     }
 
     /**
-     * «Efectivo», «Tarjeta», «Transferencia o depósito · Ficohsa».
+     * «Efectivo», «Tarjeta», «Transferencia o depósito · Ficohsa · Ref. 550938114».
      */
     public function descripcion(): string
     {
@@ -73,6 +76,10 @@ class AbonoMedio extends Model
 
         if ($this->banco !== null && trim($this->banco) !== '') {
             $texto .= ' · '.$this->banco;
+        }
+
+        if ($this->referencia !== null) {
+            $texto .= ' · Ref. '.$this->referencia;
         }
 
         return $texto;

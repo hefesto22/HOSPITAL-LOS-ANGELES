@@ -67,17 +67,22 @@ enum FormaDePago: string
     }
 
     /**
-     * ¿Exige decir a qué banco entró?
+     * ¿Exige decir a qué banco entró y con qué número de referencia?
      *
-     * Solo la transferencia. Es el único dato que el mostrador teclea
-     * además del monto, y sin él nadie sabe en qué estado de cuenta
-     * buscar el depósito.
+     * Solo la transferencia. Sin el banco nadie sabe en qué estado de
+     * cuenta buscar el depósito; sin la referencia, cuál de todos es
+     * (Mauricio, 1-ene-2027).
      *
      * ⚠️ La tarjeta NO pide nada: decisión del hospital. El voucher se
      * queda en el papel del POS, que se archiva, y así el sistema no
      * guarda ningún dato de la tarjeta de nadie.
      */
     public function exigeBanco(): bool
+    {
+        return $this === self::Transferencia;
+    }
+
+    public function exigeReferencia(): bool
     {
         return $this === self::Transferencia;
     }

@@ -192,6 +192,24 @@ final class CajaException extends SihlaException
         return new self('El banco solo se llena en transferencias o depósitos. El efectivo y la tarjeta no lo llevan.');
     }
 
+    public static function faltaLaReferencia(): self
+    {
+        return new self(
+            'Falta el número de referencia de la transferencia. Está en el comprobante que enseña quien paga; '
+            .'con él se encuentra en el estado de cuenta y sale en el cierre de caja.'
+        );
+    }
+
+    public static function laReferenciaEsSoloDeLaTransferencia(): self
+    {
+        return new self('El número de referencia es solo de las transferencias. El efectivo y la tarjeta no lo llevan.');
+    }
+
+    public static function laReferenciaEsMuyLarga(int $maximo): self
+    {
+        return new self("El número de referencia no puede pasar de {$maximo} caracteres. Escribí solo el número, sin el nombre del banco.");
+    }
+
     public static function elEfectivoContadoEsInvalido(): self
     {
         return new self('El efectivo contado no puede ser negativo. Si la gaveta quedó vacía, es cero.');

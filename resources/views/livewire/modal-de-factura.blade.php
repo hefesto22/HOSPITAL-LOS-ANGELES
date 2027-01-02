@@ -341,7 +341,7 @@
                 @php
                     $conQue = $cierre['cobrar_con'] ?? null;
                 @endphp
-                {{-- Una sola línea: cuánto, con qué y —si es transferencia— a qué banco. --}}
+                {{-- Una sola línea: cuánto, con qué y —si es transferencia— a qué banco y con qué referencia. --}}
                 <div class="bdr-cobro">
                     <span class="bdr-cobro-cuanto">
                         <small>Paga el paciente</small>
@@ -362,6 +362,17 @@
                                 <option value="{{ $valor }}">{{ $nombre }}</option>
                             @endforeach
                         </select>
+                        <input
+                            type="text"
+                            @class(['bdr-input', 'bdr-referencia', 'bdr-falta' => blank($cierre['referencia'] ?? null)])
+                            wire:model.live.blur="cierre.referencia"
+                            maxlength="40"
+                            placeholder="N.º de referencia"
+                            aria-label="Número de referencia de la transferencia"
+                        >
+                        @if ($yaUsada)
+                            <small class="bdr-ya-usada">{{ $yaUsada }}</small>
+                        @endif
                     @endif
                 </div>
             @endif
@@ -486,6 +497,9 @@
         .bdr-forma input:checked + span { color: rgb(255 255 255); background: rgb(217 119 6); }
         .bdr-forma input:focus-visible + span { outline: 2px solid rgb(217 119 6); outline-offset: 2px; }
         .bdr-select.bdr-banco { height: 2.3rem; font-size: .8rem; }
+        .bdr-input.bdr-referencia { width: 11rem; height: 2.3rem; font-size: .8rem; text-transform: uppercase; }
+        .bdr-ya-usada { flex-basis: 100%; font-size: .75rem; color: rgb(180 83 9); }
+        .dark .bdr-ya-usada { color: rgb(252 211 77); }
 
         @media (max-width: 40rem) {
             .bdr-campos { grid-template-columns: minmax(0, 1fr); }
@@ -495,7 +509,7 @@
             .bdr-cuerpo { overflow-x: auto; }
             .bdr-tabla { min-width: 38rem; }
             .bdr-pie { margin-inline: -1rem; padding-inline: 1rem; }
-            .bdr-cobro, .bdr-formas, .bdr-banco { width: 100%; }
+            .bdr-cobro, .bdr-formas, .bdr-banco, .bdr-input.bdr-referencia { width: 100%; }
             .bdr-forma { flex: 1 1 0; text-align: center; }
             .bdr .dsc-ninguno { display: none; }
             .bdr .dsc-resumen { overflow: hidden; }

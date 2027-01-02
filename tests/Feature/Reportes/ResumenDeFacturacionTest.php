@@ -155,10 +155,11 @@ function reciboParaElReporte(array $medios, ?Factura $deLaFactura = null, ?strin
 
     foreach ($medios as $medio) {
         AbonoMedio::factory()->create([
-            'abono_id' => $abono->id,
-            'forma'    => $medio[0]->value,
-            'monto'    => $medio[1],
-            'banco'    => $medio[2] ?? null,
+            'abono_id'   => $abono->id,
+            'forma'      => $medio[0]->value,
+            'monto'      => $medio[1],
+            'banco'      => $medio[2] ?? null,
+            'referencia' => $medio[0] === FormaDePago::Transferencia ? fake()->numerify('########') : null,
         ]);
     }
 

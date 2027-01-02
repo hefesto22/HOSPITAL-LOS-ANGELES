@@ -6,7 +6,6 @@ namespace App\Support;
 
 use App\Domain\Enums\FormaDePago;
 use App\Domain\ValueObjects\Decimal;
-use App\Models\AbonoMedio;
 use App\Models\TurnoDeCaja;
 
 /**
@@ -17,7 +16,13 @@ use App\Models\TurnoDeCaja;
  * en un arreglo lo que la hoja `turnos/imprimir` dibuja: quién abrió y
  * quién cerró, con cuánto abrió, cada forma de pago, el arqueo con su
  * resultado, lo facturado y lo que quedó a cargo de los seguros, y los
- * recibos uno por uno.
+ * cobros uno por uno.
+ *
+ * Los cobros van en dos listas (Mauricio, 1-ene-2027: «que salga listado
+ * todos los que pagaron con transferencia con su número de referencia y
+ * cuánto»): las transferencias por banco, para buscarlas en el estado de
+ * cuenta, y aparte el efectivo y la tarjeta. Un recibo que se pagó con
+ * las dos cosas sale en las dos, cada una con su parte.
  *
  * Todo sale de lo que ya existe y nada se recalcula distinto: el esperado
  * es el que se congeló al cerrar (`efectivo_esperado`), la diferencia la
@@ -46,7 +51,7 @@ final class ArqueoDelTurno
      *     cerro: string|null,
      *     cerradoEn: string|null,
      *     fondo: string,
-     *     formas: list<array{etiqueta: string, monto: string, nota: string, gaveta: bool}>,
+     *     formas: list<array{etiqueta: string, monto: string}>,
      *     cobrado: string,
      *     esperado: string,
      *     contado: string|null,
@@ -61,9 +66,12 @@ final class ArqueoDelTurno
      *     facturas: int,
      *     facturado: string,
      *     seguros: string,
-     *     recibos: list<array{numero: string, hora: string, paciente: string, cuenta: string, formas: string, total: string, anulado: bool, motivo: string|null}>,
-     *     vigentes: int,
-     *     anulados: int,
+     *     transferencias: list<array{banco: string, referencia: string|null, hora: string, paciente: string, recibo: string, monto: string}>,
+     *     transferido: string,
+     *     porBanco: array<string, string>,
+     *     mostrador: list<array{forma: string, hora: string, paciente: string, recibo: string, monto: string}>,
+     *     enMostrador: string,
+     *     anulados: list<array{recibo: string, paciente: string, monto: string, motivo: string|null}>,
      *     recortado: bool,
      * }
      */
@@ -80,8 +88,6 @@ final class ArqueoDelTurno
             $formas[] = [
                 'etiqueta' => $forma->etiqueta(),
                 'monto'    => $monto->redondeado(2),
-                'nota'     => $forma->dondeSeCuadra(),
-                'gaveta'   => $forma->seCuentaEnElArqueo(),
             ];
         }
 
@@ -89,7 +95,7 @@ final class ArqueoDelTurno
         $diferencia = $cerrado && $turno->diferencia !== null ? Decimal::de($turno->diferencia) : null;
         $delPos = $cerrado && $turno->tarjeta_diferencia !== null ? Decimal::de($turno->tarjeta_diferencia) : null;
         $facturado = $turno->loFacturado();
-        [$recibos, $vigentes, $anulados, $recortado] = self::recibos($turno);
+        $transferido = $porForma[FormaDePago::Transferencia->value] ?? Decimal::cero();
 
         return [
             'turno'     => $turno,
@@ -116,10 +122,10 @@ final class ArqueoDelTurno
             'facturas'  => $facturado['facturas'],
             'facturado' => $facturado['total']->redondeado(2),
             'seguros'   => $facturado['aCargoDelSeguro']->redondeado(2),
-            'recibos'   => $recibos,
-            'vigentes'  => $vigentes,
-            'anulados'  => $anulados,
-            'recortado' => $recortado,
+
+            'transferido' => $transferido->redondeado(2),
+            'enMostrador' => $cobrado->restar($transferido)->redondeado(2),
+            ...self::cobros($turno),
         ];
     }
 
@@ -135,17 +141,24 @@ final class ArqueoDelTurno
     }
 
     /**
-     * Los recibos en el orden en que se hicieron, con el nombre del
-     * paciente y cómo se pagó. Con lo suyo cargado de una vez: un papel
-     * de cuarenta recibos no son cuarenta consultas (§13.2).
+     * Cada pago de cada recibo, en su lista. Las transferencias por banco y
+     * hora; el resto por forma y hora; los anulados aparte, porque esa
+     * plata se devolvió. Con lo suyo cargado de una vez: un papel de
+     * cuarenta recibos no son cuarenta consultas (§13.2).
      *
-     * @return array{0: list<array{numero: string, hora: string, paciente: string, cuenta: string, formas: string, total: string, anulado: bool, motivo: string|null}>, 1: int, 2: int, 3: bool}
+     * @return array{
+     *     transferencias: list<array{banco: string, referencia: string|null, hora: string, paciente: string, recibo: string, monto: string}>,
+     *     porBanco: array<string, string>,
+     *     mostrador: list<array{forma: string, hora: string, paciente: string, recibo: string, monto: string}>,
+     *     anulados: list<array{recibo: string, paciente: string, monto: string, motivo: string|null}>,
+     *     recortado: bool,
+     * }
      */
-    private static function recibos(TurnoDeCaja $turno): array
+    private static function cobros(TurnoDeCaja $turno): array
     {
         $abonos = $turno->abonos()
             ->with([
-                'medios',
+                'medios' => fn ($medios) => $medios->orderBy('id'),
                 'cuenta:id,numero,encuentro_id',
                 'cuenta.encuentro:id,persona_id',
                 'cuenta.encuentro.persona' => fn ($relacion) => $relacion->withTrashed(),
@@ -154,35 +167,68 @@ final class ArqueoDelTurno
             ->limit(self::RECIBOS_EN_EL_PAPEL + 1)
             ->get();
 
-        $recortado = $abonos->count() > self::RECIBOS_EN_EL_PAPEL;
-        $lineas = [];
-        $vigentes = 0;
-        $anulados = 0;
+        $transferencias = [];
+        $mostrador = [];
+        $anulados = [];
+        $sumas = [];
 
         foreach ($abonos->take(self::RECIBOS_EN_EL_PAPEL) as $abono) {
-            $vivo = $abono->estado->bajaElSaldo();
+            $paciente = $abono->cuenta->encuentro->persona->nombreCompleto();
 
-            if ($vivo) {
-                $vigentes++;
-            } else {
-                $anulados++;
+            if (! $abono->estado->bajaElSaldo()) {
+                $anulados[] = [
+                    'recibo'   => $abono->numero,
+                    'paciente' => $paciente,
+                    'monto'    => Decimal::de($abono->total)->redondeado(2),
+                    'motivo'   => $abono->motivo_anulacion,
+                ];
+
+                continue;
             }
 
-            $lineas[] = [
-                'numero'   => $abono->numero,
-                'hora'     => $abono->recibido_en->format('d/m H:i'),
-                'paciente' => $abono->cuenta->encuentro->persona->nombreCompleto(),
-                'cuenta'   => $abono->cuenta->numero,
-                'formas'   => $abono->medios
-                    ->map(fn (AbonoMedio $medio): string => $medio->forma->etiqueta())
-                    ->unique()
-                    ->implode(' + '),
-                'total'   => Decimal::de($abono->total)->redondeado(2),
-                'anulado' => ! $vivo,
-                'motivo'  => $vivo ? null : $abono->motivo_anulacion,
-            ];
+            /* Un turno que pasa de medianoche dice también el día. */
+            $hora = $abono->recibido_en->format($abono->recibido_en->isSameDay($turno->abierto_en) ? 'H:i' : 'd/m H:i');
+
+            foreach ($abono->medios as $medio) {
+                $monto = Decimal::de($medio->monto)->redondeado(2);
+
+                if ($medio->forma !== FormaDePago::Transferencia) {
+                    $mostrador[] = [
+                        'forma'    => $medio->forma->etiqueta(),
+                        'hora'     => $hora,
+                        'paciente' => $paciente,
+                        'recibo'   => $abono->numero,
+                        'monto'    => $monto,
+                    ];
+
+                    continue;
+                }
+
+                $banco = $medio->banco ?? 'Sin banco';
+                $sumas[$banco] = ($sumas[$banco] ?? Decimal::cero())->sumar($monto);
+
+                $transferencias[] = [
+                    'banco'      => $banco,
+                    'referencia' => $medio->referencia,
+                    'hora'       => $hora,
+                    'paciente'   => $paciente,
+                    'recibo'     => $abono->numero,
+                    'monto'      => $monto,
+                ];
+            }
         }
 
-        return [$lineas, $vigentes, $anulados, $recortado];
+        /* `usort` es estable: adentro de cada grupo quedan en el orden en que entraron. */
+        usort($transferencias, fn (array $una, array $otra): int => NormalizadorDeTexto::compararAlfabetico($una['banco'], $otra['banco']));
+        usort($mostrador, fn (array $uno, array $otro): int => $uno['forma'] <=> $otro['forma']);
+        ksort($sumas);
+
+        return [
+            'transferencias' => $transferencias,
+            'porBanco'       => array_map(fn (Decimal $suma): string => $suma->redondeado(2), $sumas),
+            'mostrador'      => $mostrador,
+            'anulados'       => $anulados,
+            'recortado'      => $abonos->count() > self::RECIBOS_EN_EL_PAPEL,
+        ];
     }
 }

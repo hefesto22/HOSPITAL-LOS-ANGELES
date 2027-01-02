@@ -72,8 +72,10 @@ use App\Services\AnuladorDeCargo;
 use App\Services\AnuladorDeCuenta;
 use App\Services\AplicadorDeDescuentoDeFarmacia;
 use App\Services\AplicadorDeDescuentoDeLaCuenta;
+use App\Services\BuscadorDeReferencia;
 use App\Services\CalculadoraDeCobertura;
 use App\Services\ConsultorDeExistencias;
+use App\Services\DesglosadorDePaquete;
 use App\Services\EmisorDeFactura;
 use App\Services\FormasDeCobro;
 use App\Services\GastosDelServicio;
@@ -99,6 +101,7 @@ use App\Support\TiempoDelEncuentro;
 use App\Support\UsuarioAutenticado;
 use BackedEnum;
 use Carbon\CarbonInterface;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
@@ -119,7 +122,6 @@ use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
-use Filament\Support\Enums\Alignment;
 use Filament\Support\Enums\Size;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
@@ -204,6 +206,9 @@ class CuentasAbiertas extends Page
     private const AUTORIZA_UN_PORCENTAJE = 'porcentaje';
 
     private const AUTORIZA_UN_MONTO = 'monto';
+
+    /** Los primeros de `sihla.caja.bancos` van a un toque; el resto, en «Otro». */
+    private const BANCOS_A_UN_TOQUE = 4;
 
     /**
      * Lo que se teclea en el buscador. Sin `live()` con debounce corto:
@@ -4517,29 +4522,6 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * Debajo del campo del cliente: por qué se propuso lo que se propuso.
-     */
-    private function ayudaDelCliente(): string
-    {
-        $cuenta = $this->cuentaFacturando();
-        $tipo = $cuenta?->convenio->tipo ?? null;
-
-        if ($tipo === TipoConvenio::Reembolso) {
-            return 'El paciente paga todo y la factura sale a nombre de su aseguradora, con su RTN, para que la reclame.';
-        }
-
-        if ($tipo instanceof TipoConvenio && $tipo->facturaANombreDelSeguro()) {
-            return 'Con seguro sale a nombre de la aseguradora, con su RTN.';
-        }
-
-        if ($this->superaElUmbralDelSar($cuenta)) {
-            return 'Desde L 10,000 el SAR pide identificar al cliente: sale a nombre del paciente.';
-        }
-
-        return 'Sin seguro y menos de L 10,000: sale como consumidor final.';
-    }
-
-    /**
      * ¿La cuenta llega al umbral desde el cual se identifica al cliente?
      *
      * Mauricio, 11-oct-2026: «si es 10,000 o más, sale a nombre del
@@ -4559,6 +4541,17 @@ class CuentasAbiertas extends Page
         $total = Decimal::de($cuenta->total);
 
         return $total->mayorQue($umbral) || $total->igualA($umbral);
+    }
+
+    /**
+     * ¿La venta SUPERA el umbral desde el cual el SAR exige el documento
+     * del cliente? Es lo que exige `EmisorDeFactura`.
+     */
+    private function elSarExigeDocumento(Cuenta $cuenta): bool
+    {
+        $umbral = config('sihla.facturacion.umbral_rtn_obligatorio');
+
+        return Decimal::de($cuenta->total)->mayorQue(Decimal::de(is_string($umbral) ? $umbral : '10000.00'));
     }
 
     /**
@@ -4716,23 +4709,319 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * ¿La columna de la derecha del modal de factura tiene algo?
-     *
-     * Es la de la plata: lo que autorizó el seguro —si paga un tercero—,
-     * lo que ya abonó y lo que falta cobrar. Sin nada de eso, el papel
-     * toma el ancho entero.
+     * De quién es la cuenta, arriba del modal: paciente, quién paga y el
+     * número de la cuenta.
      */
-    private function hayColumnaDerechaAlFacturar(): bool
+    private function encabezadoAlFacturar(): HtmlString
     {
         $cuenta = $this->cuentaFacturando();
 
         if (! $cuenta instanceof Cuenta) {
-            return false;
+            return new HtmlString('Facturar');
         }
 
-        return $cuenta->convenio->tipo->pagaUnTercero()
-            || $cuenta->saldoPendienteDelPaciente()->mayorQue('0')
-            || $cuenta->abonado()->mayorQue('0');
+        return new HtmlString(
+            '<span style="display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem">'
+            .'<span>'.e($this->nombreDelPacienteAFacturar() ?? 'Facturar').'</span>'
+            .'<span style="font-size:.8rem;font-weight:500;padding:.1rem .65rem;border-radius:999px;border:1px solid rgba(127,127,127,.45)">'
+            .e($cuenta->convenio->nombre).'</span>'
+            .'<span style="font-size:.85rem;font-weight:400;opacity:.75;font-variant-numeric:tabular-nums">'.e($cuenta->numero).'</span>'
+            .'</span>'
+        );
+    }
+
+    /** Con seguro la factura es de quien paga: no se cambia a mano. */
+    private function sePuedeCambiarElCliente(): bool
+    {
+        return ! ($this->cuentaFacturando()?->convenio->tipo->facturaANombreDelSeguro() ?? false);
+    }
+
+    private function llevaPolizaAlFacturar(): bool
+    {
+        $cuenta = $this->cuentaFacturando();
+
+        return $cuenta instanceof Cuenta && $cuenta->convenio->tipo !== TipoConvenio::Contado;
+    }
+
+    /**
+     * ─────────────────────────────────────────────────────────────────
+     * TODO LO QUE DIBUJA EL MODAL DE FACTURAR, EN UN SOLO LUGAR
+     * ─────────────────────────────────────────────────────────────────
+     *
+     * El papel a la izquierda y el cobro a la derecha salen del mismo
+     * reparto en vivo (`repartoEnVivo()`), que es el mismo que la acción
+     * vuelve a medir antes de cobrar (§9.M24): no hay dos cuentas.
+     *
+     * @return array<string, mixed>
+     */
+    private function loQueMuestraAlFacturar(string $ruta, Get $get): array
+    {
+        $cuenta = $this->cuentaFacturando();
+
+        if (! $cuenta instanceof Cuenta) {
+            return [];
+        }
+
+        $convenio = $cuenta->convenio;
+        $conSeguro = $convenio->tipo->pagaUnTercero();
+        $porMonto = $get('forma_autorizacion') === self::AUTORIZA_UN_MONTO;
+
+        $estado = [
+            'forma_autorizacion'   => $get('forma_autorizacion'),
+            'cobertura_autorizada' => $get('cobertura_autorizada'),
+            'monto_autorizado'     => $get('monto_autorizado'),
+        ];
+
+        $reparto = $this->repartoEnVivo($cuenta, $estado);
+        $cobrarHoy = ! $reparto['por_decidir'] && $reparto['falta']->mayorQue('0') ? $reparto['falta'] : Decimal::cero();
+        $tienePaquete = $this->laCuentaFacturandoTienePaquete();
+        $detallada = $tienePaquete && (bool) $get('desglosar_paquetes');
+        $propuesto = $this->clientePropuesto();
+        $bancos = self::bancos();
+        $fijos = array_slice($bancos, 0, self::BANCOS_A_UN_TOQUE, true);
+
+        return [
+            'ruta'     => $ruta,
+            'logo'     => $cuenta->sede->logoIncrustado(),
+            'hospital' => $cuenta->sede->razon_social,
+
+            'cliente' => [
+                'nombre'    => $propuesto['nombre'],
+                'documento' => $propuesto['numero'] === null
+                    ? null
+                    : (self::tiposDeDocumento()[(string) $propuesto['tipo']] ?? 'Documento').' '.$propuesto['numero'],
+                'falta' => $this->queDocumentoFalta(),
+            ],
+            'puedeCambiarCliente' => $this->sePuedeCambiarElCliente(),
+            'exigeDocumento'      => $this->elSarExigeDocumento($cuenta) && $this->sePuedeCambiarElCliente(),
+            'tiposDeDocumento'    => self::tiposDeDocumento(),
+            'paciente'            => $this->nombreDelPacienteAFacturar() ?? '—',
+            'llevaPoliza'         => $this->llevaPolizaAlFacturar(),
+            'numerosDelSeguro'    => NumeroDelSeguro::opciones(),
+
+            'renglones'    => $this->renglonesAlFacturar($cuenta, $detallada),
+            'tienePaquete' => $tienePaquete,
+            'detallada'    => $detallada,
+            'totales'      => self::totalesAlFacturar($cuenta),
+            'total'        => self::enLempiras($reparto['total']),
+            'comentario'   => $conSeguro && ! $reparto['por_decidir'] ? self::comentarioAlFacturar($cuenta, $reparto) : null,
+
+            'seguro'              => $conSeguro ? $convenio->nombre : null,
+            'porDecidir'          => $reparto['por_decidir'],
+            'porMonto'            => $porMonto,
+            'delSeguroSinFormato' => $reparto['por_decidir'] ? '' : $reparto['seguro']->cantidad()->redondeado(2),
+            'notaDelSeguro'       => $this->notaDelSeguro($cuenta, $reparto, $estado),
+            'notaDelPaciente'     => self::notaDelPaciente($reparto),
+            'anchoDelSeguro'      => self::parteDe($reparto['seguro'], $reparto['total'])->por('100')->redondeado(2),
+
+            'faltaCentavos' => (int) $cobrarHoy->por('100')->redondeado(0),
+            'faltaTexto'    => $reparto['por_decidir'] ? '—' : self::enLempiras($cobrarHoy),
+            'abonado'       => $reparto['abonado']->mayorQue('0') ? self::enLempiras($reparto['abonado']) : null,
+            'recibos'       => $reparto['abonado']->mayorQue('0') ? $this->loQueYaAbono() : null,
+
+            'bancosFijos' => array_map(self::bancoEnCorto(...), $fijos),
+            'otrosBancos' => array_values(array_diff_key($bancos, $fijos)),
+            'yaUsada'     => $this->avisoDeReferencia($get('medios')),
+        ];
+    }
+
+    /**
+     * Los renglones como van a salir. Con la cirugía detallada, el renglón
+     * del paquete se abre en los suyos con el mismo desglose que hace el
+     * emisor; el total no cambia.
+     *
+     * Con seguro, el que el seguro no cubre lo dice (6-dic-2026): lo paga
+     * el paciente entero.
+     *
+     * @return list<array{cantidad: string, texto: string, importe: string, noCubre: bool, titulo: bool}>
+     */
+    private function renglonesAlFacturar(Cuenta $cuenta, bool $detallada): array
+    {
+        $conSeguro = $cuenta->convenio->tipo->pagaUnTercero();
+        $cantidad = static fn (Decimal $cuantos): string => rtrim(rtrim($cuantos->redondeado(4), '0'), '.');
+        $renglones = [];
+
+        foreach ($cuenta->renglonesVivos() as $renglon) {
+            $adentro = null;
+
+            if ($detallada && $renglon->presupuestoDelPaquete() !== null && $renglon->ultimaEntrega() instanceof Cargo) {
+                $adentro = app(DesglosadorDePaquete::class)->desglosar($renglon->ultimaEntrega());
+            }
+
+            $renglones[] = [
+                'cantidad' => $cantidad($renglon->cantidad),
+                'texto'    => $renglon->texto.($renglon->unidad === null ? '' : ' · '.$renglon->unidad),
+                'importe'  => number_format((float) $renglon->total->redondeado(2), 2),
+                'noCubre'  => $conSeguro && $renglon->noLoCubreElSeguro(),
+                'titulo'   => $adentro !== null,
+            ];
+
+            foreach ($adentro ?? [] as $linea) {
+                $renglones[] = [
+                    'cantidad' => $cantidad(Decimal::de($linea['cantidad'])),
+                    'texto'    => $linea['descripcion'],
+                    'importe'  => number_format((float) $linea['total'], 2),
+                    'noCubre'  => false,
+                    'titulo'   => false,
+                ];
+            }
+        }
+
+        return $renglones;
+    }
+
+    /**
+     * Lo que va entre los renglones y el total. El exento no se dice acá
+     * —es casi siempre la cuenta entera, y sale en el papel—; el ISV sí,
+     * porque los renglones ya lo traen adentro.
+     *
+     * @return list<array{etiqueta: string, valor: string}>
+     */
+    private static function totalesAlFacturar(Cuenta $cuenta): array
+    {
+        $totales = [];
+
+        if (Decimal::de($cuenta->total_descuento)->mayorQue('0')) {
+            $totales[] = ['etiqueta' => 'Descuentos, ya restados', 'valor' => number_format((float) $cuenta->total_descuento, 2)];
+        }
+
+        if (Decimal::de($cuenta->total_isv)->mayorQue('0')) {
+            $totales[] = ['etiqueta' => 'ISV, ya incluido', 'valor' => number_format((float) $cuenta->total_isv, 2)];
+        }
+
+        return $totales;
+    }
+
+    /**
+     * El renglón de «Comentarios» con el reparto, como lo va a escribir
+     * `EmisorDeFactura::comentariosDe()` (§9.M25).
+     *
+     * @param array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool, no_cubierto: Monto} $reparto
+     */
+    private static function comentarioAlFacturar(Cuenta $cuenta, array $reparto): string
+    {
+        $reembolso = $reparto['seguro']->mayorQue($reparto['total']) ? $reparto['total'] : $reparto['seguro'];
+
+        return 'COPAGO: '.self::enLempiras($reparto['total']->cantidad()->restar($reembolso->cantidad()))
+            .' · REEMBOLSO: '.self::enLempiras($reembolso)
+            .' · '.mb_strtoupper($cuenta->convenio->nombre);
+    }
+
+    /**
+     * Debajo de lo que cubre el seguro: cuánto queda a crédito, o qué
+     * falta escribir. El plazo va como referencia, no como promesa: «la
+     * verdad nunca se sabe cuánto tiempo» (Mauricio, 13-oct-2026).
+     *
+     * @param array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool, no_cubierto: Monto} $reparto
+     * @param array<string, mixed> $estado
+     */
+    private function notaDelSeguro(Cuenta $cuenta, array $reparto, array $estado): string
+    {
+        if ($reparto['por_decidir']) {
+            return 'Escribí lo que autorizó. Si lo negó, 0.';
+        }
+
+        if ($reparto['seguro']->esCero()) {
+            return 'No pone nada en esta cuenta.';
+        }
+
+        $aprobado = $this->autorizacionDelFormulario($cuenta, $estado)['monto'];
+
+        /*
+         * El monto se recorta al total, y eso se dice: si no, quien
+         * escribió L 5,000 ve L 3,000 y no entiende.
+         */
+        if ($aprobado instanceof Monto && $aprobado->mayorQue($reparto['seguro'])) {
+            return 'Aprobó '.self::enLempiras($aprobado).'; acá le tocan '.self::enLempiras($reparto['seguro']).'.';
+        }
+
+        return self::enLempiras($reparto['seguro']).' queda a crédito'
+            .($cuenta->convenio->dias_credito === null ? '' : ', '.$cuenta->convenio->dias_credito.' días o más').'.';
+    }
+
+    /**
+     * Debajo de lo que paga el paciente, solo cuando hay algo que explicar.
+     *
+     * @param array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool, no_cubierto: Monto} $reparto
+     */
+    private static function notaDelPaciente(array $reparto): ?string
+    {
+        $noCubierto = $reparto['no_cubierto']->esCero() ? null : self::enLempiras($reparto['no_cubierto']);
+
+        if ($reparto['por_decidir']) {
+            return $noCubierto === null
+                ? 'Depende de lo que autorice el seguro.'
+                : 'Desde '.$noCubierto.', que no cubre el seguro, más el copago.';
+        }
+
+        if ($reparto['falta']->esNegativo()) {
+            return 'Abonó '.self::enLempiras(Decimal::cero()->restar($reparto['falta'])).' más que su parte.';
+        }
+
+        $notas = [];
+
+        if ($noCubierto !== null && ! $reparto['paciente']->esCero()) {
+            $notas[] = 'Incluye '.$noCubierto.' que no cubre el seguro.';
+        }
+
+        $notas[] = match (true) {
+            $reparto['paciente']->esCero()     => 'No le toca pagar nada.',
+            ! $reparto['falta']->mayorQue('0') => 'Ya lo pagó con sus abonos.',
+            $reparto['abonado']->mayorQue('0') => 'Le tocaban '.self::enLempiras($reparto['paciente']).'.',
+            default                            => '',
+        };
+
+        $nota = trim(implode(' ', $notas));
+
+        return $nota === '' ? null : $nota;
+    }
+
+    /**
+     * «Atlántida» en vez de «Banco Atlántida»: en la ficha de un toque el
+     * «Banco» sobra. Lo que se guarda es el nombre entero.
+     */
+    private static function bancoEnCorto(string $banco): string
+    {
+        return trim((string) preg_replace('/^banco\s+(de\s+)?|\s+credomatic$/iu', '', $banco));
+    }
+
+    /**
+     * El aviso de que esa transferencia ya pagó otra cuenta, mirando lo
+     * que va escrito. Al corregir un recibo, el que se corrige no cuenta.
+     */
+    private function avisoDeReferencia(mixed $medios): ?string
+    {
+        foreach (is_array($medios) ? $medios : [] as $medio) {
+            if (! is_array($medio) || ($medio['forma'] ?? null) !== FormaDePago::Transferencia->value) {
+                continue;
+            }
+
+            $aviso = app(BuscadorDeReferencia::class)->aviso(
+                is_string($medio['banco'] ?? null) ? $medio['banco'] : null,
+                is_string($medio['referencia'] ?? null) ? $medio['referencia'] : null,
+                $this->reciboQueSeCorrige(),
+            );
+
+            if ($aviso !== null) {
+                return $aviso;
+            }
+        }
+
+        return null;
+    }
+
+    private function reciboQueSeCorrige(): ?int
+    {
+        $montadas = is_array($this->mountedActions) ? $this->mountedActions : [];
+        $ultima = end($montadas);
+
+        if (! is_array($ultima) || ($ultima['name'] ?? null) !== 'corregirAbono') {
+            return null;
+        }
+
+        $recibo = $ultima['arguments']['recibo'] ?? null;
+
+        return is_numeric($recibo) ? (int) $recibo : null;
     }
 
     /**
@@ -4756,164 +5045,6 @@ class CuentasAbiertas extends Page
             'recibos'  => $this->filasDeRecibos($cuenta, soloVivos: true),
             'acciones' => false,
         ])->render());
-    }
-
-    /**
-     * Lo que va a decir el papel: los renglones de la cuenta y los
-     * totales que el formato fiscal separa (§8.6.1-3).
-     *
-     * Los totales son los materializados de la cuenta —los mismos de la
-     * pantalla de cargos—, que es lo que el emisor suma de los cargos
-     * pendientes. Con cirugía desglosada el papel trae más renglones,
-     * pero el total es el mismo.
-     */
-    private function loQueDiceLaFactura(): HtmlString
-    {
-        $cuenta = $this->cuentaFacturando();
-
-        if (! $cuenta instanceof Cuenta) {
-            return new HtmlString('');
-        }
-
-        $renglones = [];
-
-        /*
-         * Con seguro, cada renglón que el seguro no cubre lo dice
-         * (Mauricio, 6-dic-2026): lo paga el paciente entero.
-         */
-        $conSeguro = $cuenta->convenio->tipo->pagaUnTercero();
-
-        foreach ($cuenta->renglonesVivos() as $renglon) {
-            $renglones[] = [
-                'cantidad' => rtrim(rtrim($renglon->cantidad->redondeado(4), '0'), '.'),
-                'unidad'   => $renglon->unidad,
-                'texto'    => $renglon->texto,
-                'importe'  => number_format((float) $renglon->total->redondeado(2), 2),
-                'noCubre'  => $conSeguro && $renglon->noLoCubreElSeguro(),
-            ];
-        }
-
-        $totales = [];
-
-        if (Decimal::de($cuenta->total_descuento)->mayorQue('0')) {
-            $totales[] = ['etiqueta' => 'Descuentos', 'valor' => '− '.number_format((float) $cuenta->total_descuento, 2)];
-        }
-
-        $totales[] = ['etiqueta' => 'Importe exento', 'valor' => number_format((float) $cuenta->total_exento, 2)];
-
-        if (Decimal::de($cuenta->total_gravado)->mayorQue('0')) {
-            $totales[] = ['etiqueta' => 'Importe gravado', 'valor' => number_format((float) $cuenta->total_gravado, 2)];
-            $totales[] = ['etiqueta' => 'ISV', 'valor' => number_format((float) $cuenta->total_isv, 2)];
-        }
-
-        $noCubierto = $this->noCubiertoDe($cuenta);
-
-        return new HtmlString(view('filament.pages.partials.lo-que-dice-la-factura', [
-            'renglones'  => $renglones,
-            'totales'    => $totales,
-            'total'      => $cuenta->saldo()->formateado(),
-            'seguro'     => $conSeguro ? $cuenta->convenio->nombre : null,
-            'noCubierto' => $noCubierto->esCero() ? null : self::enLempiras($noCubierto),
-        ])->render());
-    }
-
-    /**
-     * La franja de arriba del modal de factura: de quién es la cuenta y
-     * los números que deciden qué hacer —cuánto es, cuánto queda a
-     * crédito del seguro, cuánto abonó y cuánto se cobra hoy—.
-     *
-     * 🔴 EN VIVO (13-oct-2026). Se lee del reparto que va quedando con lo
-     * que se está escribiendo en «¿Quién paga qué?», no de la cuenta:
-     * antes escribir «el seguro cubre el 50 %» no movía nada acá y la
-     * franja seguía pidiendo la cuenta entera.
-     */
-    private function encabezadoDeLaFactura(Get $get): HtmlString
-    {
-        $cuenta = $this->cuentaFacturando();
-
-        if (! $cuenta instanceof Cuenta) {
-            return new HtmlString('&nbsp;');
-        }
-
-        $reparto = $this->repartoEnVivo($cuenta, self::estadoDeLaAutorizacion($get));
-        $conSeguro = $cuenta->convenio->tipo->pagaUnTercero();
-
-        $cajas = [self::cajaDeResumen('Total de la cuenta', self::enLempiras($reparto['total']))];
-
-        /*
-         * La franja es el único lugar donde se lee el reparto (14-oct-2026):
-         * lo del seguro con su porcentaje y su plazo, lo del paciente con
-         * el suyo. Antes había además dos tarjetas abajo que repetían lo
-         * mismo y empujaban el botón fuera de la pantalla.
-         */
-        if ($conSeguro) {
-            $cajas[] = $reparto['por_decidir']
-                ? self::cajaDeResumen('Seguro · a crédito', 'Por decidir', 'rgb(217 119 6)', 'Escribí lo que autorizó')
-                : self::cajaDeResumen(
-                    'Seguro · a crédito',
-                    self::enLempiras($reparto['seguro']),
-                    'rgb(59 130 246)',
-                    $reparto['seguro']->esCero()
-                        ? 'No pone nada en esta cuenta'
-                        : self::parteDe($reparto['seguro'], $reparto['total'])->comoPorcentaje().' · '.self::plazoCorto($cuenta->convenio),
-                );
-        }
-
-        if ($reparto['abonado']->mayorQue('0') && $reparto['falta']->mayorQue('0')) {
-            $cajas[] = self::cajaDeResumen('Ya abonó', self::enLempiras($reparto['abonado']), 'rgb(22 163 74)');
-        }
-
-        /*
-         * «Ya pagó» y «no le toca nada» son dos cosas distintas para
-         * quien cobra: una se explica con recibos y la otra con que el
-         * seguro cubre todo.
-         */
-        if ($reparto['por_decidir']) {
-            /*
-             * Lo que el seguro no cubre ya se sabe que es del paciente,
-             * aunque el copago todavía no (6-dic-2026).
-             */
-            $cajas[] = $reparto['no_cubierto']->esCero()
-                ? self::cajaDeResumen('Cobrar hoy', '—', null, 'Depende de lo que autorice el seguro')
-                : self::cajaDeResumen(
-                    'Cobrar hoy',
-                    'Desde '.self::enLempiras($reparto['no_cubierto']),
-                    'rgb(220 38 38)',
-                    'Lo que no cubre el seguro, más el copago',
-                );
-        } elseif ($reparto['falta']->mayorQue('0')) {
-            $cajas[] = self::cajaDeResumen(
-                'Cobrar hoy',
-                self::enLempiras($reparto['falta']),
-                'rgb(220 38 38)',
-                $conSeguro
-                    ? 'Copago del paciente · '.self::parteDe($reparto['paciente'], $reparto['total'])->comoPorcentaje()
-                    : null,
-            );
-        } elseif ($reparto['falta']->esNegativo()) {
-            /*
-             * Abonó más de lo que al final le tocó —el seguro terminó
-             * poniendo más de lo previsto—. No traba la factura, pero esa
-             * plata es del paciente y se tiene que ver antes de emitir.
-             */
-            $cajas[] = self::cajaDeResumen(
-                'A favor del paciente',
-                self::enLempiras(Decimal::cero()->restar($reparto['falta'])),
-                'rgb(217 119 6)',
-                'Abonó más que su parte',
-            );
-        } else {
-            $cajas[] = self::cajaDeResumen(
-                'El paciente',
-                'Ya puso lo suyo',
-                'rgb(22 163 74)',
-                $reparto['abonado']->mayorQue('0') ? 'Con sus abonos, en «Ya abonó»' : 'No le toca pagar nada',
-            );
-        }
-
-        return new HtmlString(
-            self::quienEsLaCuenta($cuenta).'<div style="display:flex;flex-wrap:wrap;gap:.6rem">'.implode('', $cajas).'</div>'
-        );
     }
 
     /**
@@ -5056,9 +5187,10 @@ class CuentasAbiertas extends Page
         if (! is_array($medios) || $medios === []) {
             $set('medios', [
                 (string) Str::uuid() => [
-                    'forma' => FormaDePago::Efectivo->value,
-                    'monto' => $objetivo->redondeado(2),
-                    'banco' => null,
+                    'forma'      => FormaDePago::Efectivo->value,
+                    'monto'      => $objetivo->redondeado(2),
+                    'banco'      => null,
+                    'referencia' => null,
                 ],
             ]);
 
@@ -5098,34 +5230,6 @@ class CuentasAbiertas extends Page
         $delPaciente = $cuenta->saldoPendienteDelPaciente();
 
         return $delPaciente->mayorQue('0') && ! $delPaciente->igualA($cuenta->saldoPendiente());
-    }
-
-    /**
-     * La tarjeta del cliente: a nombre de quién sale y por qué, sin que
-     * nadie tenga que escribirlo.
-     */
-    private function clienteQueSale(): HtmlString
-    {
-        $propuesto = $this->clientePropuesto();
-        $tipos = self::tiposDeDocumento();
-
-        $documento = $propuesto['numero'] === null
-            ? 'Sin documento'
-            : ($tipos[(string) $propuesto['tipo']] ?? 'Documento').' '.$propuesto['numero'];
-
-        $falta = $this->queDocumentoFalta();
-
-        return new HtmlString(
-            '<div style="padding:.65rem .8rem;border-radius:.6rem;border:1px solid rgba(127,127,127,.22);'
-            .'background:rgba(127,127,127,.06)">'
-            .'<div style="font-size:1rem;font-weight:600">'.e($propuesto['nombre']).'</div>'
-            .'<div style="font-size:.82rem;opacity:.8;font-variant-numeric:tabular-nums">'.e($documento).'</div>'
-            .($falta === null
-                ? ''
-                : '<div style="font-size:.78rem;color:rgb(220 38 38);margin-top:.2rem">'.e($falta).'</div>')
-            .'<div style="font-size:.75rem;opacity:.6;margin-top:.3rem">'.e($this->ayudaDelCliente()).'</div>'
-            .'</div>'
-        );
     }
 
     /**
@@ -5260,52 +5364,12 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * La ayuda debajo de lo que autorizó el seguro: de dónde sale lo que
-     * viene escrito, o que no viene nada y hay que escribirlo. Una línea:
-     * el modal no puede pedir scroll (14-oct-2026).
-     */
-    private function comoSeDecideLaCobertura(): ?string
-    {
-        $cuenta = $this->cuentaFacturando();
-
-        if (! $cuenta instanceof Cuenta) {
-            return null;
-        }
-
-        if ($cuenta->tieneAutorizacionPropia()) {
-            return 'Ya anotado para esta cuenta. El resto es copago.';
-        }
-
-        $general = $cuenta->convenio->coberturaGeneral();
-
-        return $general instanceof Decimal
-            ? 'En general cubre el '.$general->comoPorcentaje().'. El resto es copago.'
-            : 'Escribí lo que autorizó. Si lo negó, 0.';
-    }
-
-    /**
      * ¿La cuenta que se factura la paga en parte un tercero? Es lo que
      * decide si aparece lo que autorizó el seguro.
      */
     private function pagaUnTerceroAlFacturar(): bool
     {
         return $this->cuentaFacturando()?->convenio->tipo->pagaUnTercero() ?? false;
-    }
-
-    /**
-     * Lo que el modal de factura tiene escrito sobre la autorización,
-     * para pasárselo a `repartoEnVivo()` igual desde un campo que desde
-     * el botón o desde la acción.
-     *
-     * @return array<string, mixed>
-     */
-    private static function estadoDeLaAutorizacion(Get $get): array
-    {
-        return [
-            'forma_autorizacion'   => $get('forma_autorizacion'),
-            'cobertura_autorizada' => $get('cobertura_autorizada'),
-            'monto_autorizado'     => $get('monto_autorizado'),
-        ];
     }
 
     /**
@@ -5417,8 +5481,8 @@ class CuentasAbiertas extends Page
      *
      * Cómo queda la cuenta con lo que está escrito: cuánto pone el
      * seguro a crédito, cuánto es del paciente y cuánto falta cobrarle
-     * hoy. Lo leen la franja de arriba, la tarjeta de «¿Quién paga qué?»,
-     * «Cobrar ahora», el botón y la acción antes de cobrar.
+     * hoy. Lo leen todo el modal de facturar —el papel, lo que cubre el
+     * seguro, lo que se cobra— y la acción antes de cobrar.
      *
      * Antes cada uno leía por su lado: la línea del reparto calculaba en
      * vivo y todo lo demás leía la cuenta guardada. Con el seguro
@@ -5477,86 +5541,6 @@ class CuentasAbiertas extends Page
     }
 
     /**
-     * El reparto en vivo de la cuenta que se está facturando, o nulo sin
-     * cuenta. Para los `visible()` y las descripciones del modal.
-     *
-     * @return array{total: Monto, seguro: Monto, paciente: Monto, abonado: Decimal, falta: Decimal, por_decidir: bool, no_cubierto: Monto}|null
-     */
-    private function repartoDelFormulario(Get $get): ?array
-    {
-        $cuenta = $this->cuentaFacturando();
-
-        return $cuenta instanceof Cuenta ? $this->repartoEnVivo($cuenta, self::estadoDeLaAutorizacion($get)) : null;
-    }
-
-    /**
-     * ¿Hay algo que cobrarle hoy al paciente? No mientras el seguro no
-     * haya dicho cuánto pone: el copago todavía no existe.
-     */
-    private function hayQueCobrarHoy(Get $get): bool
-    {
-        $reparto = $this->repartoDelFormulario($get);
-
-        return $reparto !== null && ! $reparto['por_decidir'] && $reparto['falta']->mayorQue('0');
-    }
-
-    /**
-     * Los dos cuadros de quién paga qué: la barra partida, lo del seguro a
-     * crédito y el copago del paciente, en vivo con lo que está escrito.
-     * Compactos (14-oct-2026): «me gustaban los cuadros detallados, solo
-     * que eran muy grandes».
-     */
-    private function comoQuedaElReparto(Get $get): HtmlString
-    {
-        $cuenta = $this->cuentaFacturando();
-
-        if (! $cuenta instanceof Cuenta) {
-            return new HtmlString('');
-        }
-
-        $estado = self::estadoDeLaAutorizacion($get);
-        $reparto = $this->repartoEnVivo($cuenta, $estado);
-        $total = $reparto['total'];
-        $aprobado = $this->autorizacionDelFormulario($cuenta, $estado)['monto'];
-
-        /*
-         * El monto se recorta al total —ver `Cuenta::repartir()`—, y eso se
-         * dice: si no, quien escribió L 5,000 ve L 3,000 y no entiende.
-         */
-        $notaDelSeguro = match (true) {
-            $reparto['seguro']->esCero()                                          => 'No pone nada en esta cuenta.',
-            $aprobado instanceof Monto && $aprobado->mayorQue($reparto['seguro']) => 'Aprobó '.self::enLempiras($aprobado).': cubre todo lo que le toca.',
-            default                                                               => 'Se le factura; '.self::plazoCorto($cuenta->convenio).'.',
-        };
-
-        $noCubierto = $reparto['no_cubierto']->esCero() ? null : self::enLempiras($reparto['no_cubierto']);
-
-        $notaDelPaciente = match (true) {
-            $reparto['paciente']->esCero()     => 'No le toca pagar nada.',
-            ! $reparto['falta']->mayorQue('0') => 'Ya lo pagó con sus abonos.',
-            $reparto['abonado']->mayorQue('0') => 'Ya abonó '.self::enLempiras($reparto['abonado']).': hoy '.self::enLempiras($reparto['falta']).'.',
-            default                            => 'Se cobra hoy, antes de emitir.',
-        };
-
-        if ($noCubierto !== null && ! $reparto['paciente']->esCero()) {
-            $notaDelPaciente = 'Incluye '.$noCubierto.' que no cubre el seguro. '.$notaDelPaciente;
-        }
-
-        return new HtmlString(view('filament.pages.partials.quien-paga-que', [
-            'porDecidir'       => $reparto['por_decidir'],
-            'seguro'           => $cuenta->convenio->nombre,
-            'delSeguro'        => self::enLempiras($reparto['seguro']),
-            'delPaciente'      => self::enLempiras($reparto['paciente']),
-            'parteDelSeguro'   => self::parteDe($reparto['seguro'], $total)->comoPorcentaje(),
-            'parteDelPaciente' => self::parteDe($reparto['paciente'], $total)->comoPorcentaje(),
-            'anchoDelSeguro'   => self::parteDe($reparto['seguro'], $total)->por('100')->redondeado(2),
-            'notaDelSeguro'    => $notaDelSeguro,
-            'notaDelPaciente'  => $notaDelPaciente,
-            'noCubierto'       => $noCubierto,
-        ])->render());
-    }
-
-    /**
      * Qué parte del total es `$parte`, en fracción. Cero con la cuenta en
      * cero: no hay nada que repartir.
      */
@@ -5567,61 +5551,6 @@ class CuentasAbiertas extends Page
         }
 
         return Decimal::de($parte->cantidad()->entre($total->cantidad())->redondeado(4));
-    }
-
-    /**
-     * «La verdad nunca se sabe cuánto tiempo» (Mauricio, 13-oct-2026): el
-     * plazo pactado se dice como referencia, no como promesa. Sin días en
-     * el convenio es crédito sin plazo fijo (6-nov-2026), y se dice así.
-     * Corto, porque va de nota en la franja de arriba.
-     */
-    private static function plazoCorto(Convenio $convenio): string
-    {
-        return $convenio->dias_credito !== null
-            ? 'paga a '.$convenio->dias_credito.' días o más'
-            : 'a crédito · sin plazo fijo';
-    }
-
-    /**
-     * Si al seguro le cambian lo que pone, lo que se le cobra al paciente
-     * cambia con él: la última forma de pago se pone en lo que falta,
-     * descontando lo que ya tienen las otras.
-     *
-     * Sin esto «Cobrar ahora» se quedaba con el número del momento en que
-     * se abrió el modal —la cuenta entera—, y había que acordarse de
-     * corregirlo a mano.
-     */
-    private function ajustarElCobro(Get $get, Set $set): void
-    {
-        $reparto = $this->repartoDelFormulario($get);
-
-        if ($reparto === null || $reparto['por_decidir'] || ! $reparto['falta']->mayorQue('0')) {
-            return;
-        }
-
-        $medios = $get('medios');
-
-        if (! is_array($medios) || $medios === []) {
-            $set('medios', [
-                (string) Str::uuid() => [
-                    'forma' => FormaDePago::Efectivo->value,
-                    'monto' => $reparto['falta']->redondeado(2),
-                    'banco' => null,
-                ],
-            ]);
-
-            return;
-        }
-
-        $ultima = array_key_last($medios);
-        $otras = $medios;
-        unset($otras[$ultima]);
-
-        $resto = $reparto['falta']->restar($this->sumaDeMedios($otras));
-
-        if ($resto->mayorQue('0')) {
-            $set('medios.'.$ultima.'.monto', $resto->redondeado(2));
-        }
     }
 
     /**
@@ -5656,38 +5585,6 @@ class CuentasAbiertas extends Page
             'detalle' => 'Al paciente le toca '.self::enLempiras($falta).' y se están cobrando '
                 .self::enLempiras($cobrado).'. Lo que pone el seguro no se le cobra a él.',
         ];
-    }
-
-    /**
-     * Lo que no cuadra entre lo tecleado y lo que le toca al paciente, o
-     * nulo cuando cuadra. Cuando cuadra no se dice nada: el botón ya dice
-     * cuánto se cobra (14-oct-2026: la caja verde de «Cuadra» era un
-     * adorno más en una sección que tenía que ser sencilla).
-     */
-    private function cobroQueNoCuadra(Get $get): ?string
-    {
-        $reparto = $this->repartoDelFormulario($get);
-
-        if ($reparto === null || $reparto['por_decidir'] || ! $reparto['falta']->mayorQue('0')) {
-            return null;
-        }
-
-        $problema = self::porQueNoCuadraElCobro($reparto['falta'], $this->sumaDeMedios($get('medios')));
-
-        return $problema === null ? null : $problema['titulo'].'. '.$problema['detalle'];
-    }
-
-    /**
-     * El aviso de «Cobrar ahora» cuando el monto no cuadra: una línea en
-     * rojo, del tamaño de un mensaje de validación, pegada a la tabla.
-     */
-    private function avisoDelCobro(Get $get): HtmlString
-    {
-        $aviso = $this->cobroQueNoCuadra($get);
-
-        return new HtmlString($aviso === null
-            ? ''
-            : '<p style="font-size:.875rem;line-height:1.4;color:rgb(239 68 68)">'.e($aviso).'</p>');
     }
 
     /**
@@ -5754,471 +5651,140 @@ class CuentasAbiertas extends Page
             ->label('Facturar')
             ->icon(Heroicon::OutlinedDocumentText)
             ->color('primary')
-            ->modalWidth('7xl')
-            ->stickyModalFooter()
-            ->modalHeading(function (array $arguments): string {
-                $cuenta = $this->cuentaDe($arguments);
-
-                return 'Emitir la factura'.($cuenta instanceof Cuenta ? ' · '.$cuenta->numero : '');
-            })
-            ->modalDescription('Consume un número del SAR y cierra la cuenta. El número no se libera aunque después se anule.')
+            ->modalWidth('5xl')
+            ->modalHeading(fn (): HtmlString => $this->encabezadoAlFacturar())
             /*
-             * 🔴 SI SE COBRA, EL BOTÓN LO DICE (11-oct-2026).
-             *
-             * «Cobrar ahora» viene con el saldo ya puesto para que sea
-             * un clic. Con el botón diciendo solo «Emitir», ese clic
-             * dejaba un recibo de efectivo que quien emitía no sabía que
-             * estaba haciendo — y después la cuenta decía «ya abonó».
-             *
-             * Y dice lo que va a quedar, no lo que había: con «el seguro
-             * cubre el 50 %» recién escrito, el botón ya cobra la mitad
-             * (13-oct-2026). `getRawData()` es lo que está en pantalla
-             * en este momento, sin validar todavía.
+             * La pantalla entera es una vista propia, con su botón: los de
+             * Filament al pie serían otros dos que hacen lo mismo y se
+             * saltarían la confirmación.
              */
-            ->modalSubmitActionLabel(function (Action $action): string {
-                $cuenta = $this->cuentaFacturando();
-
-                if (! $cuenta instanceof Cuenta) {
-                    return 'Emitir';
-                }
-
-                $reparto = $this->repartoEnVivo($cuenta, $action->getRawData());
-
-                return ! $reparto['por_decidir'] && $reparto['falta']->mayorQue('0')
-                    ? 'Cobrar '.self::enLempiras($reparto['falta']).' y emitir'
-                    : 'Emitir la factura';
-            })
+            ->modalSubmitAction(false)
+            ->modalCancelAction(false)
             ->visible(fn (): bool => Gate::allows('create', Factura::class))
+            /*
+             * ─────────────────────────────────────────────────────────
+             * 🔴 EL PAPEL A LA IZQUIERDA, EL COBRO A LA DERECHA
+             * ─────────────────────────────────────────────────────────
+             *
+             * Mauricio, 1-ene-2027: «mejor funcionalidad, compacto y
+             * estético, que sea intuitivo». Lo que se ve y se toca está en
+             * `partials/facturar.blade.php`; acá solo están los datos que
+             * viajan y las reglas que el servidor les exige.
+             *
+             * `medios` es el campo dueño de la vista: la elección de forma,
+             * los montos y el vuelto viven en el navegador y llegan armados
+             * al emitir. La acción los vuelve a medir al centavo.
+             */
             ->schema([
-                /*
-                 * La franja de arriba: de quién es la cuenta y los números
-                 * que deciden qué hacer. El paciente se lee acá una vez y
-                 * no se repite en cada sección.
-                 */
-                Placeholder::make('resumen_a_facturar')
+                ViewField::make('medios')
                     ->hiddenLabel()
-                    ->content(fn (Get $get): HtmlString => $this->encabezadoDeLaFactura($get)),
+                    ->view('filament.pages.partials.facturar')
+                    ->viewData(fn (Get $get, ViewField $component): array => $this->loQueMuestraAlFacturar(
+                        (string) $component->getContainer()->getStatePath(),
+                        $get,
+                    ))
+                    ->default([]),
 
                 /*
-                 * ─────────────────────────────────────────────────────
-                 * 🔴 A LA IZQUIERDA EL PAPEL, A LA DERECHA LA PLATA
-                 * ─────────────────────────────────────────────────────
-                 *
-                 * Mauricio, 11-oct-2026: «que sea aún más práctico pero
-                 * con todo lo necesario». Y el 12: «hay que hacer scroll y
-                 * eso puede provocar que olviden algo». A la izquierda lo
-                 * que va a decir la factura —a nombre de quién y qué
-                 * lleva—; a la derecha lo que se hace en el mostrador:
-                 * cobrar con el vuelto, ver lo que ya abonó y, con seguro,
-                 * lo que autorizó.
-                 *
-                 * Doce columnas, 5 y 7, en un modal de 7xl: la derecha
-                 * queda lo bastante ancha para que las formas de pago se
-                 * dibujen como tabla —una fila— y no como cuatro campos
-                 * apilados, que era lo que empujaba Emitir fuera de la
-                 * pantalla.
+                 * 🔴 EL CLIENTE NO SE ESCRIBE: LO DECIDE LA REGLA
+                 * (`clientePropuesto()`). La excepción —el paciente que
+                 * pide factura con su RTN por menos de 10,000, la empresa
+                 * que lo mandó— se abre con «A nombre de alguien». Con
+                 * seguro no hay excepción: la factura es de quien paga.
                  */
-                Grid::make(['default' => 1, 'lg' => 12])
-                    ->schema([
-                        Group::make([
-                            /*
-                             * ─────────────────────────────────────────────────
-                             * 🔴 EL CLIENTE NO SE ESCRIBE: LO DECIDE LA REGLA
-                             * ─────────────────────────────────────────────────
-                             *
-                             * Mauricio: «¿por qué hay que escribirlo? Desde
-                             * 10,000 sale a nombre del paciente con su RTN;
-                             * menos de 10,000, consumidor final; con seguro, a
-                             * nombre del seguro». Se muestra en una tarjeta y
-                             * se emite así.
-                             *
-                             * La excepción —el paciente que pide factura con
-                             * su RTN por menos de 10,000, la empresa que lo
-                             * mandó— se abre con un interruptor. Con seguro no
-                             * hay excepción: la factura es de quien paga.
-                             */
-                            Section::make('Cliente')
-                                ->icon(Heroicon::OutlinedUser)
-                                ->compact()
-                                ->columns(2)
-                                ->schema([
-                                    Placeholder::make('cliente_que_sale')
-                                        ->hiddenLabel()
-                                        ->columnSpanFull()
-                                        ->visible(fn (Get $get): bool => ! (bool) $get('otro_cliente'))
-                                        ->content(fn (): HtmlString => $this->clienteQueSale()),
+                Hidden::make('otro_cliente')
+                    ->default(false)
+                    ->visible(fn (): bool => $this->sePuedeCambiarElCliente()),
 
-                                    Toggle::make('otro_cliente')
-                                        ->label('A nombre de alguien: el paciente, un familiar o una empresa')
-                                        ->columnSpanFull()
-                                        ->live()
-                                        ->default(false)
-                                        ->visible(fn (): bool => ! ($this->cuentaFacturando()?->convenio->tipo->facturaANombreDelSeguro() ?? false)),
+                Hidden::make('cliente_nombre')
+                    ->default(fn (): string => $this->nombreDelPacienteAFacturar() ?? '')
+                    ->required()
+                    ->rule('max:200')
+                    ->validationMessages(['required' => 'Falta el nombre del cliente.'])
+                    ->visible(fn (Get $get): bool => (bool) $get('otro_cliente')),
 
-                                    /*
-                                     * Vienen con el paciente y su documento: es
-                                     * la excepción más común —pide la factura a
-                                     * su nombre— y la empresa se escribe encima.
-                                     */
-                                    CampoMayusculas::make('cliente_nombre')
-                                        ->label('Nombre')
-                                        ->columnSpanFull()
-                                        ->required()
-                                        ->maxLength(200)
-                                        ->default(fn (): string => $this->nombreDelPacienteAFacturar() ?? '')
-                                        ->visible(fn (Get $get): bool => (bool) $get('otro_cliente')),
+                Hidden::make('cliente_documento_tipo')
+                    ->default(fn (): ?string => $this->documentoDelPaciente()['tipo'])
+                    ->requiredWith('cliente_documento')
+                    ->validationMessages(['required_with' => 'Decí si el documento es RTN o identidad.'])
+                    ->visible(fn (Get $get): bool => (bool) $get('otro_cliente')),
 
-                                    Select::make('cliente_documento_tipo')
-                                        ->label('Documento')
-                                        ->options(fn (): array => self::tiposDeDocumento())
-                                        ->native(false)
-                                        ->default(fn (): ?string => $this->documentoDelPaciente()['tipo'])
-                                        ->requiredWith('cliente_documento')
-                                        ->visible(fn (Get $get): bool => (bool) $get('otro_cliente')),
+                Hidden::make('cliente_documento')
+                    ->default(fn (): ?string => $this->documentoDelPaciente()['numero'])
+                    ->rule('max:20')
+                    ->visible(fn (Get $get): bool => (bool) $get('otro_cliente')),
 
-                                    TextInput::make('cliente_documento')
-                                        ->label('Número')
-                                        ->maxLength(20)
-                                        ->default(fn (): ?string => $this->documentoDelPaciente()['numero'])
-                                        ->hintIcon(
-                                            'heroicon-o-information-circle',
-                                            'RTN para que le sirva de crédito fiscal; sin RTN, sirve la identidad.',
-                                        )
-                                        ->visible(fn (Get $get): bool => (bool) $get('otro_cliente')),
+                Hidden::make('cliente_direccion')
+                    ->rule('max:250')
+                    ->visible(fn (Get $get): bool => (bool) $get('otro_cliente')),
 
-                                    CampoMayusculas::make('cliente_direccion')
-                                        ->label('Dirección')
-                                        ->columnSpanFull()
-                                        ->maxLength(250)
-                                        ->visible(fn (Get $get): bool => (bool) $get('otro_cliente')),
+                /*
+                 * Póliza o «No. de serie» (Mauricio, 3-dic-2026): el carné
+                 * del Hospital Militar trae serie, no póliza.
+                 */
+                Hidden::make('poliza_tipo')
+                    ->default(fn (): string => ($this->cuentaFacturando()?->tipoDeNumeroDelSeguro() ?? NumeroDelSeguro::Poliza)->value)
+                    ->visible(fn (): bool => $this->llevaPolizaAlFacturar()),
 
-                                    /*
-                                     * La póliza sale junto al paciente, que es de
-                                     * quien es. El «Código de Cliente» del papel es
-                                     * el expediente y lo pone el sistema.
-                                     */
-                                    /*
-                                     * Póliza o «No. de serie» (Mauricio,
-                                     * 3-dic-2026): el carné del Hospital
-                                     * Militar trae serie, no póliza. Una
-                                     * sola caja, del alto de la nota de al
-                                     * lado: el modal no gana scroll. La
-                                     * factura lo rotula con lo que se elija.
-                                     */
-                                    FusedGroup::make([
-                                        Select::make('poliza_tipo')
-                                            ->hiddenLabel()
-                                            ->options(NumeroDelSeguro::opciones())
-                                            ->default(fn (): string => ($this->cuentaFacturando()?->tipoDeNumeroDelSeguro() ?? NumeroDelSeguro::Poliza)->value)
-                                            ->selectablePlaceholder(false)
-                                            ->columnSpan(['default' => 2]),
+                Hidden::make('poliza')
+                    ->default(fn (): ?string => $this->cuentaFacturando()?->numero_poliza)
+                    ->rule('max:40')
+                    ->visible(fn (): bool => $this->llevaPolizaAlFacturar()),
 
-                                        CampoMayusculas::make('poliza')
-                                            ->hiddenLabel()
-                                            ->placeholder(fn (): string => $this->cuentaFacturando()?->numero_poliza === null
-                                                ? 'LA CUENTA NO LO TRAE'
-                                                : 'EJ.: FAHO-5551-A')
-                                            ->maxLength(40)
-                                            ->default(fn (): ?string => $this->cuentaFacturando()?->numero_poliza)
-                                            ->columnSpan(['default' => 3]),
-                                    ])
-                                        ->label('Póliza o No. de serie')
-                                        ->columns(['default' => 5])
-                                        ->visible(fn (): bool => $this->cuentaFacturando()?->convenio?->tipo !== TipoConvenio::Contado),
+                Hidden::make('nota')->rule('max:300'),
 
-                                    CampoMayusculas::make('nota')
-                                        ->label('Nota en la factura')
-                                        ->placeholder('Opcional')
-                                        ->columnSpan(fn (): array => $this->cuentaFacturando()?->convenio?->tipo !== TipoConvenio::Contado
-                                            ? ['default' => 1, 'sm' => 1]
-                                            : ['default' => 1, 'sm' => 2])
-                                        ->maxLength(300),
-                                ]),
+                /*
+                 * Viene según el pagador y se cambia para ESTA factura: lo
+                 * que se decida queda congelado en el papel. Sin paquete no
+                 * viaja, y manda la preferencia del convenio.
+                 *
+                 * ⚠️ `->` y no `?->`: adentro de un `??` el nullsafe sobra
+                 * y PHPStan lo rechaza con `nullsafe.neverNull`.
+                 */
+                Hidden::make('desglosar_paquetes')
+                    ->default(fn (): bool => (bool) ($this->cuentaFacturando()->convenio->desglosa_paquetes ?? false))
+                    ->visible(fn (): bool => $this->laCuentaFacturandoTienePaquete()),
 
-                            /*
-                             * ─────────────────────────────────────────────────────
-                             * 🔴 LO QUE VA A DECIR EL PAPEL (12-oct-2026)
-                             * ─────────────────────────────────────────────────────
-                             *
-                             * Mauricio: «mejora el diseño de la facturación».
-                             * Emitir consume un número del SAR que no vuelve: lo
-                             * último que se mira antes del botón es qué va a decir
-                             * la factura —sus renglones y los totales que el
-                             * formato fiscal separa— sin ir a otra pantalla. Con
-                             * cirugía, acá mismo se decide si sale desglosada; antes
-                             * era una sección suelta al final de la columna.
-                             */
-                            Section::make('Lo que dice la factura')
-                                ->icon(Heroicon::OutlinedDocumentText)
-                                ->compact()
-                                ->schema([
-                                    Placeholder::make('lo_que_dice_la_factura')
-                                        ->hiddenLabel()
-                                        ->content(fn (): HtmlString => $this->loQueDiceLaFactura()),
+                /*
+                 * Uno u otro, nunca los dos: con los dos puestos, cuál manda
+                 * lo decidiría el código y alguna vez elegiría mal. El que no
+                 * se elige se esconde, y lo escondido no viaja. Cero vale: es
+                 * «lo negó».
+                 */
+                Hidden::make('forma_autorizacion')
+                    ->default(fn (): string => $this->cuentaFacturando()?->monto_autorizado !== null
+                        ? self::AUTORIZA_UN_MONTO
+                        : self::AUTORIZA_UN_PORCENTAJE)
+                    ->visible(fn (): bool => $this->pagaUnTerceroAlFacturar()),
 
-                                    Toggle::make('desglosar_paquetes')
-                                        ->visible(fn (): bool => $this->laCuentaFacturandoTienePaquete())
-                                        ->label('Detallar la cirugía renglón por renglón')
-                                        /*
-                                         * Viene marcada según el pagador y se puede
-                                         * cambiar para ESTA factura. Lo que se
-                                         * decida acá queda congelado en el papel:
-                                         * volver a imprimirlo da exactamente lo
-                                         * mismo, porque el mismo número de CAI no
-                                         * puede producir dos documentos distintos.
-                                         */
-                                        /*
-                                         * ⚠️ `->` y no `?->`: adentro de un `??` el
-                                         * nullsafe sobra y PHPStan lo rechaza con
-                                         * `nullsafe.neverNull`. Sin cuenta o sin
-                                         * convenio, el `?? false` responde igual.
-                                         */
-                                        ->default(fn (): bool => (bool) ($this->cuentaFacturando()->convenio->desglosa_paquetes ?? false))
-                                        ->helperText(
-                                            'La cirugía sale en sus renglones —sala, habitación, medicamentos— con el '
-                                            .'monto del paquete repartido entre ellos. El total no cambia. Se lista lo '
-                                            .'que de verdad se entregó, así que lo que farmacia no despachó no aparece.'
-                                        ),
-                                ]),
-                        ])
-                            ->columnSpan(fn (): array => [
-                                'default' => 1,
-                                'lg'      => $this->hayColumnaDerechaAlFacturar() ? 5 : 12,
-                            ]),
+                Hidden::make('cobertura_autorizada')
+                    ->default(fn (): ?string => $this->coberturaPropuesta())
+                    ->required()
+                    ->rules(['numeric', 'min:0', 'max:100'])
+                    ->validationMessages([
+                        'required' => 'Escribí cuánto cubre el seguro. Si lo negó, 0.',
+                        'numeric'  => 'Lo que cubre el seguro va en números. Ejemplo: 80.',
+                        'min'      => 'Lo que cubre el seguro no puede ser negativo.',
+                        'max'      => 'El seguro no puede cubrir más del 100 %.',
+                    ])
+                    ->visible(fn (Get $get): bool => $this->pagaUnTerceroAlFacturar()
+                        && $get('forma_autorizacion') !== self::AUTORIZA_UN_MONTO),
 
-                        Group::make([
-                            /*
-                             * ─────────────────────────────────────────────────────
-                             * 🔴 UNA SOLA SECCIÓN: QUIÉN PAGA Y CÓMO (14-oct-2026)
-                             * ─────────────────────────────────────────────────────
-                             *
-                             * Mauricio, 13-oct-2026: «cuando escriban el monto que
-                             * cubre el seguro, el resto lo paga el cliente, y el
-                             * resto es como crédito del seguro a 30, 60 o 90 días».
-                             * Y el 14: «Cobrar ahora es poco práctico, y hacer
-                             * scroll en esa ventana no debería suceder: completo,
-                             * compacto, bonito y funcional».
-                             *
-                             * Eran dos secciones —«¿Quién paga qué?» con una barra
-                             * y dos tarjetas, y «Cobrar ahora» abajo— y el botón
-                             * quedaba lejos. Las tarjetas repetían lo que ya dice la
-                             * franja de arriba, que es en vivo: cuánto queda a
-                             * crédito del seguro y cuánto se cobra hoy. Ahora es UNA
-                             * sección: arriba lo que autorizó el seguro (solo si
-                             * paga un tercero) y abajo cómo paga el paciente.
-                             *
-                             * El convenio trae lo que cubre en general; con la
-                             * cobertura vacía —el Militar aprueba caso por caso—
-                             * no hay nada que proponer y no se emite sin llenarla.
-                             * Cero vale: es «lo negó».
-                             */
-                            Section::make('Cobro')
-                                ->icon(Heroicon::OutlinedBanknotes)
-                                ->compact()
-                                ->visible(fn (Get $get): bool => $this->pagaUnTerceroAlFacturar() || $this->hayQueCobrarHoy($get))
-                                ->schema([
-                                    /*
-                                     * Uno u otro, nunca los dos: con los dos
-                                     * puestos, cuál manda lo decidiría el código y
-                                     * alguna vez elegiría mal. La base lo rechaza
-                                     * igual con un CHECK. El que no se elige se
-                                     * esconde, y lo escondido no viaja.
-                                     */
-                                    Grid::make(['default' => 1, 'sm' => 2])
-                                        ->visible(fn (): bool => $this->pagaUnTerceroAlFacturar())
-                                        ->schema([
-                                            ToggleButtons::make('forma_autorizacion')
-                                                ->label('El seguro autorizó')
-                                                ->options([
-                                                    self::AUTORIZA_UN_PORCENTAJE => 'Un porcentaje',
-                                                    self::AUTORIZA_UN_MONTO      => 'Un monto fijo',
-                                                ])
-                                                ->grouped()
-                                                ->default(fn (): string => $this->cuentaFacturando()?->monto_autorizado !== null
-                                                    ? self::AUTORIZA_UN_MONTO
-                                                    : self::AUTORIZA_UN_PORCENTAJE)
-                                                ->live()
-                                                ->afterStateUpdated(fn (Get $get, Set $set) => $this->ajustarElCobro($get, $set)),
+                Hidden::make('monto_autorizado')
+                    ->default(fn (): ?string => $this->cuentaFacturando()?->monto_autorizado)
+                    ->required()
+                    ->rules([fn (): Closure => function (string $atributo, mixed $valor, Closure $falla): void {
+                        $monto = NumeroDeFormulario::aDecimal($valor);
 
-                                            TextInput::make('cobertura_autorizada')
-                                                ->label('Cubre')
-                                                ->numeric()
-                                                ->minValue(0)
-                                                ->maxValue(100)
-                                                ->step('0.01')
-                                                ->suffix('%')
-                                                ->placeholder('Ej. 80')
-                                                ->required()
-                                                ->validationMessages(['required' => 'Escribí cuánto cubre el seguro. Si lo negó, 0.'])
-                                                ->live(debounce: 600)
-                                                ->default(fn (): ?string => $this->coberturaPropuesta())
-                                                ->visible(fn (Get $get): bool => $get('forma_autorizacion') !== self::AUTORIZA_UN_MONTO)
-                                                ->afterStateUpdated(fn (Get $get, Set $set) => $this->ajustarElCobro($get, $set))
-                                                ->helperText(fn (): ?string => $this->comoSeDecideLaCobertura()),
+                        if (! $monto instanceof Decimal || $monto->esNegativo()) {
+                            $falla('Lo que aprobó el seguro va en números. Ejemplo: 1250.00.');
+                        }
+                    }])
+                    ->validationMessages(['required' => 'Escribí cuánto aprobó el seguro. Si lo negó, 0.'])
+                    ->visible(fn (Get $get): bool => $this->pagaUnTerceroAlFacturar()
+                        && $get('forma_autorizacion') === self::AUTORIZA_UN_MONTO),
 
-                                            TextInput::make('monto_autorizado')
-                                                ->label('Aprobó')
-                                                ->numeric()
-                                                ->minValue(0)
-                                                ->step('0.01')
-                                                ->prefix('L')
-                                                ->placeholder('Lo que dice la autorización')
-                                                ->required()
-                                                ->validationMessages(['required' => 'Escribí cuánto aprobó el seguro. Si lo negó, 0.'])
-                                                ->live(debounce: 600)
-                                                ->default(fn (): ?string => $this->cuentaFacturando()?->monto_autorizado)
-                                                ->visible(fn (Get $get): bool => $get('forma_autorizacion') === self::AUTORIZA_UN_MONTO)
-                                                ->afterStateUpdated(fn (Get $get, Set $set) => $this->ajustarElCobro($get, $set))
-                                                ->helperText(fn (): ?string => $this->comoSeDecideLaCobertura()),
-
-                                            Placeholder::make('como_queda_el_reparto')
-                                                ->hiddenLabel()
-                                                ->columnSpanFull()
-                                                ->content(fn (Get $get): HtmlString => $this->comoQuedaElReparto($get)),
-                                        ]),
-
-                                    /*
-                                     * ─────────────────────────────────────────
-                                     * 🔴 COBRAR Y FACTURAR SON UN SOLO ACTO
-                                     * ─────────────────────────────────────────
-                                     *
-                                     * El caso más común del mostrador: consulta,
-                                     * paga y se va. Solo aparece si al paciente le
-                                     * falta algo; lo del seguro no se cobra acá.
-                                     * Sigue a lo que se escriba arriba: el monto se
-                                     * acomoda solo y solo se avisa en rojo si lo
-                                     * tecleado no cuadra.
-                                     */
-                                    Group::make([
-                                        Repeater::make('medios')
-                                            ->label('Lo que paga hoy el paciente')
-                                            ->hiddenLabel(fn (): bool => ! $this->pagaUnTerceroAlFacturar())
-                                            ->table([
-                                                TableColumn::make('Forma de pago')->width('38%'),
-                                                TableColumn::make('Monto')->width('27%'),
-                                                TableColumn::make('¿A qué banco?')->width('35%'),
-                                            ])
-                                            /*
-                                             * Un enlace chico a la izquierda y no un
-                                             * botón centrado: casi siempre se paga
-                                             * con una sola forma, y el botón grande
-                                             * ocupaba un renglón entero.
-                                             */
-                                            ->addActionLabel('Otra forma de pago')
-                                            ->addAction(fn (Action $action): Action => $action->link()->icon(Heroicon::OutlinedPlus))
-                                            ->addActionAlignment(Alignment::Start)
-                                            ->reorderable(false)
-                                            ->defaultItems(1)
-                                            ->schema([
-                                                Select::make('forma')
-                                                    ->hiddenLabel()
-                                                    ->options(FormaDePago::paraSelector())
-                                                    ->default(FormaDePago::Efectivo->value)
-                                                    ->native(false)
-                                                    ->live(),
-
-                                                /*
-                                                 * 🔴 LA PORCIÓN DEL PACIENTE, NO EL
-                                                 * TOTAL. Con un seguro que cubre el 70 %,
-                                                 * proponer el total le cobra al paciente
-                                                 * los L 7,000 de la aseguradora — y el
-                                                 * que teclea está mirando al paciente, no
-                                                 * al número.
-                                                 */
-                                                TextInput::make('monto')
-                                                    ->hiddenLabel()
-                                                    ->prefix('L')
-                                                    ->inputMode('decimal')
-                                                    ->live(onBlur: true)
-                                                    ->default(fn (): ?string => $this->cuentaFacturando()?->saldoPendienteDelPaciente()->redondeado(2)),
-
-                                                Select::make('banco')
-                                                    ->hiddenLabel()
-                                                    ->options(self::bancos())
-                                                    ->native(false)
-                                                    ->searchable()
-                                                    ->placeholder(fn (Get $get): string => $get('forma') === FormaDePago::Transferencia->value
-                                                        ? 'Elegí el banco'
-                                                        : '—')
-                                                    ->required(fn (Get $get): bool => $get('forma') === FormaDePago::Transferencia->value)
-                                                    ->disabled(fn (Get $get): bool => $get('forma') !== FormaDePago::Transferencia->value),
-                                            ]),
-
-                                        /*
-                                         * Solo si no cuadra, y pegado a la tabla,
-                                         * donde está el número que hay que corregir.
-                                         * Si no se corrige, la factura no sale.
-                                         */
-                                        Placeholder::make('aviso_del_cobro')
-                                            ->hiddenLabel()
-                                            ->visible(fn (Get $get): bool => $this->cobroQueNoCuadra($get) !== null)
-                                            ->content(fn (Get $get): HtmlString => $this->avisoDelCobro($get)),
-
-                                        /*
-                                         * El vuelto: paga con 50 una cuenta de 26.95
-                                         * y la pantalla dice 23.05. No se guarda —el
-                                         * recibo dice lo que se aplicó, no el
-                                         * billete—; es para que nadie haga la resta
-                                         * de cabeza con la fila esperando. Con quién
-                                         * lo entrega en la MISMA fila (12-oct-2026).
-                                         */
-                                        Grid::make(['default' => 1, 'sm' => 3])
-                                            ->schema([
-                                                TextInput::make('paga_con')
-                                                    ->label('Paga con')
-                                                    ->prefix('L')
-                                                    ->inputMode('decimal')
-                                                    ->placeholder('Lo que entrega')
-                                                    ->dehydrated(false)
-                                                    ->live(debounce: 400)
-                                                    ->visible(fn (Get $get): bool => $this->hayEfectivoEn($get)),
-
-                                                Placeholder::make('vuelto')
-                                                    ->label('Vuelto')
-                                                    ->content(fn (Get $get): HtmlString => $this->vueltoDe($get))
-                                                    ->visible(fn (Get $get): bool => $this->hayEfectivoEn($get)),
-
-                                                CampoMayusculas::make('entregado_por_factura')
-                                                    ->label('Lo entrega')
-                                                    ->placeholder('Si no es el paciente')
-                                                    ->maxLength(120)
-                                                    ->columnSpan(fn (Get $get): array => [
-                                                        'default' => 1,
-                                                        'sm'      => $this->hayEfectivoEn($get) ? 1 : 3,
-                                                    ]),
-                                            ]),
-                                    ])
-                                        ->visible(fn (Get $get): bool => $this->hayQueCobrarHoy($get)),
-                                ]),
-
-                            /*
-                             * ─────────────────────────────────────────────────
-                             * 🔴 SE TIENE QUE VER SI ABONÓ O SI SE LE COBRA
-                             * ─────────────────────────────────────────────────
-                             *
-                             * Mauricio, 11-oct-2026: «para que se sepa si abonó
-                             * o se le está cobrando». Cerrada, una línea con el
-                             * total: la franja de arriba ya dice «Ya abonó», y los
-                             * recibos uno por uno se abren si hace falta mirarlos
-                             * (14-oct-2026, para que el modal no pida scroll).
-                             */
-                            Section::make(fn (): string => 'Ya abonó · '.self::enLempiras(
-                                $this->cuentaFacturando()?->abonado() ?? Decimal::cero()
-                            ))
-                                ->icon(Heroicon::OutlinedCheckCircle)
-                                ->compact()
-                                ->collapsible()
-                                ->collapsed()
-                                ->visible(fn (): bool => $this->cuentaFacturando()?->abonado()->mayorQue('0') ?? false)
-                                ->schema([
-                                    Placeholder::make('abonos_de_la_cuenta')
-                                        ->hiddenLabel()
-                                        ->content(fn (): HtmlString => $this->loQueYaAbono()),
-                                ]),
-                        ])
-                            ->columnSpan(['default' => 1, 'lg' => 7])
-                            ->visible(fn (): bool => $this->hayColumnaDerechaAlFacturar()),
-                    ]),
+                Hidden::make('entregado_por_factura')->rule('max:120'),
             ])
             ->action(function (Action $action, array $arguments, array $data): void {
                 $cuenta = $this->cuentaDe($arguments);
@@ -6265,10 +5831,7 @@ class CuentasAbiertas extends Page
                     return;
                 }
 
-                $umbral = config('sihla.facturacion.umbral_rtn_obligatorio');
-
-                if (! $cliente->tieneDocumento()
-                    && Decimal::de($cuenta->total)->mayorQue(Decimal::de(is_string($umbral) ? $umbral : '10000.00'))) {
+                if (! $cliente->tieneDocumento() && $this->elSarExigeDocumento($cuenta)) {
                     Notification::make()
                         ->danger()
                         ->title('Falta identificar al cliente')
@@ -6298,20 +5861,35 @@ class CuentasAbiertas extends Page
                     Notification::make()
                         ->danger()
                         ->title('Falta lo que autorizó el seguro')
-                        ->body($cuenta->convenio->nombre.' decide la cobertura en cada cuenta. Escribila en «¿Quién paga qué?»; si lo negó, 0.')
+                        ->body($cuenta->convenio->nombre.' decide la cobertura en cada cuenta. Escribí cuánto cubre; si lo negó, 0.')
                         ->persistent()
                         ->send();
 
                     $action->halt();
                 }
 
+                $medios = [];
+
                 if ($previsto['falta']->mayorQue('0')) {
+                    /*
+                     * También antes de tocar nada: una transferencia sin su
+                     * banco o sin su referencia no llega a anotar la
+                     * autorización ni a medio recibo.
+                     */
+                    try {
+                        $medios = $this->mediosDelFormulario($data['medios'] ?? []);
+                    } catch (SihlaException $e) {
+                        Notification::make()->danger()->title('Revisá el cobro')->body($e->getMessage())->persistent()->send();
+
+                        $action->halt();
+                    }
+
                     $problema = self::porQueNoCuadraElCobro($previsto['falta'], $this->sumaDeMedios($data['medios'] ?? []));
 
                     if ($problema !== null) {
                         Notification::make()
                             ->danger()
-                            ->title('Revisá el cobro: '.mb_strtolower($problema['titulo']))
+                            ->title('Revisá el cobro: '.lcfirst($problema['titulo']))
                             ->body($problema['detalle'])
                             ->persistent()
                             ->send();
@@ -6363,33 +5941,29 @@ class CuentasAbiertas extends Page
                  */
                 $usuario = Auth::user();
 
-                if ($usuario instanceof User && $cuenta->saldoPendienteDelPaciente()->mayorQue('0')) {
-                    $medios = $this->mediosDelFormulario($data['medios'] ?? []);
+                if ($usuario instanceof User && $medios !== []) {
+                    try {
+                        app(ReceptorDeAbono::class)->recibir(
+                            cuenta: $cuenta,
+                            medios: $medios,
+                            quienRecibe: $usuario,
+                            entregadoPor: is_string($data['entregado_por_factura'] ?? null)
+                                ? $data['entregado_por_factura']
+                                : null,
+                            nota: 'Cobrado al emitir la factura.',
+                        );
 
-                    if ($medios !== []) {
-                        try {
-                            app(ReceptorDeAbono::class)->recibir(
-                                cuenta: $cuenta,
-                                medios: $medios,
-                                quienRecibe: $usuario,
-                                entregadoPor: is_string($data['entregado_por_factura'] ?? null)
-                                    ? $data['entregado_por_factura']
-                                    : null,
-                                nota: 'Cobrado al emitir la factura.',
-                            );
+                        $cuenta->refresh();
+                        $this->olvidarLaCuentaFacturando();
+                    } catch (SihlaException $e) {
+                        Notification::make()
+                            ->danger()
+                            ->title('No se pudo cobrar')
+                            ->body($e->getMessage())
+                            ->persistent()
+                            ->send();
 
-                            $cuenta->refresh();
-                            $this->olvidarLaCuentaFacturando();
-                        } catch (SihlaException $e) {
-                            Notification::make()
-                                ->danger()
-                                ->title('No se pudo cobrar')
-                                ->body($e->getMessage())
-                                ->persistent()
-                                ->send();
-
-                            return;
-                        }
+                        return;
                     }
                 }
 
@@ -6806,9 +6380,10 @@ class CuentasAbiertas extends Page
 
                 foreach ($recibo->medios()->orderBy('id')->get() as $medio) {
                     $medios[] = [
-                        'forma' => $medio->forma->value,
-                        'monto' => Decimal::de($medio->monto)->redondeado(2),
-                        'banco' => $medio->banco,
+                        'forma'      => $medio->forma->value,
+                        'monto'      => Decimal::de($medio->monto)->redondeado(2),
+                        'banco'      => $medio->banco,
+                        'referencia' => $medio->referencia,
                     ];
                 }
 
@@ -6985,7 +6560,7 @@ class CuentasAbiertas extends Page
             ->table([
                 TableColumn::make('Forma de pago')->width('38%')->markAsRequired(),
                 TableColumn::make('Monto')->width('27%')->markAsRequired(),
-                TableColumn::make('¿A qué banco?')->width('35%'),
+                TableColumn::make('Banco y referencia')->width('35%'),
             ])
             ->addActionLabel('Agregar otra forma de pago')
             ->reorderable(false)
@@ -7017,17 +6592,41 @@ class CuentasAbiertas extends Page
                  * llega al recibo cuando la forma no lo pide, que
                  * es justo lo que el CHECK de la base exige.
                  */
-                Select::make('banco')
-                    ->hiddenLabel()
-                    ->options(self::bancos())
-                    ->native(false)
-                    ->searchable()
-                    ->placeholder(fn (Get $get): string => $get('forma') === FormaDePago::Transferencia->value
-                        ? 'Elegí el banco'
-                        : '—')
-                    ->required(fn (Get $get): bool => $get('forma') === FormaDePago::Transferencia->value)
-                    ->disabled(fn (Get $get): bool => $get('forma') !== FormaDePago::Transferencia->value),
+                Group::make([
+                    Select::make('banco')
+                        ->hiddenLabel()
+                        ->options(self::bancos())
+                        ->native(false)
+                        ->searchable()
+                        ->placeholder(fn (Get $get): string => self::esTransferencia($get) ? 'Elegí el banco' : '—')
+                        ->required(fn (Get $get): bool => self::esTransferencia($get))
+                        ->validationMessages(['required' => 'Elegí el banco.'])
+                        ->disabled(fn (Get $get): bool => ! self::esTransferencia($get)),
+
+                    /*
+                     * Debajo del banco y solo en la transferencia
+                     * (Mauricio, 1-ene-2027: «que sea obligatorio»).
+                     */
+                    CampoMayusculas::make('referencia')
+                        ->hiddenLabel()
+                        ->placeholder('N.º de referencia')
+                        ->maxLength(MedioDePago::LARGO_DE_LA_REFERENCIA)
+                        ->required()
+                        ->validationMessages(['required' => 'Falta el número de referencia.'])
+                        ->live(onBlur: true)
+                        ->visible(fn (Get $get): bool => self::esTransferencia($get))
+                        ->helperText(fn (Get $get): ?string => $this->avisoDeReferencia([[
+                            'forma'      => $get('forma'),
+                            'banco'      => $get('banco'),
+                            'referencia' => $get('referencia'),
+                        ]])),
+                ])->dense(),
             ]);
+    }
+
+    private static function esTransferencia(Get $get): bool
+    {
+        return $get('forma') === FormaDePago::Transferencia->value;
     }
 
     /**
@@ -7141,7 +6740,7 @@ class CuentasAbiertas extends Page
      * Convierte lo que tecleó la cajera en medios de pago validados.
      *
      * Cada uno se valida al construirse —el efectivo no lleva papeles,
-     * la tarjeta exige voucher, la transferencia exige referencia—, así
+     * la transferencia exige banco y número de referencia—, así
      * que si algo falta, revienta acá con un mensaje que se entiende y
      * NO llega a escribirse medio recibo.
      *
@@ -7177,9 +6776,11 @@ class CuentasAbiertas extends Page
                  * en el array lo que se tecleó ANTES de cambiar la forma
                  * —el campo se oculta, el valor no se borra— y sin este
                  * filtro un «Ficohsa» tecleado por error en una fila que
-                 * terminó siendo efectivo haría fallar el CHECK.
+                 * terminó siendo efectivo haría fallar el CHECK. La
+                 * referencia, igual.
                  */
                 banco: $forma->exigeBanco() && is_string($fila['banco'] ?? null) ? $fila['banco'] : null,
+                referencia: $forma->exigeReferencia() && is_scalar($fila['referencia'] ?? null) ? (string) $fila['referencia'] : null,
             );
         }
 

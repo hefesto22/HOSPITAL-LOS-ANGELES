@@ -102,9 +102,10 @@ final class EditorDeFactura
         User $quien,
         ?FormaDePago $cobrarCon = null,
         ?string $banco = null,
+        ?string $referencia = null,
         ?Decimal $loQueSeDijo = null,
     ): ResultadoDeCorreccion {
-        return DB::transaction(function () use ($factura, $datos, $quien, $cobrarCon, $banco, $loQueSeDijo): ResultadoDeCorreccion {
+        return DB::transaction(function () use ($factura, $datos, $quien, $cobrarCon, $banco, $referencia, $loQueSeDijo): ResultadoDeCorreccion {
             $listo = $this->preparar($factura, $datos, $quien);
             $cuenta = $listo['cuenta'];
             $saldo = $cuenta->saldoPendienteDelPaciente();
@@ -121,7 +122,7 @@ final class EditorDeFactura
             }
 
             if ($saldo->mayorQue('0')) {
-                $recibo = $this->cobrar($listo['factura'], $cuenta, $saldo, $cobrarCon, $banco, $quien);
+                $recibo = $this->cobrar($listo['factura'], $cuenta, $saldo, $cobrarCon, $banco, $referencia, $quien);
                 $cuenta->refresh();
             }
 
@@ -860,15 +861,27 @@ final class EditorDeFactura
         );
     }
 
-    private function cobrar(Factura $factura, Cuenta $cuenta, Decimal $saldo, ?FormaDePago $con, ?string $banco, User $quien): Abono
-    {
+    private function cobrar(
+        Factura $factura,
+        Cuenta $cuenta,
+        Decimal $saldo,
+        ?FormaDePago $con,
+        ?string $banco,
+        ?string $referencia,
+        User $quien,
+    ): Abono {
         if (! $con instanceof FormaDePago) {
             throw FacturaException::alEditarFaltaCobrar($saldo->redondeado(2));
         }
 
         return $this->caja->recibir(
             cuenta: $cuenta,
-            medios: [new MedioDePago($con, $saldo, $con->exigeBanco() ? $banco : null)],
+            medios: [new MedioDePago(
+                forma: $con,
+                monto: $saldo,
+                banco: $con->exigeBanco() ? $banco : null,
+                referencia: $con->exigeReferencia() ? $referencia : null,
+            )],
             quienRecibe: $quien,
             nota: 'Diferencia de la factura '.$factura->numero.'.',
         );

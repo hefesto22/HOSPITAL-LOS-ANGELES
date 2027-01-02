@@ -767,9 +767,12 @@ it('🔴 si al paciente le queda algo, el boton dice que lo cobra', function ():
         ->assertSet('cierre.cobrar_con', FormaDePago::Efectivo->value)
         ->assertDontSee('¿A qué banco?');
 
-    /* Transferencia pide el banco ahí mismo, y sin decirlo no cobra nada. */
+    /* Transferencia pide el banco y la referencia ahí mismo, y sin decirlos no cobra nada. */
     $modal->set('cierre.cobrar_con', FormaDePago::Transferencia->value)
-        ->assertSee('¿A qué banco?')
+        ->assertSee(['¿A qué banco?', 'N.º de referencia'])
+        ->call('guardar')
+        ->assertNotified('No se guardó')
+        ->set('cierre.banco', 'Ficohsa')
         ->call('guardar')
         ->assertNotified('No se guardó');
     expect($factura->refresh()->total)->toBe('1000.00');

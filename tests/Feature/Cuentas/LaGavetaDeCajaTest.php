@@ -17,6 +17,7 @@ use App\Models\TurnoDeCaja;
 use App\Models\User;
 use App\Services\AbridorDeTurnoDeCaja;
 use App\Services\ReceptorDeAbono;
+use App\Support\ArqueoDelTurno;
 use BezhanSalleh\FilamentShield\Support\Utils as ShieldUtils;
 use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
@@ -258,13 +259,14 @@ it('el cierre se imprime con el arqueo y cada recibo con su paciente', function 
     test()->actingAs(quienVeLaGaveta($turno->sede_id))
         ->get(route('turnos.imprimir', ['turno' => $turno]))
         ->assertOk()
-        ->assertSee('CIERRE DE CAJA')
+        ->assertSee('Cierre de caja')
         ->assertSee($turno->numero)
         ->assertSee('CUADRA')
         ->assertSee('L 600.00')
         ->assertSee($paciente)
-        ->assertSee('ANULADO');
-})->note('300 de fondo + 250 + 50 en efectivo = 600, y se contaron 600. El recibo de 80 sale tachado como anulado y no suma.');
+        ->assertSee('ANULADO, NO SUMA:')
+        ->assertDontSee('Transferencias y depósitos');
+})->note('300 de fondo + 250 + 50 en efectivo = 600, y se contaron 600. El recibo de 80 sale aparte, como anulado, y no suma. Sin transferencias, su lista no gasta papel.');
 
 it('🔴 el cierre impreso lo abre solo quien puede ver el turno', function (): void {
     ['turno' => $turno] = unaGavetaConTresRecibos();
@@ -481,9 +483,7 @@ it('el papel del cierre lleva el POS', function (): void {
     test()->actingAs(quienVeLaGaveta($turno->sede_id))
         ->get(route('turnos.imprimir', ['turno' => $turno]))
         ->assertOk()
-        ->assertSee('Cierre del POS')
-        ->assertSee('1 cobro con tarjeta')
-        ->assertSee('Total del papel del POS');
+        ->assertSee(['Tarjeta en el POS', 'En el sistema, 1 cobro', 'Papel del POS']);
 });
 
 it('el POS va completo o no va: la base no guarda medio cierre', function (): void {
@@ -492,3 +492,46 @@ it('el POS va completo o no va: la base no guarda medio cierre', function (): vo
     expect(fn () => DB::table('turnos_de_caja')->where('id', $turno->id)->update(['tarjeta_pos' => '100.00']))
         ->toThrow(QueryException::class);
 })->note('Un turno abierto no tiene cierre de POS, y uno cerrado lo tiene con sus tres números o con ninguno (los de antes del 8-dic).');
+
+it('🔴 el cierre lista cada transferencia con su banco, su referencia y su monto', function (): void {
+    ['cajera' => $cajera, 'turno' => $turno, 'ultimo' => $ultimo] = unaGavetaConTresRecibos();
+    $cuenta = $ultimo->cuenta()->sole();
+    $receptor = app(ReceptorDeAbono::class);
+
+    $mixto = $receptor->recibir(
+        cuenta: $cuenta->refresh(),
+        medios: [
+            new MedioDePago(FormaDePago::Transferencia, Decimal::de('400.00'), 'Ficohsa', '550938114'),
+            new MedioDePago(FormaDePago::Efectivo, Decimal::de('25.00')),
+        ],
+        quienRecibe: $cajera,
+    );
+    $vieja = $receptor->recibir(
+        cuenta: $cuenta->refresh(),
+        medios: [new MedioDePago(FormaDePago::Transferencia, Decimal::de('150.00'), 'Banco Atlántida', '77120458')],
+        quienRecibe: $cajera,
+    );
+
+    /* Como las de antes del 1-ene-2027, que no tienen número. */
+    DB::statement('ALTER TABLE abono_medios DROP CONSTRAINT abono_medios_transferencia_con_referencia');
+    DB::table('abono_medios')->where('abono_id', $vieja->id)->update(['referencia' => null]);
+
+    $arqueo = ArqueoDelTurno::de($turno->refresh());
+
+    expect(array_map(fn (array $pago): array => [$pago['banco'], $pago['referencia'], $pago['recibo'], $pago['monto']], $arqueo['transferencias']))->toBe([
+        ['Banco Atlántida', null, $vieja->numero, '150.00'],
+        ['Ficohsa', '550938114', $mixto->numero, '400.00'],
+    ])
+        ->and($arqueo['transferido'])->toBe('550.00')
+        ->and($arqueo['porBanco'])->toBe(['Banco Atlántida' => '150.00', 'Ficohsa' => '400.00'])
+        ->and(array_map(fn (array $pago): string => $pago['forma'].' '.$pago['monto'], $arqueo['mostrador']))
+        ->toBe(['Efectivo 250.00', 'Efectivo 50.00', 'Efectivo 25.00', 'Tarjeta 100.00'])
+        ->and($arqueo['enMostrador'])->toBe('425.00')
+        ->and($arqueo['cobrado'])->toBe('975.00')
+        ->and($arqueo['anulados'])->toHaveCount(1);
+
+    test()->actingAs(quienVeLaGaveta($turno->sede_id))
+        ->get(route('turnos.imprimir', ['turno' => $turno]))
+        ->assertOk()
+        ->assertSeeInOrder(['Transferencias y depósitos', 'Banco Atlántida', 'Sin referencia', 'Ficohsa', '550938114', '2 transferencias', 'L 550.00', 'Efectivo y tarjeta', 'L 425.00']);
+})->note('El recibo mixto sale en las dos listas, cada una con su parte: las dos suman lo cobrado en el turno.');

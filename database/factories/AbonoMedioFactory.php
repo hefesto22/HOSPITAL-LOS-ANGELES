@@ -42,6 +42,8 @@ class AbonoMedioFactory extends Factory
             'forma' => FormaDePago::Transferencia->value,
             'monto' => $monto,
             'banco' => 'Banpaís',
+
+            'referencia' => fake()->numerify('##########'),
         ]);
     }
 }

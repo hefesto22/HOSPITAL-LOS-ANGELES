@@ -7,6 +7,7 @@ use App\Domain\Enums\RegimenIsv;
 use App\Domain\Exceptions\FacturaException;
 use App\Domain\ValueObjects\ClienteDeFactura;
 use App\Domain\ValueObjects\Decimal;
+use App\Filament\Pages\CuentasAbiertas;
 use App\Models\Cargo;
 use App\Models\Convenio;
 use App\Models\Cuenta;
@@ -488,4 +489,34 @@ it('🔴 editar otro renglon deja la cirugia desglosada tal como estaba', functi
         ->and($factura->paquetes_desglosados)->toBeTrue()
         ->and($como)->toHaveCount(3)
         ->and($deLaCirugia($factura))->toBe($como);
+});
+
+it('el modal de facturar muestra la cirugia como va a salir, detallada o en un renglon', function (): void {
+    [$cuenta, $presupuesto] = unaCirugiaEnCurso();
+    unServicioPresupuestado($presupuesto, 'SALA DE OPERACIONES', '1.0000', '6000.0000');
+    seEntregaron($cuenta, unMedicamentoPresupuestado($presupuesto, 'CEFTRIAXONA 1 G', '4.0000', '500.0000'), '3.0000');
+    elCargoDeLaCirugia($cuenta, $presupuesto, '9000.00', '0.00');
+
+    $pagina = app(CuentasAbiertas::class);
+    $pagina->cuentaAFacturar = $cuenta->id;
+
+    /** @var Closure(bool): list<array{cantidad: string, texto: string, importe: string, noCubre: bool, titulo: bool}> $ver */
+    $ver = fn (bool $detallada): array => (new ReflectionMethod(CuentasAbiertas::class, 'renglonesAlFacturar'))
+        ->invoke($pagina, $cuenta->refresh(), $detallada);
+
+    expect($ver(false))->toBe([
+        ['cantidad' => '1', 'texto' => 'APENDICECTOMIA', 'importe' => '9,000.00', 'noCubre' => false, 'titulo' => false],
+    ]);
+
+    $detallada = $ver(true);
+    $suma = array_reduce(
+        array_slice($detallada, 1),
+        fn (Decimal $suma, array $renglon): Decimal => $suma->sumar(str_replace(',', '', $renglon['importe'])),
+        Decimal::cero(),
+    );
+
+    expect($detallada[0]['titulo'])->toBeTrue()
+        ->and(array_column($detallada, 'texto'))->toBe(['APENDICECTOMIA', 'SALA DE OPERACIONES', 'CEFTRIAXONA 1 G'])
+        ->and(array_column($detallada, 'cantidad'))->toBe(['1', '1', '3'])
+        ->and($suma->redondeado(2))->toBe('9000.00');
 });
